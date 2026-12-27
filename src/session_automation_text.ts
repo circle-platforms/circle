@@ -1,6 +1,7 @@
 import {
   outOfBudget,
   PAUSE_REASONS,
+  type GoalPause,
   type GoalReport,
   type PauseCause,
 } from './session_goal.js';
@@ -48,7 +49,8 @@ const compact = (value: number): string =>
     : value >= 10_000
       ? `${(value / 1000).toFixed(1)}k`
       : String(value);
-function duration(ms: number, t: Words): string {
+/** `2m 14s`: how long a goal has been active. */
+export function duration(ms: number, t: Words): string {
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return t('{seconds}s', { seconds });
   const minutes = Math.floor(seconds / 60);
@@ -71,7 +73,10 @@ export function clockTime(at: number, now = Date.now()): string {
 }
 /** Words of the model, the endpoint and hooks stay as they are; Circle's own follow the language. */
 const BROUGHT = new Set<PauseCause>(['blocked', 'error', 'hook']);
-function pauseReason({ by, reason }: GoalReport['pause'] & {}, t: Words) {
+export function pauseReason(
+  { by, reason }: Pick<GoalPause, 'by' | 'reason'>,
+  t: Words,
+): string {
   const own = by in PAUSE_REASONS && PAUSE_REASONS[by as 'user'];
   // What follows Circle's words, such as the last review's reason, is not Circle's
   if (own && reason.startsWith(own)) return t(own) + reason.slice(own.length);

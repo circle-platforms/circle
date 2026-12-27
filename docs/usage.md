@@ -85,7 +85,7 @@ To change or drop a waiting message, take it back into the input box. `↑` in a
 
 Use `/goal finish the refactor and show the passing test result` to work toward a condition across turns. After each turn of the goal the model in use reviews it. The review is the conversation's own next request with one message more, so it judges by what the turns showed, and it runs no tool. It can report completion, request more work, name what only you can give, or judge the goal impossible; its reason stays in the conversation. A limit you write into the goal, such as `or stop after 20 turns`, ends it as complete. A goal has at most 8,000 characters: put the rest in a file and name it with `@`. Such files go with the goal's first turn, and again after a compaction dropped them.
 
-The line above the input box says `goal active` or `goal paused` and for how long the goal has been active. The top edge of the box has the goal in a few words and what to press or type next. `/goal` shows the rest: turns, tokens, why it is paused, what the last review said and which commands apply now. `/jobs` lists the goal too.
+The line above the input box says `goal active` or `goal paused` and for how long the goal has been active. The top edge of the box has the goal in a few words and what to press or type next. `/goal` shows the rest: turns, tokens, why it is paused, what the last review said and which commands apply now. `/jobs` lists the goal too. The desktop application has a [card](desktop.md#the-overview) for the goal, with buttons for these commands.
 
 | Command | What it does |
 |---|---|

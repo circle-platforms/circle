@@ -16,6 +16,9 @@ import {
   automationText,
   type AutomationNotice,
 } from '../../../src/session_automation_text.js';
+import { goalView } from '../../../src/session_automation.js';
+import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
+import { goalAndLoops, meansGoal } from './goal-state.js';
 import { DesktopKnowledge } from './knowledge-service';
 import { FileRewindJournal } from '../../../src/file_rewind.js';
 import { ExternalFileGrants } from './workspace/external-file-grants';
@@ -4207,6 +4210,7 @@ export class RuntimeController {
           )
         : [];
       const history = this.sessionHistory(row.id, row.head, historyInputs, row);
+      const occupied = !owner && sessionOccupied(this.home, row.id);
       const unusable = this.workspaceProblem(row.workspace);
       const executionRootValid = !unusable;
       return {
@@ -4217,7 +4221,7 @@ export class RuntimeController {
         ...(this.deletionFailures.has(row.id)
           ? { deletionFailed: this.deletionFailures.get(row.id) }
           : {}),
-        occupied: !owner && sessionOccupied(this.home, row.id),
+        occupied,
         nativeResourcesActive: this.nativeSessionActiveNow(
           row.id,
           row.workspace,
@@ -4269,6 +4273,9 @@ export class RuntimeController {
             }))
           : [],
         ...(plan ? { plan } : {}),
+        ...(row.id === this.selectedSessionId && !occupied
+          ? this.goalAndLoops(row.id, owner)
+          : {}),
         pinned: false,
         shared: false,
         updatedAt: new Date(row.updated).toISOString(),
@@ -4642,6 +4649,19 @@ export class RuntimeController {
         hooksDisabled: runtime.hookCatalog.disabled,
       },
     };
+  }
+  /**
+   * The goal and the loops of the conversation on screen, from the runtime that has it open. One
+   * that may only read it, because another Circle had it, has none, also once that one is gone: it
+   * could not act on them. Where none has it open, the saved goal reads as opening would find it.
+   */
+  private goalAndLoops(id: string, owner: AgentRuntime | undefined) {
+    const saved = this.store.goal(id);
+    if (owner) return goalAndLoops(owner.automationView(), saved?.ms);
+    return goalAndLoops({
+      goal: goalView(saved && openedGoal(saved)),
+      loops: [],
+    });
   }
   // The terminal footer's numbers (src/tui/session_app.ts): usage over the whole session,
   // cost as formatCosts writes it, and the context of the last answer from this model.
@@ -6230,6 +6250,8 @@ export class RuntimeController {
     } catch {
       this.active = this.runtimes.create(this.startFolder());
     }
+    // One that was off screen let go of what it had: it is on screen again
+    this.active.resumeLease();
     this.workspaceSessions.set(
       this.active.options.workspace,
       this.active.session.id,
@@ -7185,6 +7207,14 @@ export class RuntimeController {
           !isFolderTrusted(runtime.options.settings, runtime.options.workspace)
         )
           throw Error('trust the workspace before running Circle');
+        // The card and the row act on the goal they show, never on one that took its place. Where
+        // nothing may be written, that is the reason that is said
+        if (
+          p.goal !== undefined &&
+          !runtime.viewOnly &&
+          !meansGoal(runtime.automationView().goal, p.goal)
+        )
+          throw new AutomationRefused('the goal has changed meanwhile');
         return {
           notice: runtime.sessionAutomation(
             p.name,

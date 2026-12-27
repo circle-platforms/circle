@@ -184,6 +184,32 @@ export interface Todo {
   text: string;
   status: 'pending' | 'running' | 'completed';
 }
+/** The conversation's goal while it is active or paused, as its card and its row show it. */
+export interface GoalState {
+  id: string;
+  objective: string;
+  /** The objective in a few words; '' until they come. */
+  title: string;
+  status: 'active' | 'paused';
+  /** Why it is paused, in the runtime's words. */
+  pause?: Pick<
+    import('../../../../src/session_goal').GoalPause,
+    'by' | 'reason'
+  >;
+  budget?: number;
+  /** Resuming is refused until the budget is raised. */
+  outOfBudget?: true;
+  /** While it is active: the time its clock counts from, which moves on with each pause. */
+  since?: number;
+  /** How long it has been active: all of it while it is paused, and what is saved of it while it is active. */
+  ms?: number;
+}
+/** A loop at work in the open conversation, and when it runs next: not in the future while it runs or waits for the turn to end. */
+export interface LoopState {
+  id: string;
+  prompt: string;
+  next: number;
+}
 export interface Session {
   /** Controlled text-tool receipts available in the current native runtime only. */
   fileUndoTurns?: string[];
@@ -284,6 +310,9 @@ export interface Session {
   todos: Todo[];
   /** Plan mode's plan, as Circle last wrote it: the file Circle writes and its text. */
   plan?: { file: string; text: string; updatedAt: string };
+  /** Of the conversation on screen only: nothing shows another one's goal and loops. */
+  goal?: GoalState;
+  loops?: LoopState[];
   pinned: boolean;
   shared: boolean;
   updatedAt: string;
@@ -809,6 +838,9 @@ export interface RuntimePort {
   command: (
     name: string,
     args?: string,
+    sessionId?: string,
+    /** For `goal`: the goal it is meant for. It is refused when that is another one by then, or has another text or budget. */
+    goal?: Pick<GoalState, 'id' | 'objective' | 'budget'>,
   ) => CommandResult | Promise<CommandResult>;
   request: (
     kind: string,

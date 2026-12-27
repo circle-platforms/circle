@@ -90,6 +90,7 @@ import { FolderBanner } from '../components/FolderBanner';
 import { Markdown } from '../components/Markdown';
 import { ToolGroup, TurnRow } from '../components/ToolGroup';
 import { RecoveredInputs } from './RecoveredInputs';
+import { GoalRow, showsGoal, type GoalControls } from './Goal';
 import { WindowedList } from '../components/WindowedList';
 import { useStableCallback } from '../app/stable-callback';
 import type { ReactNode, RefObject } from 'react';
@@ -131,6 +132,8 @@ import {
 } from '../model/composer-focus';
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 interface Props {
+  /** The goal and the loops, while the overview is not there to show them. */
+  goal?: GoalControls;
   focusComposer?: number;
   queueRequest?: number;
   onDialog: (dialog: DialogId, selection?: string) => void;
@@ -263,6 +266,7 @@ function TranscriptList({
   );
 }
 export function Conversation({
+  goal,
   queueRequest,
   focusComposer,
   onDialog,
@@ -1366,6 +1370,12 @@ export function Conversation({
           </div>
         </div>
       )}
+      {/* A conversation that is only read has no message box, and still says that it has a goal. */}
+      {!composerWritable && goal && showsGoal(goal) && (
+        <div className={`${WB_PARTS.compose} composer-area`}>
+          <GoalRow controls={goal} />
+        </div>
+      )}
       {composerWritable && (
         <div className={`${WB_PARTS.compose} composer-area`}>
           {snapshot.runtime?.connected && (
@@ -1374,7 +1384,7 @@ export function Conversation({
           {pending.length > 0 && (
             <button
               type="button"
-              className={`${COMPOSER_PARTS.pending} interaction-summary`}
+              className={COMPOSER_PARTS.pending}
               onClick={showRequest}
             >
               {/* The line already says it waits (its dot); a second "waiting" word repeated it. */}
@@ -1428,11 +1438,10 @@ export function Conversation({
             <section
               className={`${COMPOSER_PARTS.queue} queue`}
               aria-label={t('queued messages')}
-              data-open={queueOpen || undefined}
             >
               <button
                 type="button"
-                className={`${COMPOSER_PARTS.queueHead} queue-heading`}
+                className={COMPOSER_PARTS.queueHead}
                 aria-expanded={queueOpen}
                 onClick={() => setQueueOpen((open) => !open)}
               >
@@ -1591,6 +1600,7 @@ export function Conversation({
               )}
             </section>
           )}
+          {goal && <GoalRow controls={goal} />}
           <div
             className={`${composerClass()} composer`}
             data-mode={sessionMode(session)}
@@ -1905,7 +1915,9 @@ export function Conversation({
             </div>
           </div>
           {/* Under the box, as Claude has it: attach and mode on the left, model and
-            thinking depth on the right. Nothing else sits above or below the box. */}
+            thinking depth on the right. Nothing else sits below the box. Above it are only what
+            waits for the person, the queued messages and, while the overview is not drawn, the
+            goal and the loops. */}
           <div className={`${COMPOSER_PARTS.bar} composer-footbar`}>
             <div>
               <IconButton label={t('attach files')} onClick={onAttach}>

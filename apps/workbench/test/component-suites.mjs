@@ -73,6 +73,7 @@ export const COMPONENT_SUITES = Object.freeze([
   'files-git-marks-ui.mjs',
   'drawer-auto-open-ui.mjs',
   'overview-cards-ui.mjs',
+  'goal-card-ui.mjs',
   'workflow-run-ui.mjs',
   'transcript-layout-ui.mjs',
   'row-actions-ui.mjs',

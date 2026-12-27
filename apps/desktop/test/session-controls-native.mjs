@@ -24,6 +24,7 @@ async function verify(language) {
   const loopPrompt = words('check the queue', '检查排队消息');
   const loopReply = words('checked the queue', '已检查排队消息');
   const editLabel = words('edit queued message', '编辑排队消息');
+  const stepDone = words('ported one file', '已移植一个文件');
   const temp = await mkdtemp(join(tmpdir(), 'circle-session-controls-'));
   const journal = join(temp, 'requests.jsonl'),
     fixture = join(temp, 'model.json'),
@@ -68,6 +69,13 @@ async function verify(language) {
             },
           ]),
           answer('read-help', 'read the installed guide'),
+          // The goal between its turns, in the overview's card and in the row: a turn of it, a
+          // review that is still asked, and after that a turn with the changed text
+          ...['card', 'row'].flatMap((place) => [
+            answer(place + '-work', stepDone),
+            { waitForAbort: true },
+            { waitForAbort: true },
+          ]),
         ],
       }),
     );
@@ -350,7 +358,7 @@ async function verify(language) {
       .getByText(
         words(
           'unknown loop · /loop lists this session’s loops',
-          '找不到这个定时任务。输入 /loop 查看当前会话的任务。',
+          '找不到这个循环。输入 /loop 查看当前会话的循环。',
         ),
         { exact: false },
       )
@@ -384,6 +392,143 @@ async function verify(language) {
             m.content.includes('Manage the queue') &&
             m.content.includes('/goal'),
         ),
+    );
+    // A goal is paused between its turns, changed, resumed and cleared by its buttons, once in the
+    // card of the overview and once, with the overview closed, in the row above the message box
+    const card = page.locator(
+      'section.overview-card[aria-labelledby="overview-goal"]',
+    );
+    const goalRow = page.locator('.ch-goal--above');
+    const press = (place, english, chinese) =>
+      place
+        .getByRole('button', { name: words(english, chinese), exact: true })
+        .click();
+    const fromMenu = async (english, chinese) => {
+      await press(goalRow, 'goal actions', '目标操作');
+      await page
+        .getByRole('menuitem', { name: words(english, chinese), exact: true })
+        .click();
+    };
+    // Said in the conversation, once
+    const said = async (event, text) => {
+      const lines = conversation
+        .locator('.transcript-notice')
+        .filter({ hasText: event })
+        .filter({ hasText: text });
+      await lines.first().waitFor();
+      assert.equal(await lines.count(), 1, String(event));
+    };
+    const goalJourney = async (place, by, theme) => {
+      const base = (await requests()).length;
+      const text = words('port the parser', '移植解析器') + ' · ' + by.name;
+      // A text that begins with a dash stays a text
+      const changed =
+        '-- ' + words('port the printer', '移植打印器') + ' · ' + by.name;
+      await send('/themes ' + theme);
+      await page.waitForFunction(
+        (value) => document.documentElement.dataset.theme === value,
+        theme,
+      );
+      await send('/goal ' + text);
+      await wait(
+        async () => (await requests()).length === base + 2,
+        'the review of the first turn',
+      );
+      assert.match(
+        (await requests()).at(-1).messages.at(-1).content,
+        /circle-goal-review/,
+      );
+      await place.getByText(text, { exact: true }).first().waitFor();
+      assert.equal(
+        await conversation
+          .getByRole('button', {
+            name: words('pause conversation', '暂停对话'),
+          })
+          .count(),
+        0,
+        'no turn runs that the message box could stop',
+      );
+      // The loop that was started before is said beside the goal
+      await place
+        .getByText(
+          words(/^1 loop · next \d\d:\d\d$/, /^1 个循环 · 下次 \d\d:\d\d$/),
+        )
+        .waitFor();
+      await page.screenshot({
+        path: join(output, 'goal-' + by.name + '-active.png'),
+      });
+      await by.pause();
+      await by.paused.waitFor();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await said(words(/^goal paused/, /^目标已暂停/), text);
+      assert.equal(
+        (await requests()).length,
+        base + 2,
+        'a paused goal asks the model nothing',
+      );
+      await by.edit();
+      const field = page
+        .locator('.ch-goal-form')
+        .getByRole('textbox', { name: words('goal', '目标'), exact: true });
+      assert.equal(await field.inputValue(), text);
+      await field.fill(changed);
+      await page.screenshot({
+        path: join(output, 'goal-' + by.name + '-edit.png'),
+      });
+      await press(page.locator('.ch-goal-form'), 'save', '保存');
+      await place.getByText(changed, { exact: true }).first().waitFor();
+      await page.screenshot({
+        path: join(output, 'goal-' + by.name + '-paused.png'),
+      });
+      assert.equal((await requests()).length, base + 2, 'it stays paused');
+      await by.resume();
+      await wait(
+        async () => (await requests()).length === base + 3,
+        'the goal goes on',
+      );
+      const asked = (await requests()).at(-1).messages.at(-1).content;
+      assert.ok(asked.startsWith('Work toward this goal: ' + changed), asked);
+      assert.equal(asked.includes(text), false);
+      await by.clear();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await said(words(/^goal cleared/, /^目标已清除/), changed);
+      assert.equal((await requests()).length, base + 3, 'its turn stopped');
+    };
+    await page.locator('aside.overview').waitFor();
+    assert.equal(await goalRow.count(), 0);
+    await goalJourney(
+      card,
+      {
+        name: 'card',
+        pause: () => press(card, 'pause', '暂停'),
+        paused: card.getByRole('button', {
+          name: words('resume', '继续'),
+          exact: true,
+        }),
+        edit: () => press(card, 'edit', '修改'),
+        resume: () => press(card, 'resume', '继续'),
+        clear: () => press(card, 'clear', '清除'),
+      },
+      'light',
+    );
+    // Closed, the overview leaves its place to the row
+    await page.locator('.ch-wb-modes > [data-mode="overview"]').first().click();
+    await goalRow.waitFor();
+    assert.equal(await card.count(), 0);
+    await goalJourney(
+      goalRow,
+      {
+        name: 'row',
+        pause: () => press(goalRow, 'pause goal', '暂停目标'),
+        paused: goalRow.getByRole('button', {
+          name: words('resume goal', '继续目标'),
+          exact: true,
+        }),
+        edit: () => fromMenu('edit', '修改'),
+        resume: () => press(goalRow, 'resume goal', '继续目标'),
+        clear: () => fromMenu('clear', '清除'),
+      },
+      'dark',
     );
     assert.deepEqual(errors, []);
     const hiddenWindow = await app.evaluate(

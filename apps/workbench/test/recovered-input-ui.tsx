@@ -1,4 +1,4 @@
-import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
 import { createRoot } from 'react-dom/client';
 import {
   COMPOSER_PARTS,
@@ -103,19 +103,22 @@ function Fixture() {
   const { snapshot } = useRuntime();
   const s = snapshot.sessions[0];
   return (
-    <section className={`${WB_PARTS.compose} composer-area`}>
-      <RecoveredInputs sessionId={session.id} />
-      {/* The message box under the recovery area, as the conversation draws it */}
-      <div className={`${composerClass()} composer`}>
-        <textarea
-          className={COMPOSER_PARTS.input}
-          aria-label="restored draft"
-          readOnly
-          value={s.draft}
-        />
-      </div>
-      <output aria-label="restored media">{s.attachments[0]?.content}</output>
-    </section>
+    // In the window's frame, whose width decides the area's margins
+    <div className={wbClass()}>
+      <section className={`${WB_PARTS.compose} composer-area`}>
+        <RecoveredInputs sessionId={session.id} />
+        {/* The message box under the recovery area, as the conversation draws it */}
+        <div className={`${composerClass()} composer`}>
+          <textarea
+            className={COMPOSER_PARTS.input}
+            aria-label="restored draft"
+            readOnly
+            value={s.draft}
+          />
+        </div>
+        <output aria-label="restored media">{s.attachments[0]?.content}</output>
+      </section>
+    </div>
   );
 }
 createRoot(document.getElementById('root')!).render(

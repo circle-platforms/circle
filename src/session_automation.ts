@@ -26,6 +26,7 @@ import {
   goalTokens,
   MOST_IDLE_TURNS,
   newGoal,
+  openedGoal,
   outOfBudget,
   parseGoalCommand,
   PAUSE_REASONS,
@@ -275,10 +276,9 @@ export class SessionAutomation {
   private readonly workers = new Map<string, Pick<Turn, 'owner' | 'payer'>>();
 
   constructor(private readonly host: AutomationHost) {
-    this.goal = host.store.goal(host.sessionId);
-    if (this.goal?.status !== 'active') return;
-    // Nothing goes on by itself in a conversation whose Circle was killed
-    this.goal = pausedGoal(this.goal, 'closed', PAUSE_REASONS.closed);
+    const saved = host.store.goal(host.sessionId);
+    this.goal = saved && openedGoal(saved);
+    if (!this.goal || this.goal === saved) return;
     try {
       host.store.setGoal(host.sessionId, this.goal);
     } catch {
@@ -320,35 +320,22 @@ export class SessionAutomation {
     };
   }
   private get goalView(): AutomationView['goal'] {
-    const goal = this.goal;
-    if (!goal || (goal.status !== 'active' && goal.status !== 'paused'))
-      return undefined;
-    const { id, objective, status, pause, turns, tokens, budget } = goal;
+    const view = goalView(this.goal, this.elapsed);
+    if (!view) return undefined;
+    if (sameGoal(this.goal, this.naming)) view.title = '';
+    if (view.status === 'paused') return view;
     return {
-      id,
-      objective,
-      title: sameGoal(goal, this.naming) ? '' : shortTitle(goal),
-      status,
-      ...(pause ? { pause } : {}),
-      outOfBudget: outOfBudget(goal),
-      ...(status === 'active'
-        ? {
-            doing: this.turn?.work
-              ? ('turn' as const)
-              : this.asking?.review
-                ? ('review' as const)
-                : this.waiting
-                  ? ('jobs' as const)
-                  : ('next' as const),
-            ...(this.waiting && this.checkAt(this.waiting) === Infinity
-              ? { onlyWaits: true as const }
-              : {}),
-          }
+      ...view,
+      doing: this.turn?.work
+        ? 'turn'
+        : this.asking?.review
+          ? 'review'
+          : this.waiting
+            ? 'jobs'
+            : 'next',
+      ...(this.waiting && this.checkAt(this.waiting) === Infinity
+        ? { onlyWaits: true as const }
         : {}),
-      turns,
-      tokens,
-      ...(budget === undefined ? {} : { budget }),
-      ms: this.elapsed,
     };
   }
   /** The loops as Stop hooks are told of them. */
@@ -1254,6 +1241,27 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       reasonFromRuntime: error instanceof UnusableReply,
     });
   }
+}
+/** A goal as a screen shows it, also one that nobody drives. Nothing once it has ended. */
+export function goalView(
+  goal: SessionGoal | undefined,
+  ms = goal?.ms ?? 0,
+): AutomationView['goal'] {
+  if (!goal || (goal.status !== 'active' && goal.status !== 'paused'))
+    return undefined;
+  const { id, objective, status, pause, turns, tokens, budget } = goal;
+  return {
+    id,
+    objective,
+    title: shortTitle(goal),
+    status,
+    ...(pause ? { pause } : {}),
+    outOfBudget: outOfBudget(goal),
+    turns,
+    tokens,
+    ...(budget === undefined ? {} : { budget }),
+    ms,
+  };
 }
 /** The objective in a few words: the model's, else its own first ones. */
 function shortTitle({ title, objective }: SessionGoal): string {

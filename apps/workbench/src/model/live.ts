@@ -1465,12 +1465,13 @@ export class LiveRuntime implements RuntimePort {
     name: string,
     args = '',
     sessionId = this.snapshot.activeSessionId,
+    goal?: Parameters<RuntimePort['command']>[3],
   ): Promise<CommandResult> => {
     const opening = (parseSlash('/' + name)?.name ?? name) === 'new';
     // Before the awaits, so keys during the native round-trip are kept.
     if (opening) armComposerFocus();
     try {
-      return await this.dispatchCommand(name, args, sessionId);
+      return await this.dispatchCommand(name, args, sessionId, goal);
     } catch (error) {
       if (opening) cancelComposerFocus();
       throw error;
@@ -1480,6 +1481,7 @@ export class LiveRuntime implements RuntimePort {
     name: string,
     args = '',
     sessionId = this.snapshot.activeSessionId,
+    goal?: Parameters<RuntimePort['command']>[3],
   ): Promise<CommandResult> => {
     await this.changes;
     name = parseSlash('/' + name)?.name ?? name;
@@ -1625,7 +1627,11 @@ export class LiveRuntime implements RuntimePort {
       return { notice: t('Circle integrations reloaded') };
     }
     if (name === 'goal' || name === 'loop') {
-      const result = (await native('session-automation', { name, args })) as {
+      const result = (await native('session-automation', {
+        name,
+        args,
+        ...(goal ? { goal } : {}),
+      })) as {
         notice: AutomationNotice;
       };
       return {

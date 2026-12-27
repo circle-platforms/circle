@@ -137,9 +137,15 @@ test('a session column keeps the composer inside the window', () => {
   assert.match(convo, /overflow-y:\s*auto/);
   const compose = library.match(/\.ch-wb-compose \{[^}]*\}/)?.[0] ?? '';
   assert.match(compose, /flex:\s*none/);
-  // A message box dragged taller still leaves the transcript most of the window.
-  const area = css.match(/^\.composer-area \{[^}]*\}/m)?.[0] ?? '';
-  assert.match(area, /max-height:\s*58%/);
+  // A message box dragged taller still leaves the transcript most of the window: the area's
+  // share of it is the library's too, and no rule here hides that.
+  const share =
+    library.match(
+      /\.ch-wb-compose:not\(\.ch-wb-compose--home\) \{[^}]*\}/,
+    )?.[0] ?? '';
+  assert.match(share, /display:\s*flex/);
+  assert.match(share, /max-height:\s*58%/);
+  assert.doesNotMatch(css, /\.composer-area|\.queue\b/);
 });
 
 // The owner's decision (2026-10-28): search, settings and hiding the sidebar are

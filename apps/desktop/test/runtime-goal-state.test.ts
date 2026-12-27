@@ -1,0 +1,533 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { RuntimeController } from '../src/runtime-controller.ts';
+import { afterRuntime } from '../src/goal-state.ts';
+import { ScriptedModel } from '../../../src/testing.ts';
+import { AgentRuntime } from '../../../src/runtime.ts';
+import { CheckpointStore } from '../../../src/checkpoint_store.ts';
+import {
+  defaultSettings,
+  saveSettings,
+  trustFolder,
+} from '../../../src/settings.ts';
+import {
+  emptyUsage,
+  type Message,
+  type ModelRequest,
+  type ModelResponse,
+} from '../../../src/types.ts';
+import type {
+  RuntimeCommandName,
+  RuntimeUpdate,
+} from '../src/runtime-protocol.ts';
+import type { Session } from '../../workbench/src/model/types.ts';
+import { patience } from './helpers/patience.mjs';
+
+// What the window is told of the goal and the loops of the conversation on screen: after each
+// thing that changes them, in a publication of its own accord, and never for the clock.
+const say = (
+  content: string,
+  tool_calls?: Message['tool_calls'],
+  tokens = 3,
+): ModelResponse => ({
+  message: { id: randomUUID(), role: 'assistant', content, tool_calls },
+  usage: { ...emptyUsage(), input_tokens: tokens, output_tokens: 0 },
+});
+const verdict = (status: string) =>
+  say(JSON.stringify({ status, reason: 'as shown' }));
+const hangs = (request: ModelRequest) =>
+  new Promise<never>((_, reject) =>
+    request.signal.addEventListener('abort', () =>
+      reject(request.signal.reason),
+    ),
+  );
+const byModel = (args: Record<string, unknown>) =>
+  say('', [{ id: randomUUID(), name: 'goal', args }]);
+
+type Replies = ConstructorParameters<typeof ScriptedModel>[0];
+async function world(
+  t: TestContext,
+  replies: Replies,
+  given: { root?: string; model?: ScriptedModel } = {},
+) {
+  const root =
+    given.root ?? (await mkdtemp(join(tmpdir(), 'circle-goal-state-')));
+  const home = join(root, 'home');
+  const workspace = join(root, 'workspace');
+  if (!given.root) {
+    await mkdir(home);
+    await mkdir(join(workspace, '.git'), { recursive: true });
+    saveSettings(trustFolder(defaultSettings(), workspace), home);
+    t.after(() => rm(root, { recursive: true, force: true }));
+  }
+  const model = given.model ?? new ScriptedModel(replies);
+  const updates: RuntimeUpdate[] = [];
+  const controller = new RuntimeController({
+    home,
+    workspace,
+    userHome: home,
+    model,
+    emit: (update) => updates.push(update),
+  });
+  t.after(() => controller.close());
+  /** The conversation on screen as the window has it: from the last publication, not asked for. */
+  const shown = (): Session => {
+    const { sessions, activeSessionId } = updates.at(-1)!.snapshot;
+    return sessions.find((row) => row.id === activeSessionId)!;
+  };
+  const call = (
+    name: RuntimeCommandName,
+    payload: Record<string, unknown> = {},
+  ) =>
+    controller.dispatch({
+      id: randomUUID(),
+      name,
+      payload,
+      sessionId: shown()?.id ?? controller.snapshot().activeSessionId,
+    });
+  const goal = async (args: string, more: Record<string, unknown> = {}) => {
+    const reply = await call('session-automation', {
+      name: 'goal',
+      args,
+      ...more,
+    });
+    return reply.ok ? undefined : reply.error;
+  };
+  const when = async (check: () => boolean, what: string) => {
+    const end = Date.now() + patience(8000);
+    while (!check()) {
+      if (Date.now() > end)
+        throw Error(
+          `timed out: ${what} · ${JSON.stringify(shown().goal)} · ${model.requests.length} requests`,
+        );
+      await delay(5);
+    }
+  };
+  controller.publish();
+  return {
+    root,
+    home,
+    workspace,
+    model,
+    updates,
+    controller,
+    shown,
+    call,
+    goal,
+    when,
+  };
+}
+
+test('set, paused, resumed, edited and cleared: the window has each at once, with a clock that needs no word', async (t) => {
+  const f = await world(t, [hangs, hangs]);
+  assert.equal(f.shown().goal, undefined);
+  const from = Date.now();
+  assert.equal(await f.goal('--budget 5000 port the parser'), undefined);
+  const set = f.shown().goal!;
+  assert.deepEqual(
+    { ...set, id: '', since: 0, ms: 0 },
+    {
+      id: '',
+      objective: 'port the parser',
+      title: 'port the parser',
+      status: 'active',
+      budget: 5000,
+      since: 0,
+      ms: 0,
+    },
+    'and nothing more than the card needs: no tokens, no turns',
+  );
+  assert.ok(set.since! >= from && set.since! <= Date.now());
+  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
+  await f.when(() => f.shown().state === 'waiting', 'the turn shows');
+  // The model is silent, and so is the runtime: the window counts the seconds by itself
+  const published = f.updates.length;
+  await delay(1_300);
+  assert.equal(f.updates.length, published);
+  assert.ok(Math.abs(f.shown().goal!.since! - set.since!) < 50);
+
+  assert.equal(await f.goal('pause'), undefined);
+  const paused = f.shown().goal!;
+  assert.equal(paused.status, 'paused');
+  assert.deepEqual(paused.pause, { by: 'user', reason: 'you paused it' });
+  assert.ok(paused.ms! >= 1_300 && paused.since === undefined);
+  await f.when(() => f.shown().state === 'idle', 'its turn stops with it');
+  assert.equal(
+    await f.goal('edit --budget 9000 -- --port the printer'),
+    undefined,
+  );
+  assert.equal(f.shown().goal!.objective, '--port the printer');
+  assert.equal(f.shown().goal!.budget, 9000);
+  assert.equal(f.shown().goal!.status, 'paused');
+  assert.equal(await f.goal('resume'), undefined);
+  const resumed = f.shown().goal!;
+  assert.equal(resumed.status, 'active');
+  assert.equal(resumed.pause, undefined);
+  assert.ok(Date.now() - resumed.since! >= 1_300, 'the time goes on');
+  await f.when(() => f.model.requests.length === 2, 'it goes on');
+  assert.match(
+    f.model.requests[1]!.messages.at(-1)!.content,
+    /^Work toward this goal: --port the printer/,
+  );
+  assert.equal(await f.goal('clear'), undefined);
+  assert.equal(f.shown().goal, undefined);
+  await f.when(() => f.shown().state === 'idle', 'its turn stops with it');
+  assert.equal(f.model.requests.length, 2);
+});
+
+test('a goal is paused during its review, and what a card sends for another goal is refused', async (t) => {
+  const f = await world(t, [
+    say('did some'),
+    hangs,
+    say('done'),
+    verdict('complete'),
+  ]);
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 2, 'the review runs');
+  assert.equal(f.shown().state, 'idle', 'between its turns');
+  const { id, objective } = f.shown().goal!;
+  for (const other of [
+    { id: 'other', objective },
+    { id, objective: 'another text' },
+    { id, objective, budget: 1 },
+  ])
+    assert.equal(
+      await f.goal('clear', { goal: other }),
+      'the goal has changed meanwhile',
+    );
+  assert.equal(f.shown().goal!.status, 'active');
+  assert.equal(await f.goal('pause', { goal: { id, objective } }), undefined);
+  assert.equal(f.shown().goal!.status, 'paused');
+  await delay(50);
+  assert.equal(f.model.requests.length, 2, 'nothing goes on with it');
+  assert.equal(
+    await f.goal('edit -- port the printer', { goal: { id, objective } }),
+    undefined,
+  );
+  assert.equal(
+    await f.goal('edit -- over it', { goal: { id, objective } }),
+    'the goal has changed meanwhile',
+  );
+  assert.equal(f.shown().goal!.objective, 'port the printer');
+  await f.goal('resume');
+  // It ends by itself: no card any more
+  await f.when(() => f.shown().goal === undefined, 'the goal ends');
+  assert.equal(f.model.requests.length, 4);
+});
+
+test('a failed request, a spent budget and esc pause it with their reasons', async (t) => {
+  const f = await world(t, [
+    async () => {
+      throw Error('400 this model does not exist');
+    },
+    say('a long answer', undefined, 80),
+    verdict('continue'),
+    say('last words'),
+    hangs,
+  ]);
+  await f.goal('port the parser');
+  await f.when(() => f.shown().goal?.status === 'paused', 'the failure');
+  assert.equal(f.shown().goal!.pause!.by, 'error');
+  assert.match(f.shown().goal!.pause!.reason, /this model does not exist/);
+  await f.goal('edit --budget 50');
+  await f.goal('resume');
+  await f.when(
+    () => f.shown().goal?.pause?.by === 'budget',
+    'the budget is spent',
+  );
+  assert.equal(f.shown().goal!.outOfBudget, true);
+  assert.match((await f.goal('resume'))!, /out of budget/);
+  await f.when(() => f.shown().state === 'idle', 'the last request is over');
+  await f.goal('edit --budget 5000');
+  assert.equal(f.shown().goal!.outOfBudget, undefined);
+  assert.equal(f.shown().goal!.budget, 5000);
+  const before = f.model.requests.length;
+  await f.goal('resume');
+  await f.when(() => f.model.requests.length > before, 'it goes on');
+  await f.call('abort');
+  await f.when(() => f.shown().goal?.status === 'paused', 'esc');
+  assert.deepEqual(f.shown().goal!.pause, {
+    by: 'interrupt',
+    reason: 'you stopped it',
+  });
+});
+
+test('the model pauses, changes and resumes it at a request, and the window follows', async (t) => {
+  const f = await world(t, [
+    hangs,
+    byModel({ action: 'edit', objective: 'port the printer' }),
+    byModel({ action: 'resume' }),
+    byModel({ action: 'pause' }),
+    say('it waits now'),
+  ]);
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
+  await f.goal('pause');
+  await f.when(() => f.shown().state === 'idle', 'the turn stops');
+  await f.call('prompt', { text: 'make it the printer, go on, and wait' });
+  await f.when(() => f.model.requests.length === 5, 'the model acted');
+  await f.when(() => f.shown().state === 'idle', 'the turn ends');
+  const seen = f.updates
+    .map(({ snapshot }) => snapshot.sessions[0]!.goal)
+    .filter((goal) => goal !== undefined)
+    .map((goal) => `${goal.status} · ${goal.objective}`)
+    .filter((line, index, all) => line !== all[index - 1]);
+  assert.deepEqual(seen, [
+    'active · port the parser',
+    'paused · port the parser',
+    'paused · port the printer',
+    'active · port the printer',
+    'paused · port the printer',
+  ]);
+  assert.equal(f.shown().goal!.pause!.by, 'model');
+});
+
+test('the few words for a long goal come later, and the window gets them', async (t) => {
+  const text =
+    'Move the parser to the new API: list every caller of the old one first, then replace them one by one and keep the messages';
+  const asked: ((title: string) => void)[] = [];
+  let title: string | undefined;
+  class Named extends ScriptedModel {
+    sideRequests = true;
+    override async complete(request: ModelRequest) {
+      // The one request that asks for a title gives no tools
+      if (request.tools.length) return super.complete(request);
+      return say(
+        title ?? (await new Promise<string>((done) => asked.push(done))),
+      );
+    }
+  }
+  const f = await world(t, [], { model: new Named([hangs]) });
+  await f.goal(text);
+  assert.equal(f.shown().goal!.title, '');
+  assert.equal(f.shown().goal!.objective, text);
+  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
+  await f.when(() => asked.length > 0, 'the title is asked for');
+  title = 'Port the parser';
+  for (const name of asked) name(title);
+  await f.when(() => f.shown().goal!.title !== '', 'the title');
+  assert.equal(f.shown().goal!.title, 'Port the parser');
+  assert.equal(f.shown().goal!.status, 'active');
+});
+
+test('another conversation has its own, /new takes it away, and a new runtime finds it paused', async (t) => {
+  const f = await world(t, [say('hello'), hangs, hangs]);
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 1 && f.shown().state === 'idle',
+    'the answer',
+  );
+  const first = f.shown().id;
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 2, 'the goal is at work');
+  await f.call('new-session');
+  assert.notEqual(f.shown().id, first);
+  assert.equal(f.shown().goal, undefined);
+  await f.call('select-session', { id: first });
+  assert.equal(f.shown().goal!.status, 'active', 'it went on meanwhile');
+  await f.call('new-session', { leaves: first });
+  assert.equal(f.shown().goal, undefined);
+  await f.call('select-session', { id: first });
+  assert.equal(f.shown().goal, undefined, '/new took it away');
+  await f.goal('port the printer');
+  await f.when(() => f.model.requests.length === 3, 'the next goal is at work');
+  // The runtime dies: nothing was said to the store
+  const store = new CheckpointStore(f.home);
+  const active = store.goal(first)!;
+  assert.equal(active.status, 'active');
+  await delay(50);
+  f.controller.publish();
+  const stopped = afterRuntime(f.shown()).goal;
+  await f.controller.close();
+  store.setGoal(first, active);
+  store.close();
+  const again = await world(t, [], { root: f.root });
+  assert.equal(again.shown().id, first);
+  assert.equal(again.shown().goal!.status, 'paused');
+  assert.equal(again.shown().goal!.pause!.by, 'closed');
+  assert.equal(again.shown().goal!.objective, 'port the printer');
+  assert.deepEqual(
+    stopped,
+    again.shown().goal,
+    'and until then the window showed the same, its time too',
+  );
+});
+
+test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
+  const f = await world(t, [say('hello'), hangs, say('hello again'), hangs]);
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 1 && f.shown().state === 'idle',
+    'the answer',
+  );
+  const first = f.shown().id;
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 2, 'the goal is at work');
+  await f.goal('pause');
+  await f.when(() => f.shown().state === 'idle', 'its turn has stopped');
+  await f.call('new-session');
+  const second = f.shown().id;
+  await f.call('prompt', { text: 'hi here' });
+  await f.when(
+    () => f.model.requests.length === 3 && f.shown().state === 'idle',
+    'the other answer',
+  );
+  await f.call('delete-session', { id: second });
+  await f.when(() => f.shown().id === first, 'the first one opens');
+  await f.when(() => f.shown().goal?.status === 'paused', 'its goal is there');
+  await f.goal('resume');
+  await f.when(() => f.model.requests.length === 4, 'the goal goes on');
+  await f.goal('pause');
+  await f.when(
+    () => f.shown().state === 'idle' && f.shown().goal?.status === 'paused',
+    'the goal is still there',
+  );
+});
+
+test('a conversation that another Circle drives shows no goal, and shows it paused once that one is gone', async (t) => {
+  const f = await world(t, []);
+  const other = new AgentRuntime({
+    home: f.home,
+    workspace: f.workspace,
+    settings: defaultSettings(),
+    model: new ScriptedModel([say('hello'), hangs]),
+    headless: true,
+  });
+  let open = true;
+  t.after(() => (open ? other.close() : undefined));
+  await other.harness.run('hi there');
+  other.sessionAutomation('goal', 'set in the terminal');
+  await f.call('select-session', { id: other.session.id });
+  assert.equal(f.shown().id, other.session.id);
+  assert.equal(f.shown().occupied, true);
+  assert.equal(f.shown().goal, undefined, 'the record says nothing about now');
+  await other.close();
+  open = false;
+  f.controller.publish();
+  assert.equal(f.shown().goal!.status, 'paused');
+  assert.equal(f.shown().goal!.objective, 'set in the terminal');
+  assert.equal(await f.goal('edit -- and changed here'), undefined);
+  assert.equal(f.shown().goal!.objective, 'and changed here');
+});
+
+test('while the runtime of the window may only read the conversation, no goal is offered that a press could not act on', async (t) => {
+  const f = await world(t, [hangs, hangs]);
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 1, 'the goal is at work');
+  await f.goal('pause');
+  await f.when(() => f.shown().state === 'idle', 'its turn stops');
+  const { id: first, goal } = f.shown();
+  const { id, objective } = goal!;
+  await f.call('new-session');
+  const other = new AgentRuntime({
+    home: f.home,
+    workspace: f.workspace,
+    settings: defaultSettings(),
+    model: new ScriptedModel([hangs]),
+    headless: true,
+    sessionId: first,
+  });
+  let open = true;
+  t.after(() => (open ? other.close() : undefined));
+  assert.equal(other.viewOnly, false);
+  other.sessionAutomation('goal', 'set in the terminal');
+  await f.call('select-session', { id: first });
+  assert.equal(f.shown().goal, undefined);
+  const refused = 'session is not writable';
+  assert.equal(await f.goal('pause'), refused);
+  assert.equal(
+    await f.goal('pause', { goal: { id, objective } }),
+    refused,
+    'and not that the goal has changed',
+  );
+  await other.close();
+  open = false;
+  f.controller.publish();
+  assert.equal(await f.goal('resume'), refused);
+  assert.equal(f.shown().goal, undefined, 'it still may only read');
+  // Opened again, the conversation is the window's
+  await f.call('new-session');
+  await f.call('select-session', { id: first });
+  const now = f.shown().goal!;
+  assert.equal(now.objective, 'set in the terminal');
+  assert.equal(now.status, 'paused');
+  assert.equal(
+    await f.goal('resume', { goal: { id: now.id, objective: now.objective } }),
+    undefined,
+  );
+  assert.equal(f.shown().goal!.status, 'active');
+});
+
+test('in a folder that is not trusted any more a press is refused as the typed command is, and what the window shows is so', async (t) => {
+  const f = await world(t, [say('did some'), hangs]);
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 2, 'the review runs');
+  const { id, objective } = f.shown().goal!;
+  const { workspaceId } = f.shown();
+  const reply = await f.call('trust', { enabled: false, workspaceId });
+  assert.equal(reply.ok, true, reply.error);
+  const refused = 'trust the workspace before running Circle';
+  assert.equal(await f.goal('pause'), refused);
+  assert.equal(
+    await f.goal('pause', { goal: { id, objective } }),
+    refused,
+    'as the typed command',
+  );
+  assert.equal(f.shown().goal!.status, 'active');
+});
+
+test('loops come with their prompts and the time of the next run, beside a goal or alone', async (t) => {
+  const f = await world(t, [say('checked'), say('looked'), hangs]);
+  await f.call('session-automation', { name: 'loop', args: '5m check it' });
+  await f.when(() => f.model.requests.length === 1, 'the first run');
+  await f.when(() => f.shown().state === 'idle', 'it ends');
+  const [loop] = f.shown().loops!;
+  assert.deepEqual(Object.keys(loop!).sort(), ['id', 'next', 'prompt']);
+  assert.equal(loop!.prompt, 'check it');
+  const left = loop!.next - Date.now();
+  assert.ok(left > 200_000 && left <= 300_000, String(left));
+  assert.equal(f.shown().goal, undefined);
+  await f.call('session-automation', {
+    name: 'loop',
+    args: 'stop ' + loop!.id,
+  });
+  assert.equal(f.shown().loops, undefined);
+});
+
+test('once the runtime has stopped the goal no longer runs and the loops are gone', () => {
+  const goal = {
+    id: 'g1',
+    objective: 'port the parser',
+    title: 'port the parser',
+    status: 'active' as const,
+    since: 1_000,
+    ms: 60_000,
+  };
+  assert.deepEqual(
+    afterRuntime({ goal, loops: [{ id: 'a', prompt: 'b', next: 9 }] }),
+    {
+      goal: {
+        id: 'g1',
+        objective: 'port the parser',
+        title: 'port the parser',
+        status: 'paused',
+        pause: { by: 'closed', reason: 'Circle was closed' },
+        ms: 60_000,
+      },
+      loops: undefined,
+    },
+  );
+  const paused = {
+    ...goal,
+    status: 'paused' as const,
+    since: undefined,
+    ms: 5,
+    pause: { by: 'user' as const, reason: 'you paused it' },
+  };
+  assert.deepEqual(afterRuntime({ goal: paused }).goal, paused);
+});

@@ -11,6 +11,7 @@ import { menuClass } from 'circle-design/components/dropdown-menu';
 import { BASE } from 'circle-design/base';
 import { EMPTY_PARTS } from 'circle-design/components/empty-state';
 import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { GOAL_PARTS } from 'circle-design/components/goal';
 import { RemoteBotChat } from '../features/RemoteBotChat';
 import { HubReloginForm } from '../components/HubSignIn';
 import {
@@ -130,6 +131,7 @@ import { DrawerHandle } from '../features/DrawerHandle';
 import { popoutKey, popoutTitle, usePopouts } from '../model/popouts';
 import { addDraftAttachment } from '../model/draft-attachments';
 import { Overview } from '../features/Overview';
+import { useGoal } from '../features/Goal';
 import { ModeChromeProvider } from '../features/mode-chrome';
 import {
   clampDrawer,
@@ -174,7 +176,11 @@ import { isSessionBrowser } from '../model/browser';
 import type { TerminalEvent } from '../../../desktop/src/contracts';
 import type { TerminalSnapshot } from '../../../desktop/src/workspace/terminal';
 import { isSessionTerminal } from '../features/useTerminalState';
-import { armComposerFocus, sealComposerFocus } from '../model/composer-focus';
+import {
+  armComposerFocus,
+  focusMessageComposer,
+  sealComposerFocus,
+} from '../model/composer-focus';
 import { TOOLTIP_DELAY_MS } from '../model/tooltip';
 import {
   effectiveBindings,
@@ -868,6 +874,18 @@ export function App() {
     if (active === document.body || workCluster.current?.contains(active))
       opener.focus({ preventScroll: true });
   }, [overlaid]);
+  // The goal and the loops: a card of the overview, or a row above the message box in every
+  // render that has no overview. The keyboard goes back to the message box when what had it
+  // there is gone, or to the overview while that lies over the conversation.
+  const goal = useGoal(session, () => {
+    if (overlaid) workCluster.current?.focus({ preventScroll: true });
+    else
+      focusMessageComposer(
+        mainStack.current?.querySelector<HTMLTextAreaElement>(
+          '.composer textarea',
+        ),
+      );
+  });
   // Escape leaves the full view from anywhere in the window. The panel's own
   // handler only hears keys while the panel itself is focused.
   useEffect(() => {
@@ -881,11 +899,11 @@ export function App() {
       )
         return;
       // A dialog or a menu takes Escape itself, and so do the browser's address and
-      // find fields
+      // find fields and the form of the goal
       if (document.querySelector('[role="dialog"], [role="menu"]')) return;
       if (
         event.target instanceof Element &&
-        event.target.closest('.native-browser input')
+        event.target.closest(`.native-browser input, .${GOAL_PARTS.form}`)
       )
         return;
       event.preventDefault();
@@ -1699,6 +1717,7 @@ export function App() {
     // The conversation lays out straight in the main column
     <NativeResourceBoundary name={t('conversation')} resetKey={session.id}>
       <Conversation
+        goal={overviewShown ? undefined : goal}
         queueRequest={queueRequest}
         focusComposer={
           location.pathname === `/session/${session.id}`
@@ -2108,6 +2127,7 @@ export function App() {
                     }
                   >
                     <Overview
+                      goal={goal}
                       onPanel={onPanel}
                       onSession={(id) =>
                         perform(() => selectSessionAndNavigate(id))

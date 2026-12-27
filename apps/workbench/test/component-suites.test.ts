@@ -182,6 +182,7 @@ test('the component gate preserves prior journeys and includes each native regre
           'files-git-marks-ui.mjs',
           'drawer-auto-open-ui.mjs',
           'overview-cards-ui.mjs',
+          'goal-card-ui.mjs',
           'workflow-run-ui.mjs',
           'transcript-layout-ui.mjs',
           'row-actions-ui.mjs',
@@ -263,6 +264,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'files-git-marks-ui.mjs',
     'drawer-auto-open-ui.mjs',
     'overview-cards-ui.mjs',
+    'goal-card-ui.mjs',
     'workflow-run-ui.mjs',
     'transcript-layout-ui.mjs',
     'row-actions-ui.mjs',
@@ -281,7 +283,7 @@ test('the component gate preserves prior journeys and includes each native regre
     'conformance-ui.mjs',
   ])
     assert.equal(COMPONENT_SUITES.filter((item) => item === name).length, 1);
-  assert.equal(new Set(COMPONENT_SUITES).size, 83);
+  assert.equal(new Set(COMPONENT_SUITES).size, 84);
 });
 
 test('safe file undo remains a required component journey', () => {

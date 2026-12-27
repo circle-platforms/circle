@@ -16,6 +16,7 @@ import type {
 import { RuntimeTokenBuffer } from './runtime-token-stream';
 import { runtimeCommandDiagnosticMetadata } from './runtime-performance-diagnostics';
 import { runtimeFailure } from './runtime-failure';
+import { afterRuntime } from './goal-state';
 import type { PrivateExternalFileRequest } from './runtime-external-file-channel';
 import type { LocalTerminalRow, RuntimeCommandWait } from './contracts';
 import {
@@ -499,6 +500,7 @@ export class RuntimeSupervisor {
                 ? ('paused' as const)
                 : session.state,
             turn: undefined,
+            ...afterRuntime(session),
             ...(session.turn || session.state === 'waiting'
               ? { actionError: error.message }
               : {}),

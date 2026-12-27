@@ -117,6 +117,12 @@ export function pausedGoal(
 ): SessionGoal {
   return { ...goal, status: 'paused', pause: { by, reason, at } };
 }
+/** A saved goal as its conversation finds it when it opens: nothing goes on by itself after Circle was killed. */
+export function openedGoal(goal: SessionGoal): SessionGoal {
+  return goal.status === 'active'
+    ? pausedGoal(goal, 'closed', PAUSE_REASONS.closed)
+    : goal;
+}
 export function activeGoal(goal: SessionGoal): SessionGoal {
   const { pause: _pause, ...rest } = goal;
   return { ...rest, status: 'active' };

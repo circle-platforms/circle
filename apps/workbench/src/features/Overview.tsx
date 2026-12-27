@@ -40,6 +40,7 @@ import { useRuntime } from '../app/context';
 import { FileIcon } from '../components/FileIcon';
 import { ICON_BUTTON } from '../components/ui';
 import { PendingOperations } from './PendingOperations';
+import { GoalBody, GoalSummary, showsGoal, type GoalControls } from './Goal';
 import { PlanUsageRows, PlanUsageSummary } from './PlanUsage';
 import { useSources } from '../components/SourceNavigation';
 import { copyText, desktopHost } from '../host';
@@ -78,6 +79,7 @@ const PULL_REQUESTS_SHOWN = 2;
 
 type CardId =
   | 'environment'
+  | 'goal'
   | 'context'
   | 'usage'
   | 'progress'
@@ -86,6 +88,7 @@ type CardId =
   | 'changes';
 const OPEN: Record<CardId, boolean> = {
   environment: true,
+  goal: true,
   context: false,
   usage: true,
   progress: true,
@@ -320,7 +323,8 @@ function PullRequestStatus({ pull }: { pull: PullRequestSummary }) {
 /**
  * The conversation's summary, beside it and always in view while there is room: where it
  * runs, how full its context is, what is in progress, what it produced and what is not
- * on GitHub yet. It only shows. A row's arrow takes the person to where it is done.
+ * on GitHub yet. It shows, and a row's arrow takes the person to where something is done; the
+ * goal is paused, changed and cleared here, and the changes card asks for a pull request.
  */
 /** Team and personal memory the model was given: counts first, the documents on request. */
 function SessionMemory({
@@ -373,6 +377,7 @@ function SessionMemory({
   );
 }
 export function Overview({
+  goal,
   onPanel,
   onSession,
   onStartPullRequest,
@@ -380,6 +385,8 @@ export function Overview({
   show,
   onShown,
 }: {
+  /** The conversation's goal, with its buttons, and its loops. */
+  goal?: GoalControls;
   onPanel: (panel: PanelId, selection?: string) => void;
   /** Open the memory page on one scope. */
   onMemory?: (scope: 'team' | 'personal') => void;
@@ -402,6 +409,11 @@ export function Overview({
     OPEN,
   );
   const toggle = (id: CardId) => setOpen((old) => ({ ...old, [id]: !old[id] }));
+  // Words whose goal went away are not folded out of sight
+  const left = goal?.left.length ?? 0;
+  useEffect(() => {
+    if (left) setOpen((old) => ({ ...old, goal: true }));
+  }, [left]);
   const [moreOutputs, setMoreOutputs] = useState(false);
   const [moreJobs, setMoreJobs] = useState(false);
   const [morePlan, setMorePlan] = useState(false);
@@ -577,6 +589,18 @@ export function Overview({
           </Row>
         )}
       </Card>
+
+      {goal && showsGoal(goal) && (
+        <Card
+          id="goal"
+          title={goal.goal || left ? t('goal') : t('loops')}
+          open={open.goal}
+          onToggle={() => toggle('goal')}
+          summary={<GoalSummary {...goal} />}
+        >
+          <GoalBody controls={goal} />
+        </Card>
+      )}
 
       <Card
         id="context"

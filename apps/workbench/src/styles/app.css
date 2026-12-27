@@ -129,13 +129,6 @@ pre:not(.ch-code-body) {
   margin: 12px 0;
   white-space: pre-line;
 }
-/* The message box's area is the library's ch-wb-compose. A box dragged taller still leaves
-   the transcript most of the window, its parts shrinking inside this height. */
-.composer-area {
-  max-height: 58%;
-  display: flex;
-  flex-direction: column;
-}
 .project-chip > span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -536,9 +529,6 @@ textarea.short {
   .message.user {
     margin-left: 10px;
   }
-  .composer-area {
-    max-height: 60%;
-  }
   .tool-head,
   .tool-row,
   .tool-row-end {
@@ -768,11 +758,6 @@ textarea.short {
 .folder-banner {
   margin-bottom: 10px;
 }
-/* The input box and the footbar under it. The transcript scrolls; this stays. In its flex
-   column each part takes the width the library's ch-wb-compose allows it, up to 1280px. */
-.composer-area > * {
-  width: 100%;
-}
 /* The ChatGPT sign-in address is the design library's wrapped code block, which copies
    itself and selects as a whole; here only its height: five lines under the block's top
    padding, then it scrolls. */
@@ -831,9 +816,6 @@ textarea.short {
   }
 }
 @media (max-width: 760px) {
-  .composer-area {
-    padding: 0 12px 8px;
-  }
   .message.user {
     margin-left: 12px;
   }

@@ -118,7 +118,7 @@ test('built-in command help and automation receipts follow the current desktop l
         'choosing the next time failed · model output limit reached; response incomplete',
       reasonFromRuntime: true,
     }),
-    '已停止定时任务 demo · 选择下次执行时间失败 · ' +
+    '已停止循环 demo · 选择下次执行时间失败 · ' +
       ZH_CN['model output limit reached; response incomplete'],
   );
   assert.equal(
