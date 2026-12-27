@@ -4,6 +4,30 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ## Unreleased
 
+## 1.28.0 - 2026-12-27
+
+### Added
+- **A goal is in view while it holds.** In the terminal a line above the input box says `goal active` or `goal paused` and for how long the goal has been at work; at the right end of the box's top edge stand the goal in a few words and what to press or type next, such as `esc pauses` or `/goal resume`. In the desktop application the goal is a card of the overview, and a row above the message box while the overview is closed or has no room, both with buttons to pause, resume, edit and clear it. Session loops are shown there too, with the time of the next run. See [Goals](docs/usage.md#goals).
+- **The model pauses, resumes or changes a goal when you ask it to**, with a tool of its own. It cannot set, clear or complete one, and it resumes one only in a turn that read a message of yours.
+- **A paused goal can be changed.** `/goal edit TEXT` and `/goal edit --budget N` keep its turns, tokens and time.
+- **`circle -p "/goal TEXT"` works toward a goal without a screen**, for as many turns as it needs, and exits with `0` only when the goal is complete, which one that reached a limit written in its text is too. `/loop` is refused there. A schedule can have a goal as its prompt too. See [Print mode](docs/cli.md#print-mode).
+- **The number of subagents of a workflow that work at once can be set**, from 1 to 256, in the desktop's settings → workspace → workflows, or as `workflow_agents` in `settings.json`. It is still six when you set nothing, and `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` wins over it.
+
+### Changed
+- **Whatever stops a goal before its end pauses it, and says why.** `esc` or `ctrl+c`, closing Circle, going to another conversation in the terminal, a request that failed for good, a hook and a spent budget do so, and `/goal pause` now stops the turn the goal works in as well. Only `/goal resume` goes on with it, or the model when you ask; with a spent budget it is raised first, with `/goal edit --budget N`. A goal of an earlier version is kept: its conversation opens with it paused, as before, and goes on in the same way.
+- **`/goal TEXT` is refused while another goal is active**, and the line goes back to the input box; it used to replace the goal. A paused one is still replaced. `/new` removes the goal and the loops of the conversation it leaves.
+- **More words are commands of `/goal`**: `status` and `edit`, and `stop`, `off`, `reset`, `none` and `cancel`, which clear the goal as `clear` does. A goal that starts with one of them is written `/goal -- stop the memory leak`. A goal has at most 8,000 characters; the rest goes in a file that it names with `@`.
+- **The review of a goal is the conversation's own next request**, so an endpoint that caches prompts reads most of it from there. It waits while background jobs that the model started still run, and so does the next turn: the end of a job starts a turn that reads what it printed, and if none ends a turn looks at the jobs after 30 minutes (`CIRCLE_GOAL_CHECKIN_MINUTES`), then after one hour, and every two hours from then on. The line above the input box and the desktop's card say which job the goal waits for and when it looks next. A budget counts what no cache gave, and also the subagents that work for the goal; when it is spent, the model says once what is done and what is left.
+- **`/jobs` lists the goal and the loops too**, and `ctrl+k` there pauses the goal or stops a loop with the check it is running. `/loop` gives the times of this computer's clock.
+- **Programs are told of goals.** `--mode json` has a `goal` event, and in RPC mode `agent_settled` comes only once a goal that a prompt resumed has ended or paused.
+- **A workflow's step says that it is being done only while it runs.** In Chinese its name begins with `正在`: `正在编写 06 号` is listed as `编写 06 号` while it waits and once it has ended, in the terminal, in the desktop application and in the run's output.
+- **`grep` gives the paths of the project without a leading slash.** The other file tools read such a path from the root of the computer, so a model that passed one on found nothing.
+
+### Fixed
+- **A goal no longer stops for one review that cannot be read.** An answer with words around its verdict is read, and one that is no verdict is asked for once more. If that one cannot be read either, the goal goes on as not met yet; only three such reviews in a row pause it, and the line says so and names `/goal resume`. What the model answered is kept with the conversation, up to 2,000 characters.
+- **The cursor does not jump about while a conversation scrolls**, in a terminal that draws in the middle of a frame. It is hidden while Circle writes the rows and is back in the input box after them.
+- **A search with `grep` that finds nothing says when only the case differs**: how many lines would match if it did not count, and how they write the text. A model that looked for `QUIC` took a list with `Quic` in it for one without.
+
 ## 1.27.1 - 2026-12-27
 
 ### Fixed
