@@ -514,6 +514,56 @@ test('a goal goes on by itself, once, where the desktop started the stopped runt
   store.close();
 });
 
+test('goals at work in conversations that are not on screen go on as well after a crash, each with its line', async (t) => {
+  const f = await world(t, [hangs, hangs, say('hello')]);
+  const first = f.shown().id;
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 1, 'the first is at work');
+  await f.call('new-session');
+  const second = f.shown().id;
+  await f.goal('port the printer');
+  await f.when(() => f.model.requests.length === 2, 'the second too');
+  await f.call('new-session');
+  const third = f.shown().id;
+  await f.call('prompt', { text: 'hi there' });
+  await f.when(
+    () => f.model.requests.length === 3 && f.shown().state === 'idle',
+    'and one without a goal is on screen',
+  );
+  // What the application has when the runtime is gone
+  const { goalsAtWork } = f.updates.at(-1)!.snapshot;
+  assert.deepEqual([...goalsAtWork!].sort(), [first, second].sort());
+  const store = new CheckpointStore(f.home);
+  t.after(() => store.close());
+  const active = [first, second].map((id) => [id, store.goal(id)!] as const);
+  await f.controller.close();
+  for (const [id, goal] of active) store.setGoal(id, goal);
+
+  const model = new ScriptedModel([hangs, hangs]);
+  const again = await world(t, [], {
+    root: f.root,
+    model,
+    cutGoals: goalsAtWork,
+  });
+  assert.equal(again.controller.snapshot().working, true, 'they are about to');
+  await again.controller.initialize();
+  await again.when(() => model.requests.length === 2, 'both go on');
+  assert.equal(again.shown().id, third, 'the one on screen stays there');
+  for (const [id, { objective }] of active) {
+    await again.call('select-session', { id });
+    assert.equal(again.shown().goal!.status, 'active');
+    assert.equal(again.shown().goal!.objective, objective);
+    assert.deepEqual(
+      again
+        .shown()
+        .messages.filter((row) => row.automationNotice)
+        .map((row) => row.text),
+      ['Circle ended unexpectedly and started again · the goal goes on'],
+    );
+  }
+  assert.equal(model.requests.length, 2, 'once');
+});
+
 test('a conversation that opens where the one on screen was deleted has its paused goal, and keeps it once it was resumed', async (t) => {
   const f = await world(t, [say('hello'), hangs, say('hello again'), hangs]);
   await f.call('prompt', { text: 'hi there' });

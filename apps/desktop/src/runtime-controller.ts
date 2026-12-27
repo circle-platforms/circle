@@ -853,6 +853,8 @@ export class RuntimeController {
   private stoppedAt = new Map<string, string>();
   /** Those of ControllerOptions.cutGoals that have not been opened since. */
   private readonly cutGoals: Set<string>;
+  /** Until each of them was tried once after the start: they are about to be at work. */
+  private startingGoals: boolean;
   private toolStates = new Map<
     string,
     {
@@ -982,6 +984,7 @@ export class RuntimeController {
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
     this.cutGoals = new Set(options.cutGoals);
+    this.startingGoals = this.cutGoals.size > 0;
     this.planUsage = new PlanUsageReader(this.home);
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     this.taskSettingsPath = join(
@@ -1085,10 +1088,35 @@ export class RuntimeController {
             if (!this.maybeContinueInterruptedTurn(runtime))
               if (!this.maybeResumePausedTurn(runtime))
                 this.maybeContinueNetworkInterruptedTurn(runtime);
+        void this.continueCutGoals();
       }
     });
     this.mutation = ready;
     return ready;
+  }
+  /** The goals of the conversations that are not on screen go on too, one after the other: a person's command goes between them. */
+  private async continueCutGoals(): Promise<void> {
+    if (!this.startingGoals) return;
+    for (const id of this.cutGoals) {
+      const tried = this.mutation.then(async () => {
+        const row = this.store.get(id);
+        if (
+          this.closing ||
+          !row ||
+          !this.cutGoals.has(id) ||
+          !isFolderTrusted(loadSettings(this.home), row.workspace)
+        )
+          return;
+        const owner = this.runtimes.open(row.workspace, id);
+        await this.reloadTrustedRuntime(owner);
+        this.maybeContinueCutGoal(owner);
+      });
+      // One that cannot be opened now, as its folder is gone or another Circle has it, stays paused
+      this.mutation = tried.catch(() => {});
+      await this.mutation;
+    }
+    this.startingGoals = false;
+    if (!this.closing) this.publish();
   }
   private get appRun(): string {
     return this.options.appRun ?? PROCESS_RUN;
@@ -4213,8 +4241,18 @@ export class RuntimeController {
       throw Error('model is not listed for the current connection');
     runtime.setModel(id);
   }
+  /** The conversations, on screen or not, whose goal is at work. */
+  private get goalsAtWork(): string[] {
+    return [...this.runtimes.values()]
+      .filter(
+        (owner) =>
+          !owner.isClosing && owner.automationView().goal?.status === 'active',
+      )
+      .map((owner) => owner.session.id);
+  }
   /** Whether a restart would cut something in a conversation, on screen or not. */
   private get working(): boolean {
+    if (this.startingGoals) return true;
     return [...this.runtimes.values(), ...this.taskRuntimes.values()].some(
       (owner) =>
         !owner.isClosing &&
@@ -4251,6 +4289,7 @@ export class RuntimeController {
     const nativeAgents = this.nativeTaskAgents(historyInputs, listed);
     const workflows = this.projectWorkflows();
     const workflowAgents = this.workflowAgents(listed, workflows);
+    const { goalsAtWork } = this;
     const sessions: Session[] = rows.map((row) => {
       const owner =
         this.runtimes.get(row.id) ??
@@ -4668,6 +4707,7 @@ export class RuntimeController {
         ? { versionRequirement: this.versionRequirement }
         : {}),
       ...(this.working ? { working: true as const } : {}),
+      ...(goalsAtWork.length ? { goalsAtWork } : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
