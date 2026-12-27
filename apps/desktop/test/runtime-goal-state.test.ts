@@ -328,6 +328,37 @@ test('a failed request, a spent budget and esc pause it with their reasons', asy
   });
 });
 
+test('what waits in the queue when a turn is stopped is sent next, one turn each, and the goal stays paused', async (t) => {
+  const f = await world(t, [
+    hangs,
+    say('noted'),
+    say('that too'),
+    verdict('continue'),
+    hangs,
+  ]);
+  await f.goal('run every part');
+  await f.when(() => f.model.requests.length === 1, 'the turn');
+  for (const text of ['skip device B', 'and device C'])
+    assert.equal((await f.call('prompt', { text })).ok, true);
+  await f.when(() => f.shown().queue.length === 2, 'both wait');
+  assert.equal((await f.call('abort')).ok, true);
+  await f.when(
+    () => f.model.requests.length === 3 && f.shown().state === 'idle',
+    'both are answered',
+  );
+  assert.deepEqual(
+    f.model.requests
+      .slice(1)
+      .map(({ messages }) =>
+        messages.findLast(({ role, internal }) => role === 'user' && !internal),
+      )
+      .map((message) => message!.content),
+    ['skip device B', 'and device C'],
+  );
+  assert.equal(f.shown().queue.length, 0);
+  assert.equal(f.shown().goal?.status, 'paused');
+});
+
 test('the model pauses, changes and resumes it at a request, and the window follows', async (t) => {
   const f = await world(t, [
     hangs,

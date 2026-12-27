@@ -7260,11 +7260,21 @@ export class RuntimeController {
         this.cancelling.add(id);
         try {
           await runtime.cancel({
-            keepQueue: false,
+            keepQueue: true,
             compactionOperationId: operationId,
           });
         } finally {
           this.cancelling.delete(id);
+        }
+        // What the turn had not read yet is sent next, one turn each, as esc in the terminal does it
+        if (
+          !runtime.isClosing &&
+          !runtime.busy &&
+          runtime.harness.pendingMessageCount
+        ) {
+          this.jobWakes.get(runtime)?.personSent();
+          const work = runtime.runPendingInputs();
+          if (work) this.track(work, runtime);
         }
         return {};
       }
