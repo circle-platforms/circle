@@ -982,7 +982,10 @@ try {
       await page.keyboard.press('Escape');
       await page.getByRole('option').first().waitFor({ state: 'detached' });
       await stopped(0, state + ': closing the list stops nothing');
-      // An input method takes Esc to drop what it was composing
+      // An input method takes Esc to drop what it was composing, also with a panel open
+      await jobs.click();
+      await until(() => pressed(true), 'the panel is open');
+      await composer.focus();
       await composer.evaluate((node) =>
         node.dispatchEvent(
           new KeyboardEvent('keydown', {
@@ -995,6 +998,8 @@ try {
         ),
       );
       await stopped(0, state + ': an input method keeps its Esc');
+      assert.ok(await pressed(true), 'and the panel stays open');
+      await jobs.click();
       if (state === 'waiting') break;
       await composer.fill('a draft');
       await page.keyboard.press('Escape');

@@ -7,6 +7,12 @@ export const runs = ({ state, compaction }: Work): boolean =>
 /** Whether an active goal is at work between its turns: a review, or the turn that is about to start. One that waits for background jobs is not. */
 export const goalGoesOn = ({ goal }: Work): boolean =>
   goal?.status === 'active' && !goal.waits;
+/** Whether a key belongs to an input method that composes, as Esc does that drops what it had. */
+export const composes = ({
+  isComposing,
+  keyCode,
+}: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>): boolean =>
+  isComposing || keyCode === 229;
 /**
  * Whether a press of the key that stops a turn does so. One press does one thing: where it closed
  * a panel, find or a list, cleared the draft or belongs to an input method, that was all. A goal
@@ -17,6 +23,5 @@ export const stopsTurn = (
   session: Work,
 ): boolean =>
   !event.defaultPrevented &&
-  !event.isComposing &&
-  event.keyCode !== 229 &&
+  !composes(event) &&
   (runs(session) || goalGoesOn(session));

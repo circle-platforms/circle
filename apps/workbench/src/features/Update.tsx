@@ -50,10 +50,33 @@ export function useUpdate(): {
   };
 }
 
+const UNUSED_MS = 5 * 60_000;
+/** Whether the person has used the window within the last minutes: they are there, and a restart would come under their hands. */
+function useRecentUse(): boolean {
+  const [recent, setRecent] = useState(false);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const use = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setRecent(false), UNUSED_MS);
+      setRecent(true);
+    };
+    const kinds = ['pointerdown', 'keydown', 'wheel'] as const;
+    for (const kind of kinds)
+      window.addEventListener(kind, use, { capture: true, passive: true });
+    return () => {
+      clearTimeout(timer);
+      for (const kind of kinds)
+        window.removeEventListener(kind, use, { capture: true });
+    };
+  }, []);
+  return recent;
+}
 /** Displays minimum Circle version requirements from Hub/packs and triggers desktop Updater according to mode. */
 export function VersionRequirementBanner() {
   const { snapshot, runtime } = useRuntime();
   const { state, act } = useUpdate();
+  const recentUse = useRecentUse();
   const requirement = snapshot.versionRequirement;
   const active = Boolean(requirement && requirement.status !== 'dismissed');
   const autoTrigger = Boolean(
@@ -62,7 +85,8 @@ export function VersionRequirementBanner() {
     (requirement.mode === 'auto' || requirement.status === 'updating'),
   );
   // Nobody has said that the restart may cut what is at work: it waits, or the person presses the button
-  const held = requirement?.mode === 'auto' && snapshot.working === true;
+  const held =
+    requirement?.mode === 'auto' && (snapshot.working === true || recentUse);
   const checkedRef = useRef<string | undefined>(undefined);
   const downloadedRef = useRef<string | undefined>(undefined);
   const installedRef = useRef<string | undefined>(undefined);
@@ -125,7 +149,7 @@ export function VersionRequirementBanner() {
       : state?.phase === 'ready'
         ? t(
             held && !state.linux?.sandbox
-              ? 'Circle {version} is downloaded. It is installed once the goals, turns and background jobs at work have ended, or when you restart now.'
+              ? 'Circle {version} is downloaded. It is installed once the goals, loops, turns and background jobs have ended and the window has not been used for five minutes, or when you restart now.'
               : 'Circle {version} is ready to install',
             { version: state.version },
           )
