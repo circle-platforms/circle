@@ -568,6 +568,7 @@ try {
               JSON.stringify(steps),
             steps,
           );
+        await page.clock.install();
         for (const [version, pressed] of [
           ['1.21.0', false],
           ['1.22.0', true],
@@ -576,8 +577,8 @@ try {
           await upgrade
             .getByText(
               label(
-                `Circle ${version} is downloaded. It is installed once the goals, turns and background jobs at work have ended, or when you restart now.`,
-                `Circle ${version} 已下载。正在执行的目标、对话和后台任务结束后会自动安装，也可以现在重启。`,
+                `Circle ${version} is downloaded. It is installed once the goals, loops, turns and background jobs have ended and the window has not been used for five minutes, or when you restart now.`,
+                `Circle ${version} 已下载。目标、循环、对话和后台任务都结束，并且五分钟没有人用这个窗口以后，会自动安装；也可以现在重启。`,
               ),
               { exact: true },
             )
@@ -590,10 +591,16 @@ try {
                 exact: true,
               })
               .click();
-          else
+          else {
+            // The person has just stopped it to say something: the window does not go under their hands
+            await page.keyboard.press('Shift');
             await page.evaluate(() =>
               window.hubExtensionFixture.working(false),
             );
+            await page.clock.runFor(4 * 60_000);
+            await did('check', 'download');
+            await page.clock.runFor(61_000);
+          }
           await did('check', 'download', 'install');
           await page.evaluate(() =>
             window.hubExtensionFixture.setVersionRequirement(undefined),

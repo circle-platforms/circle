@@ -309,8 +309,8 @@ export const pages: Record<string, string> = {
   'downloading Circle {version} · {percent}%':
     '正在下载 Circle {version} · {percent}%',
   'Circle {version} is ready to install': 'Circle {version} 已下载，重启后更新',
-  'Circle {version} is downloaded. It is installed once the goals, turns and background jobs at work have ended, or when you restart now.':
-    'Circle {version} 已下载。正在执行的目标、对话和后台任务结束后会自动安装，也可以现在重启。',
+  'Circle {version} is downloaded. It is installed once the goals, loops, turns and background jobs have ended and the window has not been used for five minutes, or when you restart now.':
+    'Circle {version} 已下载。目标、循环、对话和后台任务都结束，并且五分钟没有人用这个窗口以后，会自动安装；也可以现在重启。',
   'restarting…': '等待重启中…',
   'update failed: {error}': '更新失败：{error}',
   download: '下载',
