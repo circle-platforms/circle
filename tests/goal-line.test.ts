@@ -136,6 +136,47 @@ test('the line has two words for a goal and one for loops, whatever they do, and
   // Tokens, the review and a spent budget are told by /goal and the conversation
   assert.doesNotMatch(draw(all, 120).text, /12\.3k|check|review|budget|turns/);
 });
+test('a goal that waits for background jobs says for which and when it looks at them, and the name of the job is cut for it', () => {
+  const next = Date.now() + 33 * 60_000;
+  const waits = (...jobs: string[]) => ({
+    goal: goal({ doing: 'jobs', waits: { jobs, next } }),
+    loops: [],
+  });
+  const at = clock(next);
+  assert.equal(
+    draw(waits('j3 npm test'), 80).line,
+    ` ◎ goal active · 2m 14s · waits for j3 npm test · next look ${at}`,
+  );
+  const long =
+    'j3 npm run stress -- --cases 75 --workers 6 --minutes 55 --queue';
+  assert.equal(
+    draw(waits(long, 'j4 x', 'j5 y'), 80).line,
+    ` ◎ goal active · 2m 14s · waits for j3 npm run st… and 2 more · next look ${at}`,
+  );
+  assert.equal(
+    draw(waits(long), 140).line,
+    ` ◎ goal active · 2m 14s · waits for j3 npm run stress -- --cases 75 --worke… · next look ${at}`,
+  );
+  // Beside loops their time gives way first; without room for a name the line is as ever
+  const both = { ...waits('j3 npm test'), loops: loops(30) };
+  assert.match(
+    draw(both, 120).line,
+    /next look .* {3}↻ loop active · next run/,
+  );
+  assert.match(draw(both, 90).line, /next look \d\d:\d\d {3}↻ loop active$/);
+  assert.equal(draw(waits(long), 56).line, ' ◎ goal active · 2m 14s');
+  // Nothing looks at them any more
+  assert.equal(
+    draw(
+      {
+        goal: goal({ doing: 'jobs', waits: { jobs: ['j3 make'] } }),
+        loops: [],
+      },
+      80,
+    ).line,
+    ' ◎ goal active · 2m 14s · waits for j3 make',
+  );
+});
 test('the top edge names the goal and what to do now; the hint leaves first, then the words are cut', (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 0 });
   const words = 'goal: Move the parser to the new API';

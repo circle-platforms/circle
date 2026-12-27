@@ -3,6 +3,7 @@ import {
   PAUSE_REASONS,
   type GoalPause,
   type GoalReport,
+  type GoalWait,
   type PauseCause,
 } from './session_goal.js';
 
@@ -95,6 +96,26 @@ export function loopDue(due: number, t: Words = english): string {
     ? t('next run {time}', { time: clockTime(due) })
     : t('due now');
 }
+/** `waits for j3 npm test and 2 more · next look 15:33`, with no more cells than `cut` lets the name have. */
+export function waitWords(
+  { jobs, next }: GoalWait,
+  t: Words = english,
+  cut: (name: string) => string = (name) => name,
+  now = Date.now(),
+): string {
+  const job = cut(jobs[0] ?? '');
+  const more = jobs.length - 1;
+  return [
+    more > 0
+      ? t('waits for {job} and {more} more', { job, more })
+      : t('waits for {job}', { job }),
+    next === undefined
+      ? ''
+      : t('next look {time}', { time: clockTime(next, now) }),
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 /** The commands that do something for a goal as it is now. */
 function goalCommands(goal: GoalReport, t: Words): string {
   switch (goal.status) {
@@ -158,6 +179,7 @@ function goalText(
     state,
     status ? `${usage} · ${duration(goal.ms, t)}` : usage,
     paused,
+    status && goal.waits ? waitWords(goal.waits, t) : '',
     limit,
     // Not twice: a pause can end with what the last review said
     said && !paused?.endsWith(said) && (status || !paused)

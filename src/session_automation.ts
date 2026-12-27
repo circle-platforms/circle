@@ -36,6 +36,7 @@ import {
   type GoalPause,
   type GoalRef,
   type GoalReport,
+  type GoalWait,
   type PauseCause,
   type SessionGoal,
   HOW_TO_RESUME,
@@ -85,8 +86,7 @@ export interface AutomationView {
     outOfBudget: boolean;
     /** What an active goal is at: its turn, a review, waiting for background jobs, or about to go on. */
     doing?: 'turn' | 'review' | 'jobs' | 'next';
-    /** While it waits for jobs: no turn of its own looks at them any more. */
-    onlyWaits?: true;
+    waits?: GoalWait;
     turns: number;
     tokens: number;
     budget?: number;
@@ -131,6 +131,8 @@ export interface AutomationHost {
   busy(): boolean;
   /** The background jobs the model started that still run, a line for each. */
   jobs(): string[];
+  /** The same jobs as the person knows them: `j3 npm test`. */
+  jobNames(): string[];
   /** A background job has ended and its notice starts a turn. */
   noticeWaits(): boolean;
   run(turn: AutomaticTurn): Promise<unknown>;
@@ -184,9 +186,10 @@ interface Turn extends TurnFacts {
 }
 
 const MINUTE = 60_000;
-/** When a goal that waits for background jobs looks at them after the first time. */
+/** How long a goal that waits for background jobs leaves between looks at them, after the first: the last of these from then on. */
 const LATER_CHECKS = [60 * MINUTE, 120 * MINUTE];
-const MOST_CHECKS = 3;
+/** The looks after which a goal that nobody attends only waits. */
+const MOST_CHECKS_ALONE = 3;
 /**
  * A job's notice starts a turn of its own a second after the job has ended. Where nothing does
  * that (after esc, or without a screen) an active goal starts it.
@@ -267,10 +270,17 @@ export class SessionAutomation {
   private closed = false;
   private activeLoop?: Loop;
   private idleTurns = 0;
-  /** The goal waits for background jobs from then on, and has looked at them so often, last at `since`. */
-  private waiting?: { from: number; since: number; checks: number };
-  /** How often it has looked at them since the person last wrote. */
-  private checks = 0;
+  /** The goal waits for these background jobs from then on, and has looked at them so often, last at `since`. */
+  private waiting?: {
+    from: number;
+    since: number;
+    checks: number;
+    jobs: string[];
+  };
+  private mostChecks = Infinity;
+  private toldWait = '';
+  /** Turns of the goal that ended since it was reviewed, set or resumed. */
+  private unreviewed = 0;
   private noticeDue = 0;
   /** The budget ran out outside a turn of the goal: its last request is still to be made. */
   private lastWords = false;
@@ -304,6 +314,7 @@ export class SessionAutomation {
     return {
       ...goalReport(goal, this.elapsed),
       ...(goal.objective.trim().endsWith(title) ? {} : { title }),
+      ...(this.wait ? { waits: this.wait } : {}),
     };
   }
   get view(): AutomationView {
@@ -337,10 +348,29 @@ export class SessionAutomation {
           : this.waiting
             ? 'jobs'
             : 'next',
-      ...(this.waiting && this.checkAt(this.waiting) === Infinity
-        ? { onlyWaits: true as const }
-        : {}),
+      ...(this.wait ? { waits: this.wait } : {}),
     };
+  }
+  /** What an active goal waits for between its turns. */
+  private get wait(): GoalWait | undefined {
+    if (
+      !this.waiting ||
+      this.goal?.status !== 'active' ||
+      this.turn?.work ||
+      this.asking?.review
+    )
+      return undefined;
+    const jobs = this.host.jobNames();
+    if (!jobs.length) return undefined;
+    const next = this.checkAt(this.waiting);
+    return {
+      jobs,
+      ...(next === Infinity ? {} : { next }),
+    };
+  }
+  /** Nobody is there to ask or to stop it: it does not look at a job that never ends for ever. */
+  alone(): void {
+    this.mostChecks = MOST_CHECKS_ALONE;
   }
   /** The loops as Stop hooks are told of them. */
   get scheduled() {
@@ -423,6 +453,7 @@ export class SessionAutomation {
     this.waiting = undefined;
     this.lastWords = false;
     this.idleTurns = 0;
+    this.unreviewed = 0;
   }
 
   // -- actions, each with who does it --
@@ -458,7 +489,6 @@ export class SessionAutomation {
     this.rest();
     this.halt(before?.id);
     this.workers.clear();
-    this.checks = 0;
     this.name(goal);
     this.wake();
     return this.notice(
@@ -518,7 +548,6 @@ export class SessionAutomation {
       ...(turn ? { cut: true } : {}),
     });
     this.rest();
-    this.checks = 0;
     if (turn) {
       turn.owner = goal.id;
       turn.work = goal;
@@ -737,7 +766,6 @@ export class SessionAutomation {
   }
   private personSpoke(): void {
     this.idleTurns = 0;
-    this.checks = 0;
     this.lastWords = false;
   }
   turnStarted(facts: TurnFacts): void {
@@ -914,6 +942,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     else if (turn.step === 'work') this.idleTurns++;
     // The wait for background jobs starts anew after work, and goes on after a look at them
     if (turn.step !== 'check') this.waiting = undefined;
+    this.unreviewed++;
     this.record({ ...goal, owed: true });
   }
   turnFailed(failure: { interrupted: boolean; message: string }): void {
@@ -970,23 +999,25 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     if (goal) {
       // Jobs hold up what follows a turn. A goal that is new, or whose turn was stopped, starts
       // beside them
-      const jobs =
-        (goal.owed === true || this.waiting !== undefined) &&
-        this.host.jobs().length > 0;
-      if (!jobs) this.waiting = undefined;
-      else this.waiting ??= { from: now, since: now, checks: 0 };
+      const waits = goal.owed === true || this.waiting !== undefined;
+      const jobs = this.host.jobNames();
+      // It is another wait once none of its jobs is left, also when a look put new ones in their place
+      if (!waits || !this.waiting?.jobs.some((job) => jobs.includes(job)))
+        this.waiting = undefined;
+      if (waits && jobs.length)
+        this.waiting ??= { from: now, since: now, checks: 0, jobs };
       // A goal whose every turn starts another job is reviewed all the same, now and then
-      const unreviewed = goal.turns - (goal.reviews.at(-1)?.turn ?? 0);
-      if (goal.owed && unreviewed >= mostWakesInARow())
+      if (goal.owed && this.unreviewed >= mostWakesInARow())
         return { do: 'review', goal };
-      if (this.waiting) {
+      // A job that ended goes first, also while others run: where nothing else reads its notice
+      if (waits && this.host.noticeWaits()) {
+        if (this.noticeDue <= now) return { do: 'notice', goal };
+        until = Math.min(until, this.noticeDue);
+      } else if (this.waiting) {
         // Only the goal waits for them: a loop keeps its clock, as it does without a goal
         const check = this.checkAt(this.waiting);
         if (check <= now) return { do: 'check', goal };
         until = Math.min(until, check);
-      } else if (goal.owed && this.host.noticeWaits()) {
-        if (this.noticeDue <= now) return { do: 'notice', goal };
-        until = Math.min(until, this.noticeDue);
       } else if (goal.owed) return { do: 'review', goal };
       else if (!loop) return { do: 'work', goal };
     }
@@ -1001,7 +1032,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
     checks: number;
   }): number {
     const first = firstCheck();
-    if (!first || this.checks >= MOST_CHECKS) return Infinity;
+    if (!first || checks >= this.mostChecks) return Infinity;
     return (
       since +
       (checks
@@ -1017,6 +1048,11 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       return;
     }
     const step = this.next(Date.now());
+    const wait = this.wait ? JSON.stringify(this.wait) : '';
+    if (wait !== this.toldWait) {
+      this.toldWait = wait;
+      this.host.changed?.();
+    }
     if (step.do === 'nothing') return;
     this.timer = setTimeout(
       () => void this.act(),
@@ -1062,8 +1098,12 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
         const { from, checks } = this.waiting!;
         const now = Date.now();
         const waited = Math.round((now - from) / MINUTE);
-        this.waiting = { from, since: now, checks: checks + 1 };
-        this.checks++;
+        this.waiting = {
+          from,
+          since: now,
+          checks: checks + 1,
+          jobs: this.host.jobNames(),
+        };
         return {
           source: 'goal',
           prompt: `Background jobs that this goal waits for still run after ${waited} minutes:\n${jobs.map((job) => `- ${job}`).join('\n')}\n\nRead their output. If they get on, end your turn and wait: a notice comes when one ends. Stop a job that is stuck or no longer needed.`,
@@ -1072,7 +1112,8 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       }
       default: {
         // What a review said of an earlier turn is no word on the last one
-        const said = goal.unread ? undefined : goal.reviews.at(-1)?.reason;
+        const said =
+          goal.unread === undefined ? goal.reviews.at(-1)?.reason : undefined;
         // The files that the objective names go with its first turn, and again once a summary
         // has taken that turn's message away
         const files = `goal-files:${goal.id}:`;
@@ -1158,6 +1199,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
    * go on for ever after it was met; the review is then still owed.
    */
   private unread(goal: SessionGoal, failure: UnusableReply): void {
+    this.unreviewed = 0;
     const next = unreadGoal(goal);
     if (next.unread! >= MOST_UNREAD_REVIEWS)
       this.hold(
@@ -1177,6 +1219,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       reason,
     }: { model: string } & Awaited<ReturnType<typeof askVerdict>>,
   ): void {
+    this.unreviewed = 0;
     const next = reviewedGoal(goal, {
       turn: goal.turns,
       model,

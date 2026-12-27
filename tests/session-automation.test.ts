@@ -20,6 +20,7 @@ import {
   goalTokens,
   parseGoalCommand,
   readGoal,
+  type GoalReview,
   type SessionGoal,
 } from '../src/session_goal.js';
 import {
@@ -132,6 +133,7 @@ function driver(
     messageWaits: () => state.message,
     busy: () => state.busy,
     jobs: () => state.jobs,
+    jobNames: () => state.jobs.map((job) => job.split(' · ')[0]!),
     noticeWaits: () => false,
     sendWaiting: async () => {},
     run: async (turn) => {
@@ -1762,44 +1764,163 @@ test('a goal whose every turn leaves another job running is reviewed after as ma
   assert.equal(quick.goal()?.status, 'complete');
   assert.equal(quick.goal()?.turns, 3);
 });
-test('a goal that waits for background jobs looks at them after 30 minutes, 1 hour and 2 hours, and no more until the person writes', async (t) => {
+test('a goal that waits for background jobs looks at them after 30 minutes, 1 hour and 2 hours, and every 2 hours from then on', async (t) => {
   const tick = clock(t);
   const d = driver(t, { replies: [verdict('complete', 'built')] });
   d.state.jobs = [
     'J1 · shell · running · npm run build · output /background_jobs/J1',
+    'J2 · shell · running · npm run pack · output /background_jobs/J2',
   ];
   d.automation.goalCommand('build it @notes.md');
   await tick(0);
   assert.equal(d.runs.length, 1, 'a new goal starts beside a job');
   assert.equal(d.runs[0]!.mentions, 'build it @notes.md');
-  assert.equal(d.automation.view.goal?.doing, 'jobs');
+  /** What the screen has of the wait: the jobs, and the minutes to the next look. */
+  const waits = () => {
+    const { doing, waits } = d.automation.view.goal!;
+    return [doing, waits?.jobs, (waits!.next! - Date.now()) / 60_000];
+  };
+  assert.deepEqual(waits(), ['jobs', ['J1', 'J2'], 30]);
   await tick(29 * 60_000);
   assert.equal(d.runs.length, 1);
   await tick(60_000);
   assert.equal(d.runs.length, 2);
   assert.match(d.runs[1]!.prompt!, /still run after 30 minutes:\n- J1 · shell/);
   assert.equal(d.runs[1]!.mentions, '');
+  assert.deepEqual(waits(), ['jobs', ['J1', 'J2'], 60]);
+  assert.match(
+    automationText(d.automation.goalCommand('')),
+    /\nwaits for J1 and 1 more · next look (\d\d-\d\d )?\d\d:\d\d\n/,
+  );
   await tick(59 * 60_000);
   assert.equal(d.runs.length, 2);
   await tick(60_000);
   assert.match(d.runs[2]!.prompt!, /still run after 90 minutes/);
-  await tick(120 * 60_000);
-  assert.equal(d.runs.length, 4);
-  await tick(24 * 60 * 60_000);
-  assert.equal(d.runs.length, 4, 'three between messages of the person');
-  // The person writes: their turn ends with the job still running, and the wait starts anew
+  for (let looks = 4; looks <= 9; looks++) {
+    assert.deepEqual(waits(), ['jobs', ['J1', 'J2'], 120]);
+    await tick(119 * 60_000);
+    assert.equal(d.runs.length, looks - 1);
+    await tick(60_000);
+    assert.equal(d.runs.length, looks, 'it does not stop looking');
+  }
+  // The person writes: their turn ends with the jobs still running, and the wait starts anew
   d.automation.turnStarted({ personAt: Date.now() });
+  assert.equal(d.automation.view.goal?.waits, undefined, 'not in a turn');
   d.automation.turnEnded();
   d.automation.wake();
+  assert.deepEqual(waits(), ['jobs', ['J1', 'J2'], 30]);
   await tick(30 * 60_000);
-  assert.equal(d.runs.length, 5);
+  assert.equal(d.runs.length, 10);
+  // Where nobody attends the run it does not look for ever
+  d.automation.alone();
+  await tick(60 * 60_000);
+  await tick(120 * 60_000);
+  assert.equal(d.runs.length, 12);
+  await tick(24 * 60 * 60_000);
+  assert.equal(d.runs.length, 12);
+  assert.deepEqual(d.automation.view.goal?.waits, { jobs: ['J1', 'J2'] });
   assert.equal(d.model.requests.length, 0, 'no review yet');
   d.state.jobs = [];
   d.automation.jobEnded();
   await tick(0);
   await tick(0);
   assert.equal(d.goal()?.status, 'complete');
-  assert.equal(d.goal()?.turns, 6);
+});
+test('a job that ends while others run is read at once, where nothing else starts a turn for it, and the wait starts anew', async (t) => {
+  const tick = clock(t);
+  let notice = false;
+  const d = driver(t, {
+    noticeWaits: () => notice,
+    replies: [verdict('complete', 'built')],
+  });
+  const waits = () => {
+    const { jobs, next } = d.automation.view.goal!.waits!;
+    return [jobs, next === undefined ? next : (next - Date.now()) / 60_000];
+  };
+  d.state.jobs = ['J1 · server', 'J2 · tests'];
+  d.automation.goalCommand('build it');
+  await tick(0);
+  await tick(30 * 60_000);
+  assert.deepEqual(waits(), [['J1', 'J2'], 60], 'it has looked once');
+  d.state.jobs = ['J1 · server'];
+  notice = true;
+  d.automation.jobEnded();
+  await tick(1_999);
+  assert.equal(d.runs.length, 2, 'the conversation itself can read it first');
+  await tick(1);
+  assert.equal(d.runs.at(-1)!.source, 'notice');
+  notice = false;
+  d.automation.wake();
+  assert.deepEqual(waits(), [['J1'], 30]);
+  // Another job in the place of the one that a look stopped is another wait, with its own looks
+  await tick(30 * 60_000);
+  assert.match(d.runs.at(-1)!.prompt!, /still run after 30 minutes/);
+  d.state.jobs = ['J3 · server again'];
+  d.automation.wake();
+  assert.deepEqual(waits(), [['J3'], 30]);
+  // Where nobody attends the run each wait has three looks, and not the goal
+  d.automation.alone();
+  for (const minutes of [30, 60, 120]) await tick(minutes * 60_000);
+  assert.deepEqual(waits(), [['J3'], undefined]);
+  d.state.jobs = ['J4 · deploy'];
+  d.automation.wake();
+  assert.deepEqual(waits(), [['J4'], 30]);
+});
+test('turns without a review are counted from a changed text, and a goal in its review waits for nothing', async (t) => {
+  const tick = clock(t);
+  const held = gate();
+  const review = { turn: 25, model: 'm', verdict: 'continue', reason: 'more' };
+  const old = saved({ turns: 25, reviews: [review as GoalReview] });
+  const d = driver(t, { saved: old });
+  d.automation.goalCommand('edit build it otherwise');
+  d.automation.goalCommand('resume');
+  d.state.jobs = ['J1 · build'];
+  await tick(0);
+  await tick(0);
+  assert.equal(d.runs.length, 1);
+  assert.equal(d.model.requests.length, 0, 'the review waits for the job');
+  assert.deepEqual(d.automation.view.goal?.waits?.jobs, ['J1']);
+
+  const before = process.env.CIRCLE_JOB_WAKES;
+  process.env.CIRCLE_JOB_WAKES = '1';
+  t.after(() => {
+    if (before === undefined) delete process.env.CIRCLE_JOB_WAKES;
+    else process.env.CIRCLE_JOB_WAKES = before;
+  });
+  const other = driver(t, {
+    replies: [() => held.promise.then(() => verdict('complete', 'built'))],
+  });
+  other.state.jobs = ['J1 · build'];
+  other.automation.goalCommand('build it');
+  await tick(0);
+  await tick(0);
+  assert.equal(other.automation.view.goal?.doing, 'review');
+  assert.equal(other.automation.view.goal?.waits, undefined);
+  held.resolve();
+  await tick(0);
+  assert.equal(other.goal()?.status, 'complete');
+});
+test('after a review that could not be read a resumed goal is not told what an earlier one said', async (t) => {
+  const f = fixture(t, [
+    reply('one'),
+    verdict('continue', 'old reason'),
+    reply('two'),
+    reply('not JSON'),
+    reply('still not JSON'),
+    hangs,
+    reply('three'),
+    verdict('complete', 'seen'),
+  ]);
+  f.type('check evidence');
+  await f.when(() => f.model.requests.length === 6);
+  f.type('pause');
+  f.type('resume');
+  await f.when(() => f.goal()?.status === 'complete');
+  assert.match(f.asked()[2]!, /Last review: old reason/);
+  for (const at of [5, 6]) {
+    assert.match(f.asked()[at]!, /^Work toward this goal: check evidence/);
+    assert.doesNotMatch(f.asked()[at]!, /Last review/);
+  }
 });
 test('CIRCLE_GOAL_CHECKIN_MINUTES sets the first look at background jobs, and 0 leaves it out', async (t) => {
   const before = process.env.CIRCLE_GOAL_CHECKIN_MINUTES;

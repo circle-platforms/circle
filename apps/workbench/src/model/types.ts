@@ -199,6 +199,8 @@ export interface GoalState {
   budget?: number;
   /** Resuming is refused until the budget is raised. */
   outOfBudget?: true;
+  /** While it is active and between its turns: the background jobs it waits for, and its next look at them. */
+  waits?: import('../../../../src/session_goal').GoalWait;
   /** While it is active: the time its clock counts from, which moves on with each pause. */
   since?: number;
   /** How long it has been active: all of it while it is paused, and what is saved of it while it is active. */

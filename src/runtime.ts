@@ -6910,6 +6910,16 @@ export class AgentRuntime {
           .list(sessionId)
           .filter((job) => job.status === 'running' && job.startedBy !== 'user')
           .map((job) => this.jobs.redact(jobLine(job), sessionId)),
+      jobNames: () =>
+        this.jobs
+          .list(sessionId)
+          .filter((job) => job.status === 'running' && job.startedBy !== 'user')
+          .map((job) =>
+            this.jobs
+              .redact(`${job.id} ${job.title}`, sessionId)
+              .replace(/\s+/g, ' ')
+              .trim(),
+          ),
       noticeWaits: () => this.jobs.hasNotices(sessionId, true),
       sendWaiting: () => this.runPendingInputs(),
       // Nobody asked for this turn now: it is not spent on a folder that is gone. A loop
@@ -7008,6 +7018,10 @@ export class AgentRuntime {
    */
   interruptGoal(): boolean {
     return this.automation?.interrupt() ?? false;
+  }
+  /** Nobody attends this run: its goal does not look at background jobs for ever. */
+  leaveGoalAlone(): void {
+    this.automation?.alone();
   }
   /** Pauses an active goal that cannot go on without a person, where there is none. */
   giveUpGoal(reason: string): void {

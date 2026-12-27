@@ -10,6 +10,7 @@ import {
   nextRun,
   pausedWhy,
   stoppedItself,
+  waitsFor,
   typed,
   type EditRefused,
   type GoalEdit,
@@ -180,4 +181,22 @@ test('the loops say how many there are and when the next one runs', (context) =>
   assert.equal(loopWords([loops[2]!], now), '1 loop · due now');
   setLanguage('zh-CN');
   assert.equal(loopWords(loops.slice(0, 2), now), '2 个循环 · 下次 15:52');
+});
+
+test('a goal that waits says for which background job and when it looks at it next', (context) => {
+  context.after(() => setLanguage('en'));
+  const next = new Date().setHours(23, 58, 0, 0);
+  const waits = (jobs: string[], at?: number) =>
+    waitsFor(goal({ waits: { jobs, ...(at ? { next: at } : {}) } }));
+  assert.equal(waitsFor(goal()), '');
+  assert.equal(waits(['j3 make'], next), 'waits for j3 make · next look 23:58');
+  assert.equal(
+    waits(['j3 make', 'j4 x', 'j5 y']),
+    'waits for j3 make and 2 more',
+  );
+  setLanguage('zh-CN');
+  assert.equal(
+    waits(['j3 make', 'j4 x', 'j5 y'], next),
+    '在等后台任务 j3 make，另有 2 个 · 23:58 再看一次',
+  );
 });

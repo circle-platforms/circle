@@ -28,6 +28,7 @@ export function goalAndLoops(
               : {}),
             ...(goal.budget === undefined ? {} : { budget: goal.budget }),
             ...(goal.outOfBudget ? { outOfBudget: true as const } : {}),
+            ...(goal.waits ? { waits: goal.waits } : {}),
             ...(goal.status === 'active'
               ? { since: now - goal.ms, ms: savedMs }
               : { ms: goal.ms }),
@@ -43,7 +44,7 @@ export function goalAndLoops(
 export function afterRuntime(shown: Shown): Shown {
   const { goal } = shown;
   if (goal?.status !== 'active') return { goal, loops: undefined };
-  const { since: _since, ...rest } = goal;
+  const { since: _since, waits: _waits, ...rest } = goal;
   return {
     goal: {
       ...rest,

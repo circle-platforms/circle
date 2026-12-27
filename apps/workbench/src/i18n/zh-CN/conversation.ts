@@ -75,6 +75,9 @@ export const conversation: Record<string, string> = {
     '这次复核的结果读不出来，目标接着执行',
   '3 reviews in a row could not be read': '连续 3 次复核的结果都读不出来',
   '/goal resume goes on with it': '输入 /goal resume 继续',
+  'waits for {job}': '在等后台任务 {job}',
+  'waits for {job} and {more} more': '在等后台任务 {job}，另有 {more} 个',
+  'next look {time}': '{time} 再看一次',
   'invalid loop interval': '模型返回的下次执行间隔无效',
   'usage: /goal --budget TOKENS OBJECTIVE': '用法：/goal --budget 数量 目标',
   'usage: /goal edit [--budget TOKENS|none] [OBJECTIVE]':

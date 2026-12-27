@@ -42,6 +42,7 @@ import {
   loopWords,
   nextRun,
   pausedWhy,
+  waitsFor,
   stoppedItself,
   typed,
   type EditRefused,
@@ -628,6 +629,7 @@ export function GoalBody({ controls }: { controls: GoalControls }) {
                 text={pausedWhy(goal)}
               />
             )}
+            {goal.waits && <p className={GOAL_PARTS.note}>{waitsFor(goal)}</p>}
             {actions.length > 0 && (
               <div className={BASE.actions}>
                 {actions.map((action, index) => (
@@ -681,7 +683,11 @@ export function GoalRow({ controls }: { controls: GoalControls }) {
   if (!showsGoal(controls)) return null;
   const [main, ...others] = actions;
   const Glyph = main === 'pause' ? Pause : Play;
-  const why = goal && stoppedItself(goal) ? pausedWhy(goal) : '';
+  const why = !goal
+    ? ''
+    : stoppedItself(goal)
+      ? pausedWhy(goal)
+      : waitsFor(goal);
   return (
     <div {...place}>
       {left.map((one) => (

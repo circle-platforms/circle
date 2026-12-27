@@ -3,13 +3,13 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { AgentRuntime } from '../src/runtime.js';
-import { HeadlessProgress, runPrint } from '../src/headless.js';
+import { goalStops, HeadlessProgress, runPrint } from '../src/headless.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ScriptedModel } from '../src/testing.js';
 import { Watch } from '../src/watch.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, follow, scratch } from './helpers.js';
+import { cleanup, follow, scratch, until } from './helpers.js';
 
 type Replies = ConstructorParameters<typeof ScriptedModel>[0];
 const reply = (content: string, tokens = 2) => ({
@@ -323,4 +323,45 @@ test('with --mode json each change of the goal is a record, and --verbose says i
     ran.stderr,
     /^ {2}… goal active · deploy it · 1 turn · \d+ tokens · not yet$/m,
   );
+});
+
+test('a goal without a screen gives a workflow all the time it takes, and another job no more than after a prompt', async (t) => {
+  const before = process.env.CIRCLE_JOB_WAIT;
+  delete process.env.CIRCLE_JOB_WAIT;
+  t.after(() => {
+    if (before !== undefined) process.env.CIRCLE_JOB_WAIT = before;
+  });
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+  let job: Record<string, unknown> = { status: 'running', workflow: {} };
+  let looked = 0;
+  const gaveUp: string[] = [];
+  const runtime = {
+    session: { id: 's' },
+    jobs: { list: () => [job] },
+    busy: false,
+    get hasSessionAutomation() {
+      looked++;
+      return !gaveUp.length;
+    },
+    leaveGoalAlone: () => {},
+    automationView: () => ({ goal: { waits: { jobs: ['j1 x'] } }, loops: [] }),
+    giveUpGoal: (reason: string) => gaveUp.push(reason),
+  } as unknown as AgentRuntime;
+  const stops = goalStops(runtime);
+  const looks = async (count: number) => {
+    const from = looked;
+    await until(() => looked >= from + count);
+  };
+  await looks(2);
+  t.mock.timers.tick(5 * 60 * 60_000);
+  await looks(2);
+  assert.deepEqual(gaveUp, []);
+  job = { status: 'running' };
+  await looks(2);
+  t.mock.timers.tick(29 * 60_000);
+  await looks(2);
+  assert.deepEqual(gaveUp, []);
+  t.mock.timers.tick(2 * 60_000);
+  await stops;
+  assert.deepEqual(gaveUp, ['its background jobs did not end']);
 });

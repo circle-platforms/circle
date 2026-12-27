@@ -1,6 +1,7 @@
 import {
   clockTime,
   pauseReason,
+  waitWords,
 } from '../../../../src/session_automation_text';
 import {
   AutomationRefused,
@@ -111,6 +112,9 @@ export const goalMs = ({ since, ms = 0 }: GoalState, now: number): number =>
 /** Why a goal is paused, in the words of the conversation. */
 export const pausedWhy = ({ pause }: GoalState): string =>
   pause ? pauseReason(pause, t) : '';
+/** Which background jobs an active goal waits for, and when it looks at them next. */
+export const waitsFor = ({ waits }: GoalState): string =>
+  waits ? waitWords(waits, t) : '';
 /** Causes that the person knows of, as they come from what they did: one line says no more of them. */
 const OWN = new Set<PauseCause>([
   'user',

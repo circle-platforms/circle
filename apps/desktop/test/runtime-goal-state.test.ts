@@ -481,6 +481,34 @@ test('in a folder that is not trusted any more a press is refused as the typed c
   assert.equal(f.shown().goal!.status, 'active');
 });
 
+test('while a goal waits for a background job the window has its name and the time of the next look at it', async (t) => {
+  const f = await world(t, [
+    say('', [
+      {
+        id: randomUUID(),
+        name: 'execute',
+        args: {
+          command: 'sleep 60',
+          description: 'the long check',
+          background: true,
+        },
+      },
+    ]),
+    say('it runs'),
+  ]);
+  await f.call('set-mode', { mode: 'auto' });
+  const before = Date.now();
+  await f.goal('see the long check through');
+  await f.when(() => !!f.shown().goal?.waits, 'it waits');
+  const { jobs, next } = f.shown().goal!.waits!;
+  assert.deepEqual(jobs, ['j1 the long check']);
+  assert.ok(next! >= before + 30 * 60_000 && next! <= Date.now() + 30 * 60_000);
+  assert.equal(afterRuntime(f.shown()).goal!.waits, undefined);
+  await f.goal('pause');
+  assert.equal(f.shown().goal!.status, 'paused');
+  assert.equal(f.shown().goal!.waits, undefined);
+});
+
 test('loops come with their prompts and the time of the next run, beside a goal or alone', async (t) => {
   const f = await world(t, [say('checked'), say('looked'), hangs]);
   await f.call('session-automation', { name: 'loop', args: '5m check it' });

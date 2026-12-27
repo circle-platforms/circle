@@ -398,9 +398,17 @@ export async function goalStops(
   signal?: AbortSignal,
 ): Promise<void> {
   let since: number | undefined;
+  runtime.leaveGoalAlone();
   while (runtime.hasSessionAutomation || runtime.busy) {
     await delay(50, undefined, { signal });
-    if (!runtime.automationView().goal?.onlyWaits) since = undefined;
+    const waits = runtime.automationView().goal?.waits;
+    // As after a prompt, a workflow has all the time it takes, unless the wait is set
+    const workflow =
+      process.env.CIRCLE_JOB_WAIT === undefined &&
+      runtime.jobs
+        .list(runtime.session.id)
+        .some((job) => job.workflow && job.status === 'running');
+    if (!waits || waits.next !== undefined || workflow) since = undefined;
     else if (Date.now() - (since ??= Date.now()) >= jobWaitMs())
       runtime.giveUpGoal('its background jobs did not end');
   }

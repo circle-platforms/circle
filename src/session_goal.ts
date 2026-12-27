@@ -61,7 +61,7 @@ export interface SessionGoal {
   cut?: boolean;
   /** The last of them, oldest first. */
   reviews: GoalReview[];
-  /** How many reviews since the last one that could be read, or since it was resumed, could not be. */
+  /** Set, also to 0, while the last review could not be read: how many in a row since it was resumed. */
   unread?: number;
 }
 /** A goal as one objective of it: what a turn, a review or a title belongs to. */
@@ -132,8 +132,12 @@ export function openedGoal(goal: SessionGoal): SessionGoal {
     : goal;
 }
 export function activeGoal(goal: SessionGoal): SessionGoal {
-  const { pause: _pause, unread: _unread, ...rest } = goal;
-  return { ...rest, status: 'active' };
+  const { pause: _pause, unread, ...rest } = goal;
+  return {
+    ...rest,
+    status: 'active',
+    ...(unread === undefined ? {} : { unread: 0 }),
+  };
 }
 /**
  * Another text or budget for a paused goal. Its turns, tokens and time stay. What was said of
@@ -248,7 +252,9 @@ export function readGoal(saved: string): SessionGoal | undefined {
     ms: count(value.ms),
     ...(value.owed === true ? { owed: true } : {}),
     ...(value.cut === true ? { cut: true } : {}),
-    ...(count(value.unread) ? { unread: count(value.unread) } : {}),
+    ...(typeof value.unread === 'number'
+      ? { unread: count(value.unread) }
+      : {}),
     reviews: (Array.isArray(value.reviews) ? value.reviews : [])
       .filter(
         (row): row is GoalReview =>
@@ -373,6 +379,13 @@ export function parseGoalCommand(args: string): GoalCommand {
   };
 }
 
+/** What a goal waits for before it goes on. */
+export interface GoalWait {
+  /** Background jobs that the model started, by the names that the person knows: `j3 npm test`. */
+  jobs: string[];
+  /** When a turn of the goal looks at them although none has ended. Without it none does. */
+  next?: number;
+}
 /** A goal as it is told: to a person who asks for it, in a notice, to a program. */
 export interface GoalReport {
   objective: string;
@@ -386,6 +399,7 @@ export interface GoalReport {
   ms: number;
   /** The last review of this objective. */
   review?: Pick<GoalReview, 'verdict' | 'reason'>;
+  waits?: GoalWait;
 }
 export function goalReport(goal: SessionGoal, ms = goal.ms): GoalReport {
   const { objective, status, pause, turns, tokens, budget } = goal;
