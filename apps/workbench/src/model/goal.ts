@@ -110,6 +110,9 @@ export function editArgs(edit: GoalEdit, goal: GoalRef): string {
 /** How long a goal has been active, in milliseconds. */
 export const goalMs = ({ since, ms = 0 }: GoalState, now: number): number =>
   since === undefined ? ms : Math.max(0, now - since);
+/** Whether it is known how long: the record of a version before 1.28 has no time. */
+export const timed = (goal: GoalState): boolean =>
+  goal.status === 'active' || goalMs(goal, 0) >= 1000;
 /** Why a goal is paused, in the words of the conversation. */
 export const pausedWhy = ({ pause }: GoalState): string =>
   pause ? pauseReason(pause, t) : '';

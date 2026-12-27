@@ -10,6 +10,7 @@ import {
   nextRun,
   pausedWhy,
   stoppedItself,
+  timed,
   waitsFor,
   typed,
   type EditRefused,
@@ -203,4 +204,15 @@ test('a goal that waits says for which background job and when it looks at it ne
     waits(['j3 make', 'j4 x', 'j5 y'], next),
     '在等后台任务 j3 make，另有 2 个 · 23:58 再看一次',
   );
+  const failed = { jobs: [], trouble: 'Connection error.', next };
+  assert.equal(
+    waitsFor(goal({ waits: failed })),
+    'Connection error. · 23:58 再试',
+  );
+});
+
+test('the time of a goal is left out where its record has none', () => {
+  assert.equal(timed(goal({ status: 'paused', ms: 0 })), false);
+  assert.equal(timed(goal({ status: 'paused', ms: 61_000 })), true);
+  assert.equal(timed(goal({ status: 'active', since: Date.now() })), true);
 });

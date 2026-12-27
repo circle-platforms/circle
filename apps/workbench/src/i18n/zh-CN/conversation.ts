@@ -81,6 +81,7 @@ export const conversation: Record<string, string> = {
   'waits for {job}': '在等后台任务 {job}',
   'waits for {job} and {more} more': '在等后台任务 {job}，另有 {more} 个',
   'next look {time}': '{time} 再看一次',
+  'tries again {time}': '{time} 再试',
   'invalid loop interval': '模型返回的下次执行间隔无效',
   'usage: /goal --budget TOKENS OBJECTIVE': '用法：/goal --budget 数量 目标',
   'usage: /goal edit [--budget TOKENS|none] [OBJECTIVE]':

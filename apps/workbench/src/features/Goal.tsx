@@ -44,6 +44,7 @@ import {
   pausedWhy,
   waitsFor,
   stoppedItself,
+  timed,
   typed,
   type EditRefused,
   type GoalAction,
@@ -334,6 +335,7 @@ function GoalClock({ goal }: { goal: GoalState }) {
     const timer = setTimeout(tick, 1010 - (ms % 1000));
     return () => clearTimeout(timer);
   });
+  if (!timed(goal)) return null;
   return (
     <span className={BASE.num} data-testid="goal-clock">
       {duration(ms, t)}
@@ -361,7 +363,7 @@ export function GoalSummary({ goal, loops }: GoalControls) {
         {goal.status === 'active'
           ? t('active', undefined, 'goal')
           : t('paused')}
-        {' · '}
+        {timed(goal) && ' · '}
         <GoalClock goal={goal} />
       </span>
     );

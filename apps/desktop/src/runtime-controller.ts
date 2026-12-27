@@ -1190,9 +1190,13 @@ export class RuntimeController {
     const owner = this.runtimes.create(this.taskFolder());
     // The extensions the person had running come along, as for any new session.
     await this.carryExtensions(owner, previous);
-    left?.leaveAutomation('new');
+    this.leaveForNew(left);
     this.selectRuntime(owner);
     return owner;
+  }
+  /** `/new` was typed there: the goal goes, and what its jobs bring waits until the person speaks there. */
+  private leaveForNew(left: AgentRuntime | undefined): void {
+    if (left?.leaveAutomation('new')) this.jobWakes.get(left)?.snooze();
   }
   private defaultWorkspace(settings: CircleSettings): {
     folder: string;
@@ -4231,7 +4235,12 @@ export class RuntimeController {
           )
         : [];
       const history = this.sessionHistory(row.id, row.head, historyInputs, row);
-      const occupied = !owner && sessionOccupied(this.home, row.id);
+      // One that was open here is read-only since another Circle has taken it
+      const occupied =
+        (!owner || owner.viewOnly) && sessionOccupied(this.home, row.id);
+      // A goal whose first turn never began is all that such a conversation has
+      const started =
+        !row.title && !history.messages.length && this.store.goal(row.id);
       const unusable = this.workspaceProblem(row.workspace);
       const executionRootValid = !unusable;
       return {
@@ -4248,7 +4257,8 @@ export class RuntimeController {
           row.workspace,
         ),
         ...(history.usedTasks ? { usedTasks: true } : {}),
-        title: row.title || 'new session',
+        title:
+          row.title || (started && goalView(started)?.title) || 'new session',
         workspaceId: identity(row.origin_workspace ?? row.workspace),
         executionPath: row.workspace,
         ...(unusable ? { folderProblem: unusable } : {}),
@@ -6683,6 +6693,7 @@ export class RuntimeController {
           !row.title &&
           !this.metadata.archivedAt(row.id) &&
           this.store.messages(row.id).length === 0 &&
+          !this.store.goal(row.id) &&
           this.runtimes.lifecycle(row.id) !== 'deleting' &&
           !this.runtimes.get(row.id)?.busy,
       );
@@ -6998,6 +7009,7 @@ export class RuntimeController {
       // foreign writer rejects the action without touching the selected history.
       this.workspacePath(row.workspace);
       runtime = this.runtimes.open(row.workspace, row.id);
+      if (!runtime.resumeLease()) throw new SessionOccupiedError(row.id);
       this.active = runtime;
       this.viewedSessionId = undefined;
       this.workspaceSessions.set(row.workspace, row.id);
@@ -7264,12 +7276,13 @@ export class RuntimeController {
           !meansGoal(runtime.automationView().goal, p.goal)
         )
           throw new AutomationRefused('the goal has changed meanwhile');
-        return {
-          notice: runtime.sessionAutomation(
-            p.name,
-            text(p.args ?? '', 'arguments'),
-          ),
-        };
+        const notice = runtime.sessionAutomation(
+          p.name,
+          text(p.args ?? '', 'arguments'),
+        );
+        if (notice.kind === 'goal' && notice.event === 'cleared')
+          this.jobWakes.get(runtime)?.snooze();
+        return { notice };
       }
       case 'send-queued': {
         this.track(
@@ -7334,7 +7347,7 @@ export class RuntimeController {
         const owner = this.runtimes.create(this.selectedWorkspace);
         await this.carryExtensions(owner, previous);
         // While it still holds what it leaves
-        left?.leaveAutomation('new');
+        this.leaveForNew(left);
         this.selectRuntime(owner);
         if (previous !== owner.session.id) await this.dropUnused(previous);
         return { sessionId: owner.session.id };

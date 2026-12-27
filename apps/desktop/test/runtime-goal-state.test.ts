@@ -471,6 +471,57 @@ test('a conversation that another Circle drives shows no goal, and shows it paus
   assert.equal(f.shown().goal!.objective, 'and changed here');
 });
 
+test('a goal that was paused before its first message keeps its conversation in view, and no other work is put into it', async (t) => {
+  const f = await world(t, [hangs]);
+  const slow = t.mock.method(
+    AgentRuntime.prototype,
+    'initialize',
+    () => new Promise(() => {}),
+  );
+  await f.goal('port the parser');
+  await f.goal('pause');
+  const { id } = f.shown();
+  slow.mock.restore();
+  await f.call('new-session');
+  assert.notEqual(f.shown().id, id);
+  const kept = f.updates.at(-1)!.snapshot.sessions.find((row) => row.id === id);
+  assert.equal(kept?.title, 'port the parser');
+});
+test('once a goal is cleared or left with /new the end of its job starts no turn', async (t) => {
+  for (const how of ['clear', '/new']) {
+    const f = await world(t, [
+      say('', [
+        {
+          id: 'c1',
+          name: 'execute',
+          args: {
+            command: `"${process.execPath}" -e "setTimeout(() => console.log('built'), 600)"`,
+            background: true,
+          },
+        },
+      ]),
+      say('it runs'),
+      say('{"status":"wait","reason":"the build runs"}'),
+      say('the next part starts'),
+    ]);
+    await f.call('set-auto', { enabled: true });
+    await f.goal('build the parts one after another');
+    await f.when(() => !!f.shown().goal?.waits, 'it waits for the job');
+    const { id } = f.shown();
+    if (how === 'clear') await f.goal('clear');
+    else await f.call('new-session', { leaves: id });
+    await delay(2600);
+    assert.equal(f.model.requests.length, 3, how);
+    const rows = f.updates
+      .at(-1)!
+      .snapshot.sessions.find((row) => row.id === id)!.messages;
+    const text = JSON.stringify(rows);
+    // What is typed there is answered to the window itself
+    if (how === '/new') assert.match(text, /goal cleared · build the parts/);
+    assert.match(text, /waits for your message/, how);
+    await f.controller.close();
+  }
+});
 test('while the runtime of the window may only read the conversation, no goal is offered that a press could not act on', async (t) => {
   const f = await world(t, [hangs, hangs]);
   await f.goal('port the parser');
@@ -494,21 +545,27 @@ test('while the runtime of the window may only read the conversation, no goal is
   other.sessionAutomation('goal', 'set in the terminal');
   await f.call('select-session', { id: first });
   assert.equal(f.shown().goal, undefined);
-  const refused = 'session is not writable';
-  assert.equal(await f.goal('pause'), refused);
-  assert.equal(
-    await f.goal('pause', { goal: { id, objective } }),
+  assert.equal(f.shown().occupied, true, 'and the window says why');
+  const refused = /open in another/;
+  assert.match((await f.goal('pause'))!, refused);
+  assert.match(
+    (await f.goal('pause', { goal: { id, objective } }))!,
     refused,
     'and not that the goal has changed',
   );
+  // A message is refused as well, so that the box keeps it, and it is still not the window's
+  const sent = await f.call('prompt', { text: 'are you there?' });
+  assert.equal(sent.ok, false);
+  assert.match(sent.error ?? '', refused);
+  assert.equal(f.shown().occupied, true);
+  assert.equal(f.shown().id, first);
   await other.close();
   open = false;
   f.controller.publish();
-  assert.equal(await f.goal('resume'), refused);
-  assert.equal(f.shown().goal, undefined, 'it still may only read');
-  // Opened again, the conversation is the window's
-  await f.call('new-session');
-  await f.call('select-session', { id: first });
+  assert.equal(f.shown().occupied, false);
+  // With the other one gone the next command takes it back
+  assert.equal(await f.goal('edit -- set in the window'), undefined);
+  assert.equal(await f.goal('edit -- set in the terminal'), undefined);
   const now = f.shown().goal!;
   assert.equal(now.objective, 'set in the terminal');
   assert.equal(now.status, 'paused');
@@ -551,6 +608,7 @@ test('while a goal waits for a background job the window has its name and the ti
       },
     ]),
     say('it runs'),
+    verdict('wait'),
   ]);
   await f.call('set-mode', { mode: 'auto' });
   const before = Date.now();
