@@ -69,7 +69,8 @@ import {
   workflowPhaseNow,
   workflowPhases,
   workflowProgress,
-  WORKFLOW_AGENTS,
+  maxWorkflowAgents,
+  workflowAgentsSet,
   type AgentOrigin,
 } from '../../../src/workflows.js';
 import {
@@ -4617,7 +4618,13 @@ export class RuntimeController {
         defaultEffort: (savedSettings.default_thinking || 'default') as Effort,
         enabledModels: savedSettings.enabled_models,
         doubleEscape: savedSettings.double_escape,
-        workflowAgents: savedSettings.workflow_agents ?? WORKFLOW_AGENTS,
+        workflowAgents: maxWorkflowAgents(
+          process.env,
+          savedSettings.workflow_agents,
+        ),
+        ...(workflowAgentsSet() === undefined
+          ? {}
+          : { workflowAgentsFixed: true }),
         endpoint: settings.auth.base_url,
         ...(settings.auth.provider ? { provider: settings.auth.provider } : {}),
         protocol: isProtocol(settings.auth.protocol)

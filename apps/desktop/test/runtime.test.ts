@@ -7253,6 +7253,19 @@ test('shared desktop preferences and saved defaults do not revert when switching
       value,
       key,
     );
+  // An environment variable wins over the saved number, and the window is told so
+  const variable = 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS';
+  const before = process.env[variable];
+  try {
+    process.env[variable] = '12';
+    const { settings } = f.controller.snapshot();
+    assert.equal(settings.workflowAgents, 12);
+    assert.equal(settings.workflowAgentsFixed, true);
+  } finally {
+    if (before === undefined) delete process.env[variable];
+    else process.env[variable] = before;
+  }
+  assert.equal(selected.settings.workflowAgentsFixed, undefined);
   assert.equal(
     selected.sessions.find((row) => row.id === a)!.model,
     'scripted',

@@ -630,6 +630,8 @@ export interface Settings {
   doubleEscape: 'tree' | 'fork' | 'none';
   /** How many subagents of one workflow run work at once. */
   workflowAgents: number;
+  /** An environment variable says how many, and a saved number does nothing. */
+  workflowAgentsFixed?: boolean;
   endpoint: string;
   /** The provider the connection was made with; absent for one that was typed. */
   provider?: string;

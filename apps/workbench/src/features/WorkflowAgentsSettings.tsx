@@ -10,7 +10,8 @@ import './task-panel.css';
 export function WorkflowAgentsSettings() {
   const id = useId();
   const { snapshot, runtime, perform } = useRuntime();
-  const current = snapshot.settings.workflowAgents;
+  const { workflowAgents: current, workflowAgentsFixed: fixed } =
+    snapshot.settings;
   const [typed, setTyped] = useState(String(current));
   const [asked, setAsked] = useState<number>();
   useEffect(() => setTyped(String(current)), [current]);
@@ -28,9 +29,14 @@ export function WorkflowAgentsSettings() {
         <span className={SETTING_PARTS.text}>
           <label htmlFor={id}>{t('subagents at once')}</label>
           <small className={SETTING_PARTS.hint}>
-            {t(
-              'how many subagents of one workflow run can work at the same time, 1 to 256; the others wait. it holds for runs that start after you save',
-            )}
+            {fixed
+              ? t(
+                  'the environment variable CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS decides it: {n} now',
+                  { n: current },
+                )
+              : t(
+                  'how many subagents of one workflow run can work at the same time, 1 to 256; the others wait. it holds for runs that start after you save',
+                )}
           </small>
         </span>
         <input
@@ -40,13 +46,14 @@ export function WorkflowAgentsSettings() {
           min={1}
           max={256}
           value={typed}
+          disabled={fixed}
           onChange={(event) => {
             setTyped(event.target.value);
             setAsked(undefined);
           }}
         />
         <Button
-          disabled={!valid || value === current}
+          disabled={fixed || !valid || value === current}
           onClick={() => {
             setAsked(value);
             perform(() =>

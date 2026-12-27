@@ -9,6 +9,7 @@ import {
 } from '../src/workflow_script.js';
 import {
   maxWorkflowAgents,
+  workflowAgentsSet,
   schemaContradiction,
   structuredOutputAttempts,
   agentStallMs,
@@ -355,6 +356,15 @@ test('the limits read their variables, and a schema that contradicts itself is n
   assert.equal(
     maxWorkflowAgents({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '300' }),
     6,
+  );
+  assert.equal(workflowAgentsSet({}), undefined);
+  assert.equal(
+    workflowAgentsSet({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '300' }),
+    undefined,
+  );
+  assert.equal(
+    workflowAgentsSet({ CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: '12' }),
+    12,
   );
   // The person's setting stands in for the number, and the variable wins over it
   assert.equal(maxWorkflowAgents({}, 24), 24);

@@ -55,8 +55,14 @@ export function maxWorkflowAgents(
   env: NodeJS.ProcessEnv = process.env,
   saved = WORKFLOW_AGENTS,
 ): number {
+  return workflowAgentsSet(env) ?? saved;
+}
+/** The number that `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` says, when it says one that can be. */
+export function workflowAgentsSet(
+  env: NodeJS.ProcessEnv = process.env,
+): number | undefined {
   const set = whole(env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS);
-  return isWorkflowAgents(set) ? set : saved;
+  return isWorkflowAgents(set) ? set : undefined;
 }
 /** How many tries an agent has to return output that fits its schema (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`). */
 export function structuredOutputAttempts(
