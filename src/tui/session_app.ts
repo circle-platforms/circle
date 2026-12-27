@@ -4769,8 +4769,11 @@ export class SessionApp {
       holdTyped: async (until) => {
         const held = until.catch(() => {});
         this.opening = held;
+        // A draft that was there before belongs to the conversation that is left
+        if (!owner.state.draft) this.typedAhead = owner;
         await held;
         if (this.opening === held) this.opening = undefined;
+        if (this.typedAhead === owner) this.typedAhead = undefined;
       },
       send: (text, automatic) =>
         this.inView(owner, () =>

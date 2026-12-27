@@ -16,7 +16,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { emptyUsage } from '../src/types.js';
 import { Clipboard } from '../src/ink/clipboard.js';
 import { stripAnsi } from '../src/ink/string_width.js';
-import type { AgentRuntime } from '../src/runtime.js';
+import { AgentRuntime } from '../src/runtime.js';
 import { automationText } from '../src/session_automation_text.js';
 import {
   cleanup,
@@ -636,4 +636,37 @@ test('after a sleep a goal keeps its conversation when another Circle starts; on
   await until(() => s.model.requests.length === 3);
   s.ui.composer.clear();
   await s.app.runtime!.harness.cancel();
+});
+test('what is typed while /new still opens the new conversation is in the new box, also in the middle of a word', async (t) => {
+  const s = await terminal(t, [reply('ok'), hangs]);
+  const first = s.app.runtime!;
+  const old = s.ui.view;
+  // The next one takes its time, as one with an MCP server does
+  const opened = gate();
+  const real = AgentRuntime.prototype.initialize;
+  t.mock.method(
+    AgentRuntime.prototype,
+    'initialize',
+    async function (this: AgentRuntime) {
+      if (this !== first) await opened.promise;
+      return real.call(this);
+    },
+  );
+  s.enter('/new');
+  const paste = 'line\n'.repeat(12);
+  s.type('/goal write the notes ');
+  s.ui.handle({ type: 'paste', text: paste });
+  s.type(' and the rel');
+  assert.equal(s.app.runtime, first);
+  opened.resolve();
+  await s.when(() => s.app.runtime !== first);
+  s.type('ease');
+  assert.match(
+    s.app.state.draft,
+    /^\/goal write the notes \[Pasted text #1 \+12 lines\] and the release$/,
+  );
+  assert.equal(old.state.draft, '');
+  s.key('enter');
+  await s.when(() => s.goal()?.status === 'active');
+  assert.equal(s.goal()?.objective, `write the notes ${paste} and the release`);
 });

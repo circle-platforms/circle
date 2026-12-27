@@ -12,7 +12,7 @@ This page also lists what the current version does not do. Read [What does not c
 
 | Command | What it does |
 |---|---|
-| `/new` (`/clear`) | Start a new session. The old one stays in the folder's list once it has a message. A session with no messages yet is kept only in this terminal, and it is written when the first message is sent. |
+| `/new` (`/clear`) | Start a new session. What you type from then on is for the new one, also while it still opens. The old one stays in the folder's list once it has a message. A session with no messages yet is kept only in this terminal, and it is written when the first message is sent. |
 | `/resume` (`/sessions`) | Pick a session from a list. See [Pick a session](#pick-a-session). |
 | `/resume <n or id>` | Open a session by its place in that list or by the end of its id. |
 | `/continue` | Switch back to the previous session. With none remembered and this session still empty, open the latest saved session in this folder. |
