@@ -1,13 +1,13 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeController } from '../src/runtime-controller.ts';
 import { afterRuntime } from '../src/goal-state.ts';
 import { attention } from '../src/attention.ts';
+import { cleanup, scratch } from '../../../tests/helpers.ts';
 import { ScriptedModel } from '../../../src/testing.ts';
 import { AgentRuntime } from '../../../src/runtime.ts';
 import { CheckpointStore } from '../../../src/checkpoint_store.ts';
@@ -57,15 +57,13 @@ async function world(
   replies: Replies,
   given: { root?: string; model?: ScriptedModel; cutGoals?: string[] } = {},
 ) {
-  const root =
-    given.root ?? (await mkdtemp(join(tmpdir(), 'circle-goal-state-')));
+  const root = given.root ?? scratch(t, 'circle-goal-state-');
   const home = join(root, 'home');
   const workspace = join(root, 'workspace');
   if (!given.root) {
     await mkdir(home);
     await mkdir(join(workspace, '.git'), { recursive: true });
     saveSettings(trustFolder(defaultSettings(), workspace), home);
-    t.after(() => rm(root, { recursive: true, force: true }));
   }
   const model = given.model ?? new ScriptedModel(replies);
   const updates: RuntimeUpdate[] = [];
@@ -77,7 +75,7 @@ async function world(
     cutGoals: given.cutGoals,
     emit: (update) => updates.push(update),
   });
-  t.after(() => controller.close());
+  cleanup(t, () => controller.close());
   /** The conversation on screen as the window has it: from the last publication, not asked for. */
   const shown = (): Session => {
     const { sessions, activeSessionId } = updates.at(-1)!.snapshot;
@@ -246,6 +244,7 @@ test('another conversation has its own, /new takes it away, and a new runtime fi
   await f.when(() => f.model.requests.length === 3, 'the next goal is at work');
   // The runtime dies: nothing was said to the store
   const store = new CheckpointStore(f.home);
+  cleanup(t, () => store.close());
   const active = store.goal(first)!;
   assert.equal(active.status, 'active');
   await delay(50);
@@ -277,6 +276,7 @@ test('a goal goes on by itself, once, where the desktop started the stopped runt
   await f.goal('port the parser');
   await f.when(() => f.model.requests.length === 2, 'the goal is at work');
   const store = new CheckpointStore(f.home);
+  cleanup(t, () => store.close());
   const active = store.goal(id)!;
   await f.controller.close();
   const said = (one: typeof f) =>
@@ -340,7 +340,7 @@ test('goals at work in conversations that are not on screen go on as well after 
   const { goalsAtWork } = f.updates.at(-1)!.snapshot;
   assert.deepEqual([...goalsAtWork!].sort(), [first, second].sort());
   const store = new CheckpointStore(f.home);
-  t.after(() => store.close());
+  cleanup(t, () => store.close());
   const active = [first, second].map((id) => [id, store.goal(id)!] as const);
   await f.controller.close();
   for (const [id, goal] of active) store.setGoal(id, goal);
@@ -439,7 +439,7 @@ test('a conversation on screen that another Circle gives up is the window’s ag
     headless: true,
   });
   let open = true;
-  t.after(() => (open ? other.close() : undefined));
+  cleanup(t, () => (open ? other.close() : undefined));
   await other.harness.run('hi there');
   other.sessionAutomation('goal', 'set in the terminal');
   await f.call('select-session', { id: other.session.id });
@@ -504,7 +504,7 @@ test('while the runtime of the window may only read the conversation, no goal is
     sessionId: first,
   });
   let open = true;
-  t.after(() => (open ? other.close() : undefined));
+  cleanup(t, () => (open ? other.close() : undefined));
   assert.equal(other.viewOnly, false);
   other.sessionAutomation('goal', 'set in the terminal');
   await f.call('select-session', { id: first });
