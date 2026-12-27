@@ -2034,3 +2034,58 @@ test('a discarded title fragment keeps the readable task title without a termina
     /title failed/,
   );
 });
+
+test('a conversation that begins with a picture alone is named after the first words of the person', async (t) => {
+  for (const held of [true, false]) {
+    const model = new TitleModel('done', 'Login bug fix');
+    model.releaseTitle();
+    const { harness: run, store, session } = harness(scratch(t), model, held);
+    cleanup(t, () => store.close());
+    // The window sends a picture without a text so
+    await run.run('See the attached files.', '');
+    assert.equal(store.get(session.id)!.title, '');
+    await run.run(LONG);
+    await run.finishTitle();
+    assert.equal(store.get(session.id)!.title, 'Login bug fix');
+  }
+});
+
+test('opening names a conversation that was never answered, and one with a goal of two words', async (t) => {
+  for (const [messages, title] of [
+    [[{ id: 'u', role: 'user', content: LONG }], fallbackTitle(LONG)],
+    [
+      [
+        {
+          id: 'g',
+          role: 'user',
+          internal: 'goal',
+          content: 'Work toward this goal: fix tests',
+        },
+        { id: 'a', role: 'assistant', content: 'done' },
+      ],
+      'fix tests',
+    ],
+  ] as [Message[], string][]) {
+    const root = scratch(t);
+    const model = new TitleModel('done', 'unused');
+    const store = new CheckpointStore(root);
+    const { id } = store.create(root, model.model);
+    store.append(id, messages);
+    store.close();
+    const runtime = new AgentRuntime({
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      session: id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+      holdTitle: true,
+    });
+    cleanup(t, () => runtime.close());
+    await runtime.harness.finishTitle();
+    assert.equal(runtime.store.get(id)!.title, title);
+    assert.equal(model.requests.length, 0);
+  }
+});

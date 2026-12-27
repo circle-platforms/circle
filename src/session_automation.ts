@@ -1054,6 +1054,10 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
   compacted(): void {
     if (this.turn) this.turn.told = undefined;
   }
+  /** Another branch of the conversation can hold a word of a goal where the last one held none. */
+  branched(): void {
+    this.spoken = undefined;
+  }
   private spend(id: string | undefined, usage: Usage, review = false): void {
     const goal = this.goal;
     if (!goal || goal.id !== id) return;

@@ -13,6 +13,7 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 - **The last line of `circle -p --verbose` counts the reviews of a goal too.**
 - **What is pasted while the page of a workflow or a job is open goes to the input box, and the page closes**, so that `enter` sends it. The text was in the box, but the page took `enter`.
 - **Going back in the session tree of the desktop application keeps the loops of the conversation**, and a goal that this pauses says so. The loops ended without a word, and the goal said that you had left the conversation.
+- **The model is told that a cleared goal is over also after `/tree`** to another branch and back.
 - **The menu of a conversation in the desktop application says that a goal or a loop keeps it from being archived**, and a refused archive is said in Chinese where the interface is.
 - **The desktop application shows that a turn is under way also in the later turns of a goal.** The row was missing until the model had written something.
 - **`grep` gives the full path of a file in the temporary folder of a run**, which `read_file` opens as it is.

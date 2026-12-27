@@ -1,9 +1,10 @@
 // `/goal` as the prompt of `circle -p`: the real runtime with a scripted model. What is checked is
 // the exit code, the two streams, the requests the model got and the goal that is saved.
 import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
 import { test, type TestContext } from 'node:test';
 import { AgentRuntime } from '../src/runtime.js';
-import { HeadlessProgress, runPrint } from '../src/headless.js';
+import { HeadlessProgress, runLine, runPrint } from '../src/headless.js';
 import { ScriptedModel } from '../src/testing.js';
 import { Watch } from '../src/watch.js';
 import { defaultSettings } from '../src/settings.js';
@@ -105,4 +106,30 @@ test('jobs that never end pause the goal after the wait of print mode, once no t
     stderr: '✖ goal paused · its background jobs did not end\n',
   });
   assert.equal(p.model.requests.length, 2);
+});
+
+test('line mode answers a command with Chinese right after it as the same with a space', async (t) => {
+  const p = printer(t);
+  const stdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+  t.after(() => Object.defineProperty(process, 'stdin', stdin));
+  const answers: string[] = [];
+  for (const lines of [
+    ['/goal 把测试修好', '/loop 每5分钟看一次'],
+    ['/goal把测试修好', '/loop每5分钟看一次'],
+  ]) {
+    Object.defineProperty(process, 'stdin', {
+      value: Readable.from(lines.map((line) => line + '\n')),
+      configurable: true,
+    });
+    const said: string[] = [];
+    const write = t.mock.method(process.stderr, 'write', (text: string) => {
+      said.push(text);
+      return true;
+    });
+    await runLine(p.runtime, {}).finally(() => write.mock.restore());
+    answers.push(said.join(''));
+  }
+  assert.match(answers[0]!, /A goal works in[^]*This command works in/);
+  assert.equal(answers[1], answers[0]);
+  assert.equal(p.model.requests.length, 0);
 });

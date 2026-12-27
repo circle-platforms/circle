@@ -1386,14 +1386,10 @@ export class Harness {
     // An empty title is the desktop's placeholder while the summary is pending.
     const unchanged = (title: string) => title === fallback || title === '';
     const remember = (title: string): boolean => {
+      if (!agentModel) return this.storeTitle(sessionId, title);
       try {
-        if (agentModel) {
-          if (!this.options.store.saveAgentSummary(sessionId, fallback, title))
-            return false;
-          this.bus.emit('info', { payload: { agent_title: sessionId } });
-          return true;
-        }
-        this.options.store.rename(sessionId, title);
+        if (!this.options.store.saveAgentSummary(sessionId, fallback, title))
+          return false;
       } catch (error) {
         if (
           error instanceof SessionOccupiedError ||
@@ -1402,7 +1398,7 @@ export class Harness {
           return false;
         throw error;
       }
-      this.bus.emit('info', { payload: { title, session_id: sessionId } });
+      this.bus.emit('info', { payload: { agent_title: sessionId } });
       return true;
     };
     const keepFallback = (): void => {
@@ -1510,6 +1506,26 @@ export class Harness {
     this.pendingTitle ??= { display, fallback: storedTitle };
     this.flushTitle();
     return Promise.resolve();
+  }
+  /** The short title for a conversation that has none and is not worth a request now: after its next turn it may be. */
+  nameShortly(display: string, title: string, sessionId: string): void {
+    this.storeTitle(sessionId, title);
+    if (sessionId === this.sessionId)
+      this.pendingTitle ??= { display, fallback: title };
+  }
+  private storeTitle(sessionId: string, title: string): boolean {
+    try {
+      this.options.store.rename(sessionId, title);
+    } catch (error) {
+      if (
+        error instanceof SessionOccupiedError ||
+        (error instanceof Error && /not open/.test(error.message))
+      )
+        return false;
+      throw error;
+    }
+    this.bus.emit('info', { payload: { title, session_id: sessionId } });
+    return true;
   }
   private flushTitle(): void {
     const pending = this.pendingTitle;

@@ -119,24 +119,33 @@ export function streamedMessage(
   };
 }
 
-/** The events of a `text/event-stream`, each a JSON object with its type. */
+/**
+ * The events of a `text/event-stream`, each a JSON object with its type. They end at one that is
+ * no JSON: the answer broke off in it, or a refusal has none.
+ */
 export async function* serverEvents(
   stream: ReadableStream<Uint8Array>,
 ): AsyncGenerator<Json> {
   const decoder = new TextDecoder();
   let rest = '';
-  const read = function* (events: string[]): Generator<Json> {
+  const read = function* (events: string[]): Generator<Json, boolean> {
     for (const event of events) {
       const data = event
         .split(/\r?\n/)
         .filter((line) => line.startsWith('data:'))
         .map((line) => line.slice(5).trimStart())
         .join('\n');
+      if (!data || data === '[DONE]') continue;
+      let value: unknown;
+      try {
+        value = JSON.parse(data);
+      } catch {
+        return false;
+      }
       // Bailian names an error beside its data alone
-      const type = /^event:\s*(\S+)/m.exec(event)?.[1];
-      if (data && data !== '[DONE]')
-        yield { type, ...record(JSON.parse(data)) };
+      yield { type: /^event:\s*(\S+)/m.exec(event)?.[1], ...record(value) };
     }
+    return true;
   };
   for await (const chunk of stream) {
     rest += decoder.decode(chunk, { stream: true });
@@ -144,7 +153,7 @@ export async function* serverEvents(
       throw new Error('an event of the native search response exceeds 2 MiB');
     const events = rest.split(/\r?\n\r?\n/);
     rest = events.pop()!;
-    yield* read(events);
+    if (!(yield* read(events))) return;
   }
   // The last event may come without the empty line that ends one
   yield* read([rest]);

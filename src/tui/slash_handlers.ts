@@ -2766,7 +2766,7 @@ async function tree(
       if (host.openSession) await host.openSession(session.id);
       else await runtime.switchSession(session.id);
       host.previousSession = previous;
-    } else runtime.store.select(runtime.session.id, point);
+    } else runtime.selectPoint(point);
     if (user)
       host.setDraft(
         checkpoint.message.display || checkpoint.message.content,

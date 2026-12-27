@@ -516,6 +516,8 @@ export function userPrompts(messages: StoredUser[]): string[] {
     if (message.role !== 'user' || message.internal) continue;
     const content = oneLine(message.content ?? '');
     const display = oneLine(message.display ?? '');
+    // A picture or a file alone: the words are Circle's own
+    if (message.display !== undefined && !display) continue;
     let text = display || content;
     if (content && display && content !== display) {
       const longer = content.length >= display.length ? content : display;
@@ -535,19 +537,22 @@ export function userPrompts(messages: StoredUser[]): string[] {
 /** The prompt of a goal's turn starts with this. */
 export const GOAL_TURN = 'Work toward this goal: ';
 
+const words = ({ display, content }: StoredUser): string =>
+  display ?? content ?? '';
 const firstAsked = (messages: (StoredUser & { shell?: unknown })[]) =>
   messages.find(
-    ({ role, internal, shell }) =>
-      role === 'user' &&
-      !shell &&
-      (!internal || internal === 'goal' || internal === 'loop'),
+    (message) =>
+      message.role === 'user' &&
+      !message.shell &&
+      (!message.internal || ['goal', 'loop'].includes(message.internal)) &&
+      words(message).trim(),
   );
-/** What a conversation was started for: the person's first message, or the goal or loop they set. */
+/** What a conversation was started for: the first words of the person, or the goal or loop they set. */
 export function titleSource(
   messages: (StoredUser & { shell?: unknown })[],
 ): string {
   const first = firstAsked(messages);
-  const text = first?.display ?? first?.content ?? '';
+  const text = first ? words(first) : '';
   return first?.internal === 'goal' ? text.replace(GOAL_TURN, '') : text;
 }
 /** What was asked for in a conversation, one line each, with the goal or loop that it was started with. */

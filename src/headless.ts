@@ -569,7 +569,7 @@ export async function runLine(
         process.stdout.write('/help · /exit\n');
         continue;
       }
-      if (/^\/[A-Za-z-]+(?:\s|$)/.test(line)) {
+      if (/^\/[A-Za-z-]+(?:\s|$)/.test(spacedCommand(line))) {
         process.stderr.write(
           isGoalPrompt(line)
             ? 'A goal works in the full-screen interface, or without one as circle -p "/goal OBJECTIVE".\n'

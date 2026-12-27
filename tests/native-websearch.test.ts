@@ -869,6 +869,31 @@ test('a limit that is told in the stream is told as the quota that it is', async
   }
 });
 
+test('an event that is not whole, and a refusal that is no JSON, are told as what they are', async () => {
+  const error =
+    'data: ' + JSON.stringify({ type: 'error', code: 'rate_limit' });
+  for (const [status, body, told] of [
+    [200, 'data: {"type":"response.output_item.done","it', /broke off/],
+    [200, error + '\n\ndata: {"type":"response.fail', /quota exceeded/],
+    [429, 'data: slow down\n\n', /quota exceeded/],
+    [502, 'data: Bad gateway\n\n', /http 502/],
+  ] as const) {
+    const result = await new WebSearchService({
+      request: async (url) =>
+        String(url).includes('duckduckgo')
+          ? new Response(
+              '<a class="result-link" href="https://fallback.example/">Found</a>',
+            )
+          : new Response(body, {
+              status,
+              headers: { 'content-type': 'text/event-stream' },
+            }),
+    }).search(connection('https://proxy.example/v1'), 'query', 1, signal());
+    assert.match(result, told);
+    assert.doesNotMatch(result, /JSON at|not valid JSON/);
+  }
+});
+
 test('a stream that ends early or in an error is no answer', async () => {
   const answer = responses();
   const done = {

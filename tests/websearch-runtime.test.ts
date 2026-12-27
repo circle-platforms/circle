@@ -335,3 +335,45 @@ test('native search keeps its connection through a host model wrapper', async (t
   )!;
   assert.match(next.content, /https:\/\/docs.example\/verified/);
 });
+
+test('the words of a search stand on one line of the screen', async (t) => {
+  const setup = await fixture(t, (_url, body, res) => {
+    const answer = native(body.model);
+    const [call] = answer.output;
+    res.setHeader('content-type', 'text/event-stream');
+    for (const event of [
+      {
+        type: 'response.output_item.done',
+        item: {
+          ...call,
+          action: {
+            ...call!.action,
+            query: 'npm ERR! code\nERESOLVE \u001b[31m',
+          },
+        },
+      },
+      { type: 'response.completed', response: answer },
+    ])
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    res.end();
+  });
+  const scripted = new ScriptedModel([
+    { message: search() },
+    { message: assistant('done', 'done') },
+  ]);
+  const gateway = new GatewayModel(setup.settings, setup.home);
+  gateway.complete = (request) => scripted.complete(request);
+  const runtime = new AgentRuntime({
+    ...setup,
+    model: gateway,
+    headless: true,
+    bundledExtensions: false,
+  });
+  cleanup(t, () => runtime.close());
+  const shown: unknown[] = [];
+  runtime.bus.subscribe((event) => {
+    if (event.kind === 'tool_progress') shown.push(event.payload.text);
+  });
+  await runtime.harness.run('search');
+  assert.deepEqual(shown, ['npm ERR! code ERESOLVE [31m']);
+});
