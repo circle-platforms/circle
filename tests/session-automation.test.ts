@@ -23,6 +23,8 @@ import {
   type GoalReview,
   type SessionGoal,
 } from '../src/session_goal.js';
+import { PlanLimitReached, RetriesExhausted } from '../src/model_guard.js';
+import { ModelCompletionFailure } from '../src/model_completion.js';
 import {
   cleanup,
   dueTimers,
@@ -114,11 +116,13 @@ function driver(
     jobs: string[];
     /** What happens in a turn that this host runs. */
     does?: () => void;
+    /** What such a turn fails with. */
+    fails?: Error;
   } = { busy: false, message: false, jobs: [] };
   const runs: AutomaticTurn[] = [];
   const told: string[] = [];
   let stops = 0;
-  /** What was asked of a goal beside jobs that run: answered with `continue`, unless `replies` are for it. */
+  /** What was asked of a goal beside jobs that run: answered with `wait`, unless `replies` are for it. */
   const beside: string[] = [];
   const automation: SessionAutomation = new SessionAutomation({
     sessionId: id,
@@ -128,7 +132,7 @@ function driver(
     ask: async ({ content, signal, effort, spend }) => {
       if (/^Background jobs .* still run:$/m.test(content) && !asksBeside) {
         beside.push(content);
-        return verdict('continue', 'a job still runs');
+        return verdict('wait', 'a job still runs');
       }
       const response = await model.complete({
         system: '',
@@ -153,6 +157,15 @@ function driver(
       runs.push(turn);
       automation.turnStarted({ source: turn.source });
       state.does?.();
+      const { fails } = state;
+      if (fails) {
+        automation.turnFailed({
+          interrupted: false,
+          message: fails.message,
+          error: fails,
+        });
+        throw fails;
+      }
       automation.turnEnded();
     },
     stopTurn: () => stops++,
@@ -331,6 +344,19 @@ test('records of earlier versions are read, and one that cannot be read leaves a
     )?.pause,
     { by: 'blocked', reason: 'a key', at: 0 },
   );
+  // 1.27 kept what a later version had written of a pause, and wrote its own reason beside it
+  const back = readGoal(
+    JSON.stringify({
+      ...old,
+      status: 'paused',
+      pause: { by: 'user', reason: 'you paused it', at: 5 },
+      cut: true,
+      reason: 'a key',
+      reviews: [blocked],
+    }),
+  );
+  assert.deepEqual(back?.pause, { by: 'blocked', reason: 'a key', at: 0 });
+  assert.equal(back?.cut, undefined);
   for (const broken of [
     '',
     'null',
@@ -444,7 +470,7 @@ test('/goal says how a goal stands, why it is paused and what can be done, also 
       tokens: 12,
       pause: { by: 'budget', reason: 'token budget reached', at: 1 },
     }),
-    /0 turns · 12\/10 tokens · 0s\ntoken budget reached\n\/goal edit --budget N · \/goal clear$/,
+    /0 turns · 12\/10 tokens\ntoken budget reached\n\/goal edit --budget N · \/goal clear$/,
   );
   assert.equal(
     of({
@@ -453,7 +479,7 @@ test('/goal says how a goal stands, why it is paused and what can be done, also 
       turns: 1,
       reviews: [{ ...review, verdict: 'limit', reason: '20 turns are over' }],
     }),
-    'goal complete · kept\n1 turn · 0 tokens · 0s\nended by its own limit\nlast review · 20 turns are over\n/goal OBJECTIVE · /goal clear',
+    'goal complete · kept\n1 turn · 0 tokens\nended by its own limit\nlast review · 20 turns are over\n/goal OBJECTIVE · /goal clear',
   );
   assert.equal(automationText(driver(t).automation.goalCommand('')), 'no goal');
 });
@@ -1203,6 +1229,30 @@ const GOALS_OWN: [
   ],
 ];
 for (const [name, scene] of GOALS_OWN) {
+  test(`a turn ${name}, which Circle was closed in, is not taken up again once the goal is cleared or left with /new`, async (t) => {
+    for (const goes of ['clear', '/new']) {
+      const { first, start } = scene();
+      const f = fixture(t, [first, hangs]);
+      const id = f.runtime.session.id;
+      await start(f);
+      await f.when(() => f.model.requests.length === 2);
+      const atWork = f.goal()!;
+      await f.runtime.close();
+      // Killed in the turn: its end was not written
+      const store = new CheckpointStore(f.home);
+      store.setGoal(id, atWork);
+      store.close();
+      const again = fixture(t, [], f.home, f.workspace, id);
+      again.runtime.store.repairInterrupted(id);
+      if (goes === 'clear') again.type('clear');
+      else assert.equal(again.runtime.leaveAutomation('new'), true);
+      assert.equal(again.goal(), undefined);
+      await again.runtime.close();
+      const later = fixture(t, [], f.home, f.workspace, id);
+      assert.equal(later.runtime.canContinueInterruptedTurn(), false, goes);
+      await later.runtime.close();
+    }
+  });
   test(`a turn ${name} is not taken up again after Circle was closed or killed in it`, async (t) => {
     const { first, start } = scene();
     const f = fixture(t, [first, hangs]);
@@ -1378,7 +1428,7 @@ test('a background subagent counts for the goal that started it', async (t) => {
       }
       return reply('it runs in the background');
     },
-    verdict('continue', 'the report is on its way'),
+    verdict('wait', 'the report is on its way'),
     reply('the report is read'),
     verdict('complete', 'reported'),
   ]);
@@ -1748,7 +1798,7 @@ test('a goal is reviewed when a turn ends beside a job that runs, once for each 
   // The review is told what has no result yet, and that a start is none
   assert.match(
     d.beside[0]!,
-    /still run:\n- J1\nThat a job was started is no result, .* answer "continue"\. A job that only serves/,
+    /still run:\n- J1\nThat a job was started is no result, .*\n- "wait": /s,
   );
   assert.equal(
     d.runs.length,
@@ -1961,6 +2011,418 @@ test('after a review that could not be read a resumed goal is not told what an e
     assert.doesNotMatch(f.asked()[at]!, /Last review/);
   }
 });
+test('a goal without a message keeps its conversation: the list has it and a start does not remove it', (t) => {
+  const store = new CheckpointStore();
+  cleanup(t, () => store.close());
+  const workspace = scratch(t);
+  const [kept, empty] = [
+    store.create(workspace, 'scripted').id,
+    store.create(workspace, 'scripted').id,
+  ];
+  store.setGoal(kept, saved());
+  assert.deepEqual(
+    store.list(workspace).map(({ id }) => id),
+    [kept],
+  );
+  store.purgeEmptySessions();
+  assert.ok(store.get(kept));
+  assert.equal(store.get(empty), undefined);
+});
+/** What the model was told of the goal, as the last request has it. */
+const goalNotes = ({ model }: ReturnType<typeof fixture>) =>
+  model.requests
+    .at(-1)!
+    .messages.filter(({ internal }) => internal === 'goal-note')
+    .map(({ content }) => content);
+test('a goal that is resumed is active again for the turn of a job that ends and for the review, whatever was said while it was paused', async (t) => {
+  const ends: (() => void)[] = [];
+  const f: ReturnType<typeof fixture> = fixture(t, [
+    () => {
+      ends.push(job(f.runtime, 'device A'));
+      return Promise.resolve(reply('it runs'));
+    },
+    verdict('wait', 'device A runs'),
+    reply('half way'),
+    reply('the next part'),
+    verdict('complete', 'both parts ran'),
+  ]);
+  f.type('run both parts');
+  await f.when(() => f.runtime.automationView().goal?.doing === 'jobs');
+  f.runtime.interruptGoal();
+  await f.runtime.harness.run('how far are we?');
+  assert.match(goalNotes(f).at(-1)!, /it is paused: the user stopped it/);
+  f.type('resume');
+  ends[0]!();
+  await f.when(() => f.goal()?.status === 'complete');
+  const notice = f.model.requests[3]!.messages;
+  assert.ok(notice.some(({ internal }) => internal === 'job_notice'));
+  const said = notice.filter(({ internal }) => internal === 'goal-note');
+  assert.match(
+    said.at(-1)!.content,
+    /it is active again: that it is paused or over no longer holds.*\n<goal>\nrun both parts\n<\/goal>/,
+  );
+  assert.match(
+    f.asked()[4]!,
+    /The goal is active: where the conversation says/,
+  );
+});
+test('once a goal is cleared or has ended the turn of a job is told so, once, and a conversation that never had one hears nothing', async (t) => {
+  for (const [ends, words] of [
+    ['clear', /is no longer set: the user cleared it/],
+    ['limit', /has ended: the limit written in it is reached/],
+  ] as const) {
+    const jobs: (() => void)[] = [];
+    const f: ReturnType<typeof fixture> = fixture(t, [
+      () => {
+        jobs.push(job(f.runtime, 'part 1'));
+        return Promise.resolve(reply('part 1 runs'));
+      },
+      ends === 'limit' ? verdict('limit', 'one turn') : verdict('wait', 'runs'),
+      reply('part 1 is done'),
+      reply('yes'),
+    ]);
+    f.type('run the parts one after another');
+    await f.when(() =>
+      ends === 'limit'
+        ? f.goal()?.status === 'complete'
+        : f.runtime.automationView().goal?.doing === 'jobs',
+    );
+    if (ends === 'clear') f.type('clear');
+    jobs[0]!();
+    await noticeWaits(f);
+    await f.runtime.runJobNotices();
+    assert.equal(goalNotes(f).length, 1);
+    assert.match(goalNotes(f)[0]!, words);
+    assert.match(goalNotes(f)[0]!, /start nothing more for it/);
+    await f.runtime.harness.run('are you done?');
+    assert.equal(goalNotes(f).length, 1, 'it still holds');
+  }
+  const f = fixture(t, [reply('hello'), reply('again')]);
+  const read = t.mock.method(f.runtime.store, 'projectedMessages');
+  await f.runtime.harness.run('hi');
+  const before = read.mock.callCount();
+  await f.runtime.harness.run('hi');
+  assert.deepEqual(goalNotes(f), []);
+  assert.ok(
+    read.mock.callCount() <= before * 2,
+    'and is not read for it again',
+  );
+});
+test('a request of the goal that the network breaks is made again, with the error of the harness itself', async (t) => {
+  const f = fixture(t, [
+    () => Promise.reject(outage()),
+    reply('done'),
+    verdict('complete', 'done'),
+  ]);
+  f.type('work');
+  await f.when(() => f.runtime.automationView().goal?.doing === 'retry');
+  assert.equal(f.goal()?.status, 'active');
+  assert.match(
+    f.runtime.automationView().goal!.waits!.trouble!,
+    /^Connection error\./,
+  );
+  f.type('pause');
+  f.type('resume');
+  await f.when(() => f.goal()?.status === 'complete');
+  assert.equal(f.model.requests.length, 3);
+});
+test('a review is read also when its text is not quite JSON', async (t) => {
+  const tick = clock(t);
+  for (const [text, reason] of [
+    [
+      '{"status": "continue", "reason": "还缺"HTTP/2"的结果"}',
+      '还缺"HTTP/2"的结果',
+    ],
+    ['{"status":"continue","reason":"two\nlines"}', 'two\nlines'],
+    ['The set {a, b} is done.\n{"status":"Continue","reason":"c"}', 'c'],
+    [
+      '{"status":"blocked","reason":"x"}\n{"status":"continue","reason":"y"}',
+      'y',
+    ],
+    [
+      '{"reason":"the "wide" case","status":"continue","limit":{"turns":9}}',
+      'the "wide" case',
+    ],
+  ] as const) {
+    const d = driver(t, { replies: [reply(text)] });
+    d.automation.goalCommand('work');
+    await tick(0);
+    await tick(0);
+    assert.deepEqual(
+      d.goal()?.reviews.map((one) => [one.verdict, one.reason]),
+      [['continue', reason]],
+      text,
+    );
+    d.automation.disarm();
+  }
+  // Words about a verdict are none
+  const d = driver(t, {
+    replies: [reply('It is complete.'), reply('{"status":3}')],
+  });
+  d.automation.goalCommand('work');
+  await tick(0);
+  await tick(0);
+  assert.equal(d.goal()?.unread, 1);
+});
+const outage = () =>
+  Object.assign(new Error('Connection error.'), { code: 'ECONNRESET' });
+const refused = (status: number, message: string) =>
+  Object.assign(new Error(message), { status });
+test('a goal whose requests fail for what passes by itself tries again after 1, 2, 5, 10 and 30 minutes and every 30 from then on, and says so', async (t) => {
+  const tick = clock(t);
+  const d = driver(t, { replies: [verdict('continue', 'more')] });
+  d.state.fails = new RetriesExhausted(outage(), 10);
+  d.automation.goalCommand('run the tests all night');
+  await tick(0);
+  const start = Date.now();
+  for (const [index, minutes] of [1, 2, 5, 10, 30, 30].entries()) {
+    const { goal } = d.automation.view;
+    assert.equal(goal?.status, 'active');
+    assert.equal(goal?.doing, 'retry');
+    assert.deepEqual(goal?.waits, {
+      jobs: [],
+      trouble: 'Connection error. (gave up after 10 retries)',
+      next: Date.now() + minutes * 60_000,
+    });
+    await tick(minutes * 60_000 - 1);
+    assert.equal(d.runs.length, index + 1, `${minutes} minutes`);
+    await tick(1);
+    assert.equal(d.runs.length, index + 2);
+  }
+  assert.ok(Date.now() - start === 78 * 60_000);
+  assert.match(
+    d.told[0]!,
+    /^goal active · run the tests all night\n.*\nConnection error\. \(gave up after 10 retries\) · tries again [\d-]*\s?\d\d:\d\d$/,
+  );
+  // One that gets through ends the count: the next outage starts again with a minute
+  d.state.fails = undefined;
+  await tick(30 * 60_000);
+  assert.equal(d.goal()?.reviews.length, 0);
+  d.state.fails = outage();
+  await tick(0);
+  assert.equal(d.goal()?.reviews.length, 1);
+  await tick(0);
+  assert.equal(
+    d.automation.view.goal?.waits?.next,
+    Date.now() + 60_000,
+    'the turn after the review',
+  );
+});
+test('an empty answer, one that broke off, a busy endpoint and a limit that lifts are waited out; a key, a spent plan and a refused request pause', async (t) => {
+  const tick = clock(t);
+  const lifts = Date.now() + 5 * 60 * 60_000;
+  const passing: [Error, number][] = [
+    [new ModelCompletionFailure('empty_response'), 60_000],
+    [new ModelCompletionFailure('missing_finish'), 60_000],
+    [new ModelCompletionFailure('output_limit'), 60_000],
+    [refused(503, 'overloaded'), 60_000],
+    [refused(429, 'too many requests, try again in 15 minutes'), 900_000],
+    [new PlanLimitReached('usage limit reached', undefined, lifts), 0],
+  ];
+  for (const [error, after] of passing) {
+    const d = driver(t);
+    d.state.fails = error;
+    d.automation.goalCommand('work');
+    await tick(0);
+    assert.equal(
+      d.automation.view.goal?.waits?.next,
+      after ? Date.now() + after : lifts,
+      error.message,
+    );
+    d.automation.disarm();
+  }
+  for (const error of [
+    refused(401, 'invalid api key'),
+    refused(402, 'payment required'),
+    refused(400, 'unknown parameter'),
+    new PlanLimitReached('usage limit reached', undefined),
+    new ModelCompletionFailure('filtered'),
+    new Error('the folder is gone'),
+  ]) {
+    const d = driver(t);
+    d.state.fails = error;
+    d.automation.goalCommand('work');
+    await tick(0);
+    assert.equal(d.goal()?.pause?.by, 'error', error.message);
+    assert.equal(d.goal()?.pause?.reason, error.message);
+  }
+});
+test('a review that fails for what passes by itself is asked for again, and stays owed; print mode gives up after five tries', async (t) => {
+  const tick = clock(t);
+  const d = driver(t, {
+    replies: [
+      () => Promise.reject(outage()),
+      verdict('complete', 'all is done'),
+    ],
+  });
+  d.automation.goalCommand('work');
+  await tick(0);
+  await tick(0);
+  assert.equal(d.automation.view.goal?.waits?.trouble, 'Connection error.');
+  assert.equal(d.goal()?.owed, true);
+  await tick(60_000);
+  assert.equal(d.goal()?.status, 'complete');
+  assert.equal(d.runs.length, 1, 'no turn in between');
+
+  const alone = driver(t);
+  alone.automation.alone();
+  alone.state.fails = outage();
+  alone.automation.goalCommand('work');
+  for (const minutes of [0, 1, 2, 5, 10, 30]) await tick(minutes * 60_000);
+  assert.equal(alone.goal()?.pause?.by, 'error');
+  assert.equal(alone.runs.length, 6);
+});
+test('while a request of the goal is waited out a message of the person goes at once, and esc pauses it', async (t) => {
+  const tick = clock(t);
+  const d = driver(t);
+  d.state.fails = outage();
+  d.automation.goalCommand('work');
+  await tick(0);
+  assert.equal(d.automation.interrupt(), true);
+  assert.equal(d.goal()?.pause?.by, 'interrupt');
+  assert.equal(d.automation.view.goal?.waits, undefined);
+  await tick(60 * 60_000);
+  assert.equal(d.runs.length, 1);
+  // Resumed it goes on at once, and does not wait for the time from before
+  d.state.fails = undefined;
+  d.automation.goalCommand('resume');
+  await tick(0);
+  assert.equal(d.runs.length, 2);
+});
+test('beside a job that only serves the work goes on while the reviews ask for more, and waits once its turns do nothing', async (t) => {
+  const tick = clock(t);
+  const d = driver(t, {
+    asksBeside: true,
+    replies: Array.from({ length: 40 }, () =>
+      verdict('continue', 'two pages are missing'),
+    ),
+  });
+  d.state.jobs = ['J1 · npm run dev'];
+  d.state.does = () => d.automation.toolSucceeded(false);
+  d.automation.goalCommand('build the pages');
+  for (let step = 0; step < 24; step++) await tick(0);
+  assert.equal(d.runs.length, 12, 'a turn and a review by turns');
+  assert.ok(d.runs.every(({ prompt }) => prompt!.startsWith('Work toward')));
+  // Three turns without a tool call: more of them bring nothing before the job ends
+  d.state.does = undefined;
+  for (let step = 0; step < 12; step++) await tick(0);
+  assert.equal(d.runs.length, 15);
+  assert.equal(d.automation.view.goal?.doing, 'jobs');
+  assert.equal(d.goal()?.status, 'active');
+  // No review said that it has to wait: one follows the look, and work goes on from there
+  d.state.does = () => d.automation.toolSucceeded(true);
+  await tick(30 * 60_000);
+  assert.match(d.runs.at(-1)!.prompt!, /go on with what does not need/);
+  await tick(0);
+  await tick(0);
+  assert.match(d.runs.at(-1)!.prompt!, /^Work toward/);
+  // Turns that only read, such as the output of the job, are fewer than for ever
+  for (let step = 0; step < 40; step++) await tick(0);
+  assert.equal(d.automation.view.goal?.doing, 'jobs');
+  assert.ok(d.runs.length <= 28, `${d.runs.length} turns`);
+});
+test('a turn that was cut beside other jobs is gone on with once the goal is resumed, before a review and before a wait', async (t) => {
+  const tick = clock(t);
+  let notice = false;
+  const d = driver(t, { noticeWaits: () => notice });
+  d.state.jobs = ['J1 · device A', 'J2 · device B'];
+  d.automation.goalCommand('both devices');
+  await tick(0);
+  await tick(0);
+  assert.equal(d.automation.view.goal?.doing, 'jobs');
+  // A ends, and esc comes in the turn that reads it
+  d.state.jobs = ['J2 · device B'];
+  notice = true;
+  d.automation.jobEnded();
+  notice = false;
+  d.automation.turnStarted({ source: 'notice' });
+  d.automation.interrupt();
+  d.automation.turnFailed({ interrupted: true, message: 'stopped' });
+  assert.equal(d.goal()?.pause?.by, 'interrupt');
+  d.automation.goalCommand('resume');
+  await tick(0);
+  assert.match(d.runs.at(-1)!.prompt!, /^Work toward/);
+  assert.equal(d.runs.length, 2);
+  assert.equal(d.beside.length, 1);
+});
+test('a limit that the goal itself sets is looked at when it is reached, also while a job runs', async (t) => {
+  const tick = clock(t);
+  const limited = (status: string, limit: object) =>
+    reply(JSON.stringify({ status, reason: 'the job runs', limit }));
+  const d = driver(t, {
+    asksBeside: true,
+    replies: [
+      limited('wait', { turns: null, minutes: 45 }),
+      limited('limit', { turns: null, minutes: 45 }),
+    ],
+  });
+  d.state.jobs = ['J1 · compile'];
+  d.automation.goalCommand('compile, for 45 minutes at most');
+  await tick(0);
+  await tick(0);
+  await tick(30 * 60_000);
+  assert.equal(d.runs.length, 2, 'the look');
+  assert.equal(d.model.requests.length, 1);
+  await tick(15 * 60_000);
+  assert.equal(d.goal()?.status, 'complete');
+  assert.equal(d.model.requests.length, 2);
+
+  // Looks are turns: the last one that the text allows is followed by a review, which is asked once
+  const turns = driver(t, {
+    asksBeside: true,
+    replies: [
+      limited('wait', { turns: 2 }),
+      limited('wait', { turns: 2 }),
+      limited('complete', { turns: 2 }),
+    ],
+  });
+  turns.state.jobs = ['J1 · compile'];
+  turns.automation.goalCommand('compile, two turns at most');
+  await tick(0);
+  await tick(0);
+  await tick(30 * 60_000);
+  await tick(0);
+  await tick(0);
+  assert.equal(turns.runs.length, 2);
+  assert.equal(
+    turns.model.requests.length,
+    2,
+    'one more, and not one after another',
+  );
+});
+test('a job that ended in the run of a loop is gone on with, and a loop that is always due leaves the goal its turns', async (t) => {
+  const tick = clock(t);
+  const d = driver(t);
+  d.state.jobs = ['J1 · device A', 'J2 · device B'];
+  d.automation.goalCommand('both devices');
+  await tick(0);
+  await tick(0);
+  // The run of the loop reads the notice of A
+  d.state.does = () => (d.state.jobs = ['J2 · device B']);
+  d.automation.loopCommand('5m look');
+  await tick(0);
+  await tick(0);
+  assert.deepEqual(
+    d.runs.map(({ source }) => source),
+    ['goal', 'loop', 'goal'],
+  );
+  assert.match(d.runs.at(-1)!.prompt!, /^Work toward/);
+
+  const slow = driver(t, {
+    replies: Array.from({ length: 20 }, () => verdict('continue', 'more')),
+  });
+  slow.state.does = () => {
+    slow.automation.toolSucceeded(false);
+    if (slow.runs.at(-1)!.source === 'loop')
+      t.mock.timers.setTime(Date.now() + 6 * 60_000);
+  };
+  slow.automation.goalCommand('work');
+  slow.automation.loopCommand('5m look');
+  for (let step = 0; step < 12; step++) await tick(0);
+  const by = slow.runs.map(({ source }) => source);
+  assert.ok(by.filter((one) => one === 'goal').length >= 3, by.join(' '));
+  assert.ok(by.filter((one) => one === 'loop').length >= 3, by.join(' '));
+});
 test('CIRCLE_GOAL_CHECKIN_MINUTES sets the first look at background jobs, and 0 leaves it out', async (t) => {
   const before = process.env.CIRCLE_GOAL_CHECKIN_MINUTES;
   cleanup(t, () => {
@@ -2006,7 +2468,7 @@ test('a goal that is not met waits for a background command and the turn of its 
       background: true,
     }),
     reply('it is building'),
-    verdict('continue', 'the build runs'),
+    verdict('wait', 'the build runs'),
     reply('the build is done'),
     verdict('complete', 'built'),
   ]);
@@ -2027,7 +2489,7 @@ test("/goal pause stops the turn of a job's notice, and whoever started it is to
       background: true,
     }),
     reply('it runs'),
-    verdict('continue', 'it runs'),
+    verdict('wait', 'it runs'),
     hangs,
   ]);
   f.runtime.policy.setYolo(f.runtime.session.id, true);

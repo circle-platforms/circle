@@ -2090,6 +2090,7 @@ export class Harness {
             : `${rawFailureMessage} (${networkReason})`
           : rawFailureMessage;
       const codes = signal.aborted ? [] : errorCodes(failure);
+      if (!signal.aborted) this.facts.failure = failure;
       this.bus.emit('run_error', {
         payload: {
           ...(compactionOperationId

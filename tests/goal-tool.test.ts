@@ -555,7 +555,9 @@ test('the model hears of a paused goal again when a summary took the note away, 
   assert.equal(messages.at(-1), notes(messages)[0]);
   f.type('clear');
   await f.runtime.harness.run('hi');
-  assert.equal(notes(f.model.requests.at(-1)!.messages).length, 1);
+  const cleared = notes(f.model.requests.at(-1)!.messages);
+  assert.equal(cleared.length, 2);
+  assert.match(cleared[1]!.content, /is no longer set: the user cleared it/);
 });
 test('a request that a compaction comes before has the note on a paused goal too', async (t) => {
   const f = world(

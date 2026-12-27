@@ -16,6 +16,7 @@ export type GoalEvent =
   | 'edited'
   | 'reviewed'
   | 'unread'
+  | 'retry'
   | 'ended'
   | 'cleared';
 export type AutomationNotice =
@@ -98,11 +99,18 @@ export function loopDue(due: number, t: Words = english): string {
 }
 /** `waits for j3 npm test and 2 more · next look 15:33`, with no more cells than `cut` lets the name have. */
 export function waitWords(
-  { jobs, next }: GoalWait,
+  { jobs, next, trouble }: GoalWait,
   t: Words = english,
   cut: (name: string) => string = (name) => name,
   now = Date.now(),
 ): string {
+  if (trouble !== undefined)
+    return [
+      cut(trouble),
+      t('tries again {time}', { time: clockTime(next ?? now, now) }),
+    ]
+      .filter(Boolean)
+      .join(' · ');
   const job = cut(jobs[0] ?? '');
   const more = jobs.length - 1;
   return [
@@ -173,11 +181,16 @@ function goalText(
       usage,
       t('the review could not be read, so the goal goes on'),
     ].join('\n');
+  if (event === 'retry')
+    return [state, usage, goal.waits ? waitWords(goal.waits, t) : ''].join(
+      '\n',
+    );
   const said = goal.review?.reason ?? '';
   const status = event === 'status';
   return [
     state,
-    status ? `${usage} · ${duration(goal.ms, t)}` : usage,
+    // The record of an earlier version has no time
+    status && goal.ms >= 1000 ? `${usage} · ${duration(goal.ms, t)}` : usage,
     paused,
     status && goal.waits ? waitWords(goal.waits, t) : '',
     limit,

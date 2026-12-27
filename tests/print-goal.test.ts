@@ -278,7 +278,7 @@ test('jobs that never end pause the goal after the wait of print mode, once no t
         );
         return Promise.resolve(reply('the server runs'));
       },
-      verdict('continue', 'the server has to answer first'),
+      verdict('wait', 'the server has to answer first'),
     ],
     ['/goal start the server'],
   );

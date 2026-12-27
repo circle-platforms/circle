@@ -186,6 +186,8 @@ export interface CommandHost {
   giveBack?(command: string): void;
   // A finished job does not start a turn of its own until you send something.
   snoozeJobs(): void;
+  /** What is typed from now on waits for that. */
+  holdTyped?(until: Promise<void>): void;
   // A message for the model, never read as a command.
   // `automatic`: the words are an extension's, not the person's.
   send(text: string, automatic?: true): Promise<void>;
@@ -2477,15 +2479,31 @@ function redrawn(host: CommandHost, note: string): void {
   host.notice(note);
 }
 async function newSession(host: CommandHost): Promise<void> {
+  const opened = openNewSession(host);
+  host.holdTyped?.(opened);
+  await opened;
+}
+async function openNewSession(host: CommandHost): Promise<void> {
   const runtime = host.runtime;
   const previous = runtime.session.id;
+  const gone = runtime.automationView();
   const created = host.createSession
     ? await host.createSession('new')
     : (await runtime.newSession(), true);
   if (created === false) return;
   host.previousSession = previous;
   host.state.usage = emptyUsage();
-  redrawn(host, `New session ${host.runtime.session.id}`);
+  const { length } = gone.loops;
+  redrawn(
+    host,
+    [
+      `New session ${host.runtime.session.id}`,
+      gone.goal && `goal cleared · ${gone.goal.objective}`,
+      length && `stopped ${length === 1 ? '1 loop' : `${length} loops`}`,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
 }
 async function continueSession(host: CommandHost): Promise<void> {
   const runtime = host.runtime;
@@ -3096,7 +3114,10 @@ const HANDLERS: Record<string, Handler> = {
   logout,
   goal(host, args) {
     try {
-      host.notice(automationText(host.runtime.sessionAutomation('goal', args)));
+      const notice = host.runtime.sessionAutomation('goal', args);
+      if (notice.kind === 'goal' && notice.event === 'cleared')
+        host.snoozeJobs();
+      host.notice(automationText(notice));
     } catch (error) {
       if (!(error instanceof AutomationRefused)) throw error;
       host.flash(error.message, 4000);

@@ -157,14 +157,49 @@ test('a goal that waits for background jobs says for which and when it looks at 
     draw(waits(long), 140).line,
     ` ◎ goal active · 2m 14s · waits for j3 npm run stress -- --cases 75 --worke… · next look ${at}`,
   );
-  // Beside loops their time gives way first; without room for a name the line is as ever
+  // Beside loops their time gives way first, then they do
   const both = { ...waits('j3 npm test'), loops: loops(30) };
   assert.match(
     draw(both, 120).line,
     /next look .* {3}↻ loop active · next run/,
   );
   assert.match(draw(both, 90).line, /next look \d\d:\d\d {3}↻ loop active$/);
-  assert.equal(draw(waits(long), 56).line, ' ◎ goal active · 2m 14s');
+  assert.equal(
+    draw(both, 80).line,
+    ` ◎ goal active · 2m 14s · waits for j3 npm test · next look ${at}`,
+  );
+  // Then the name is the number alone, and what it waits for leaves after everything else
+  assert.equal(
+    draw(both, 62).line,
+    ` ◎ goal active · 2m 14s · waits for j3 · next look ${at}`,
+  );
+  assert.equal(
+    draw(waits(long, 'j4 x'), 60).line,
+    ` ◎ goal active · waits for j3 and 1 more · next look ${at}`,
+  );
+  assert.equal(
+    draw(waits(long), 50).line,
+    ` ◎ goal active · waits for j3 · next look ${at}`,
+  );
+  assert.equal(draw(waits(long), 40).line, ' ◎ goal active · waits for j3');
+  assert.equal(draw(waits(long), 24).line, ' ◎ goal active · 2m 14s');
+  // A request that is made again: what it failed on leaves before the time does
+  const failed = {
+    goal: goal({
+      doing: 'retry',
+      waits: { jobs: [], trouble: 'Connection error.', next },
+    }),
+    loops: loops(30),
+  };
+  assert.match(
+    draw(failed, 120).line,
+    / · Connection error\. · tries again \d\d:\d\d {3}↻ loop active/,
+  );
+  assert.equal(
+    draw(failed, 60).line,
+    ` ◎ goal active · 2m 14s · tries again ${at}`,
+  );
+  assert.equal(draw(failed, 40).line, ` ◎ goal active · tries again ${at}`);
   // Nothing looks at them any more
   assert.equal(
     draw(

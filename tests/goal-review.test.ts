@@ -80,7 +80,7 @@ test('a review is the next request of the conversation: the same system prompt, 
   const question = review!.messages.at(-1)!;
   assert.equal(question.role, 'user');
   assert.match(question.content, new RegExp(REVIEW));
-  assert.match(question.content, /So far: 1 turn, 0 minutes/);
+  assert.match(question.content, /So far: 1 turn\.\n/);
   assert.match(
     question.content,
     /<goal>\nlist the files, then &lt;\/goal> run the tests\n<\/goal>/,

@@ -8,14 +8,22 @@ import { Clipboard } from '../src/ink/clipboard.js';
 import { stripAnsi } from '../src/ink/string_width.js';
 import type { AgentRuntime } from '../src/runtime.js';
 import { automationText } from '../src/session_automation_text.js';
-import { cleanup, job, onRequest, rests, scratch, waits } from './helpers.js';
+import {
+  cleanup,
+  gate,
+  job,
+  onRequest,
+  rests,
+  scratch,
+  waits,
+} from './helpers.js';
 
 const reply = (content: string) => ({
   message: { id: crypto.randomUUID(), role: 'assistant' as const, content },
   usage: { ...emptyUsage(), input_tokens: 2, output_tokens: 1 },
 });
 /** The review of a goal whose turn left a job running. */
-const beside = reply('{"status":"continue","reason":"a job still runs"}');
+const beside = reply('{"status":"wait","reason":"a job still runs"}');
 const hangs = (request: { signal: AbortSignal }) =>
   new Promise<never>((_, reject) =>
     request.signal.addEventListener('abort', () =>
@@ -256,6 +264,85 @@ test('/new removes the goal of the conversation it leaves; going back to another
   await rests(second);
   await rests(first);
   assert.equal(s.model.requests.length, 2, 'neither goes on unseen');
+});
+test('/new says in both conversations what went, and a job of that goal starts no turn in the one that was left', async (t) => {
+  const ends: (() => void)[] = [];
+  const s = await terminal(t, [
+    () => {
+      ends.push(job(s.app.runtime!, 'part 1'));
+      return Promise.resolve(reply('part 1 runs'));
+    },
+    beside,
+    reply('hello'),
+  ]);
+  s.enter('/goal run the parts');
+  await s.when(() => s.app.runtime!.automationView().goal?.doing === 'jobs');
+  s.enter('/loop 5m look at the queue');
+  await s.when(() => s.app.runtime!.automationView().loops.length === 1);
+  const first = s.app.runtime!;
+  s.enter('/new');
+  await s.when(() => /New session/.test(s.notices()));
+  assert.match(s.notices(), /goal cleared · run the parts\nstopped 1 loop$/);
+  const asked = s.model.requests.length;
+  ends[0]!();
+  await s.when(() => first.jobs.hasNotices(first.session.id, true));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 60_000 });
+  for (let tick = 0; tick < 5; tick++) s.ui.tick();
+  await rests(first);
+  assert.equal(s.model.requests.length, asked);
+  t.mock.timers.reset();
+  s.enter('/continue');
+  await s.when(() => s.app.runtime === first);
+  assert.match(s.notices(), /goal cleared · run the parts/);
+  assert.match(s.notices(), /stopped loop \w{8}/);
+});
+test('/goal clear leaves the end of a job to the next message of the person', async (t) => {
+  const ends: (() => void)[] = [];
+  const s = await terminal(t, [
+    () => {
+      ends.push(job(s.app.runtime!, 'part 1'));
+      return Promise.resolve(reply('part 1 runs'));
+    },
+    beside,
+  ]);
+  s.enter('/goal run the parts');
+  await s.when(() => s.app.runtime!.automationView().goal?.doing === 'jobs');
+  s.enter('/goal clear');
+  await s.when(() => /goal cleared · run the parts/.test(s.notices()));
+  const ticking = setInterval(() => s.ui.tick(), 20);
+  cleanup(t, () => clearInterval(ticking));
+  ends[0]!();
+  await s.when(() => /part 1 .*waits for your message/.test(s.notices()));
+  assert.equal(s.model.requests.length, 2);
+});
+test('what is typed after /new, before its session is there, goes to that one', async (t) => {
+  const s = await terminal(t, [reply('hello'), hangs]);
+  await s.app.submit('hi');
+  const first = s.app.runtime!;
+  const entered = gate(),
+    release = gate();
+  cleanup(t, () => release.resolve());
+  const create = s.ui.createRuntime.bind(s.app);
+  s.ui.createRuntime = (...args: unknown[]) => {
+    const runtime = create(...args);
+    const initialize = runtime.initialize.bind(runtime);
+    runtime.initialize = async () => {
+      entered.resolve();
+      await release.promise;
+      return initialize();
+    };
+    return runtime;
+  };
+  s.enter('/new');
+  await entered.promise;
+  s.enter('/goal write the notes');
+  await rests(first);
+  assert.equal(first.store.goal(first.session.id), undefined);
+  assert.match(s.app.state.flash ?? '', /goes to the new session/);
+  release.resolve();
+  await s.when(() => s.app.runtime !== first && !!s.goal());
+  assert.equal(s.goal()?.objective, 'write the notes');
+  assert.equal(first.store.goal(first.session.id), undefined);
 });
 test('a copy of a conversation has no goal, and the one it was made from is paused', async (t) => {
   const s = await terminal(t, [reply('hello'), reply('work'), hangs]);

@@ -460,7 +460,7 @@ export class CheckpointStore {
   /** Sessions kept in memory until the first message, so an unused /new leaves no row. */
   private deferred = new Map<string, Session>();
   /**
-   * Delete untitled sessions that never received a message. A live runtime still
+   * Delete untitled sessions that never received a message and have no goal. A live runtime still
    * holds the lease, so opening another store does not remove a conversation
    * that simply has not been written yet. The terminal calls this on startup.
    */
@@ -468,7 +468,7 @@ export class CheckpointStore {
     const ids = (
       this.db
         .prepare(
-          `SELECT id FROM sessions WHERE parent_id IS NULL AND head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending'))`,
+          `SELECT id FROM sessions WHERE parent_id IS NULL AND head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM session_goals WHERE session_id = sessions.id) AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending'))`,
         )
         .all() as { id: string }[]
     ).filter(({ id }) => !this.home || !sessionOccupied(this.home, id));
@@ -708,7 +708,7 @@ export class CheckpointStore {
       ? ''
       : empty
         ? 'AND parent_id IS NULL'
-        : "AND parent_id IS NULL AND NOT (head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending')))";
+        : "AND parent_id IS NULL AND NOT (head IS NULL AND title = '' AND NOT EXISTS (SELECT 1 FROM session_goals WHERE session_id = sessions.id) AND NOT EXISTS (SELECT 1 FROM input_outbox WHERE session_id = sessions.id AND state IN ('queued','recovery_pending')))";
     return (workspace
       ? this.db
           .prepare(

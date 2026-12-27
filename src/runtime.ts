@@ -6364,6 +6364,11 @@ export class AgentRuntime {
     this.clearPausedTurn();
     this.store.clearNetworkInterrupted(this.session.id);
   }
+  /** A turn that was cut short goes with the goal it was for, also one that ended with Circle. */
+  private forgetCutTurn(): void {
+    this.forgetFailedTurn();
+    this.store.claimInterruptedContinue(this.session.id);
+  }
   async resumePausedTurn(): Promise<{ answer: string; usage: Usage }> {
     this.requireIdleSession();
     if (!this.canResumePausedTurn())
@@ -6986,6 +6991,7 @@ export class AgentRuntime {
         ?.message;
       automation.turnFailed({
         interrupted: payload.interrupted === true,
+        error: facts.failure,
         message:
           said && !message.includes(said) ? `${message} · ${said}` : message,
       });
@@ -6999,8 +7005,7 @@ export class AgentRuntime {
     if (name === 'loop') return automation.loopCommand(args);
     const { cutShort } = automation;
     const notice = automation.goalCommand(args);
-    // The turn that failed goes with the goal it was for
-    if (cutShort && !automation.cutShort) this.forgetFailedTurn();
+    if (cutShort && !automation.cutShort) this.forgetCutTurn();
     return notice;
   }
   /** What the goal and the loops do now, for a screen: read-only, and cheap enough for every draw. */
@@ -7033,11 +7038,18 @@ export class AgentRuntime {
   /**
    * The person leaves this conversation for another one in the terminal, or with `/new`: its goal
    * pauses, or goes together with the loops. What they started stops; a turn of the person's goes on.
+   * True when a goal went.
    */
-  leaveAutomation(how: 'new' | 'switch'): void {
+  leaveAutomation(how: 'new' | 'switch'): boolean {
     const automation = this.openAutomation();
-    if (how === 'new') automation?.discard();
-    else automation?.leave();
+    if (how === 'switch' || !automation) {
+      automation?.leave();
+      return false;
+    }
+    const { cutShort } = automation;
+    const gone = automation.discard();
+    if (cutShort) this.forgetCutTurn();
+    return gone;
   }
   /** The host has accepted a quit. Disarm wakeups before it releases foreground
    * work; closeResources persists the paused goal while the lease is still held. */

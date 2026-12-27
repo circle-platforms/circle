@@ -141,7 +141,7 @@ Additional checks protect a turn:
 
 - A model that repeats itself while thinking is sent again with a reminder, twice at most. One that repeats itself in its answer is stopped: its tool calls are not run, and the turn goes on with one more request, which ends with a note that the repeats were not kept. A second response stopped that way in the same turn ends the turn as a failure. History keeps the response as it was written; later requests and summaries read what came before the repeats and one round of them.
 - A response that ends without a complete finish signal, reaches its output limit, is filtered, pauses, or ends with an unknown reason is kept as incomplete and reported as a failure. Partial text stays in history. Tool calls in that response are not run, even if their arguments parse; matching error results keep the history balanced.
-- A normally ended response with neither text nor tool calls is reported as empty. Circle does not automatically continue or resend it. You can continue with another message.
+- A normally ended response with neither text nor tool calls is reported as empty. Circle does not automatically continue or resend it, except for a [goal](usage.md#goals). You can continue with another message.
 - Provider finish reasons, the actual output limit where one was sent, and client repetition stops are stored with new responses. Older records stay unchanged; a missing field is not inferred from token counts.
 - An explicit provider context-window exhaustion is distinguished from an output limit. Summary attempts retain the original finish reason or provider error, request budget and available usage even when the summary cannot be used.
 
@@ -150,6 +150,8 @@ A 429 that says the quota or the balance is used up is not sent again. One refus
 A rate limit with a `Retry-After` time beyond the request deadline ends the request immediately. Set `CIRCLE_RATE_LIMIT_PATIENCE_MS` to extend the ten-minute deadline. Circle waits for the requested interval in one go. The retry count stays the same. A child agent's silence timer pauses during the wait.
 
 An agent of a [workflow](workflows.md) waits longer, because nobody may be there to start its work again. When its request has used up these limits, they begin again, for up to two hours after the request first failed (`CIRCLE_WORKFLOW_PATIENCE_MS`). This holds for a rate limit, an overloaded service (503, 529) and a lost network. It holds for a timeout or another service error only as long as the service answers no request that Circle sent later: a failure of one request alone keeps the usual limits, and so does an answer that breaks off each time. A used-up quota, a refused key and a `Retry-After` beyond the two hours still end the request at once. A used-up limit of an OpenCode Go plan is a rate limit that lifts when the limit resets: the agent waits for it once, where that is within the two hours. A request that you watch ends at once and names the limit, unless `CIRCLE_RATE_LIMIT_PATIENCE_MS` reaches to the reset.
+
+A [goal](usage.md#goals) goes on after such a failure by itself: its next request is made after one minute, then after longer waits, for as long as the goal is active. Only what a person has to put right pauses it.
 
 `CIRCLE_LLM_TIMEOUT`, `CIRCLE_LLM_STALL_TIMEOUT` and `CIRCLE_LLM_REPEAT_GUARD` change timeouts and repetition checks. See [Environment variables](environment-variables.md#model-requests).
 

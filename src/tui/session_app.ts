@@ -476,6 +476,8 @@ export class SessionApp {
   private welcomeState: WelcomeState;
   // The runtime is loading the folder's things (attach): the welcome's lamps blink.
   private connecting = false;
+  /** `/new` was typed and its session is not there yet: what is typed meanwhile is for that one. */
+  private opening?: Promise<void>;
   // Setup asks before a session: the welcome shows no model until one is saved.
   private settingUp = false;
   private started = false;
@@ -1470,6 +1472,10 @@ export class SessionApp {
     anchors.push(anchor);
   }
   /** Runs a command a person typed: it stands above the first line it leaves, without what it keeps off the screen. */
+  private async opened(): Promise<void> {
+    this.flash('goes to the new session, which is opening', 4000);
+    while (this.opening) await this.opening;
+  }
   private runTyped(
     typed: string,
     name: string,
@@ -2275,7 +2281,8 @@ export class SessionApp {
     const oldRuntime = this.runtime;
     const old = oldRuntime?.session.id;
     if (oldRuntime && oldRuntime !== runtime) {
-      oldRuntime.leaveAutomation(leaving);
+      // What its jobs bring is for the goal that went: it waits until the person speaks there
+      if (oldRuntime.leaveAutomation(leaving)) this.jobWake.snooze();
       oldRuntime.yieldLease();
       // Opened again from another conversation: its instruction files are read as they are now
       runtime.reopened();
@@ -4397,6 +4404,7 @@ export class SessionApp {
     sendNow = false,
     automatic?: true,
   ): Promise<void> {
+    if (!automatic && this.opening) await this.opened();
     if (!plain && message === '?') {
       await this.command('hotkeys', '');
       return;
@@ -4685,6 +4693,12 @@ export class SessionApp {
       },
       snoozeJobs: () => {
         owner.jobWake.snooze();
+      },
+      holdTyped: async (until) => {
+        const held = until.catch(() => {});
+        this.opening = held;
+        await held;
+        if (this.opening === held) this.opening = undefined;
       },
       send: (text, automatic) =>
         this.inView(owner, () =>

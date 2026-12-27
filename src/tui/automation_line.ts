@@ -6,6 +6,7 @@ import { terminalText } from '../ink/components/markdown_renderer.js';
 import { lampSgr, palette } from '../ink/theme.js';
 import { stringWidth, stripAnsi, truncate } from '../ink/string_width.js';
 import type { AutomationView } from '../session_automation.js';
+import type { GoalWait } from '../session_goal.js';
 import { clockTime, waitWords } from '../session_automation_text.js';
 import { formatElapsed } from './status_rows.js';
 
@@ -31,7 +32,8 @@ function firstFit(room: number, choices: string[]): string {
  * more. A lamp blinks only while a turn works for it: between turns the screen is drawn once a
  * second, and a turn that waits for you (`still`) does not work. A goal that waits for background
  * jobs says for which, and when a turn looks at them next: `waits for j3 npm test · next look 15:33`.
- * Without room the name of the job is cut, then the times leave, then the loops.
+ * One whose request failed says on what, and when it is made again. Without room the name is cut, then
+ * the loops leave, and of the name only the job's number stays; what it waits for leaves last.
  */
 export function automationStatus(
   view: AutomationView,
@@ -68,27 +70,46 @@ export function automationStatus(
   };
   const line = (...parts: string[]): string =>
     parts.filter(Boolean).join('   ');
-  /** The line with what the goal waits for, where the job's name has room to say something. */
-  const waiting = (rest: string): string[] => {
-    const waits = view.goal?.waits;
+  const waits = view.goal?.waits;
+  const waiting = (
+    wait: GoalWait,
+    name: (job: string) => string,
+    time = true,
+  ): string =>
+    `${goal(time)}${p.dim} · ${waitWords(wait, undefined, name, now)}${p.reset}`;
+  /** The line with what the goal waits for, where its name has room to say something. */
+  const named = (rest: string): string[] => {
     if (!waits) return [];
-    const words = (cells: number): string => {
-      const name = (job: string) => truncate(terminalText(job), cells);
-      return line(
-        `${goal(true)}${p.dim} · ${waitWords(waits, undefined, name, now)}${p.reset}`,
+    const words = (cells: number): string =>
+      line(
+        waiting(waits, (job) => truncate(terminalText(job), cells)),
         rest,
       );
-    };
     const cells = Math.min(JOB_CELLS, room - stringWidth(stripAnsi(words(0))));
     const least = Math.min(
       LEAST_JOB,
-      stringWidth(terminalText(waits.jobs[0]!)),
+      stringWidth(terminalText(waits.trouble ?? waits.jobs[0]!)),
     );
     return cells >= least ? [words(cells)] : [];
   };
+  const short = (): string[] => {
+    if (!waits) return [];
+    // A failure has no short name: when it is tried again says enough
+    const number = (job: string) =>
+      waits.trouble === undefined ? terminalText(job).split(' ')[0]! : '';
+    return [
+      waiting(waits, number),
+      waiting(waits, number, false),
+      ...(waits.trouble === undefined
+        ? [waiting({ jobs: waits.jobs }, number, false)]
+        : []),
+    ];
+  };
   return firstFit(room, [
-    ...waiting(loops(true)),
-    ...waiting(loops(false)),
+    ...named(loops(true)),
+    ...named(loops(false)),
+    ...named(''),
+    ...short(),
     line(goal(true), loops(true)),
     line(goal(true), loops(false)),
     line(goal(false), loops(false)),

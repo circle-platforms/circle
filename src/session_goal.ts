@@ -136,10 +136,12 @@ export function openedGoal(goal: SessionGoal): SessionGoal {
     : goal;
 }
 export function activeGoal(goal: SessionGoal): SessionGoal {
-  const { pause: _pause, unread, ...rest } = goal;
+  const { pause: _pause, unread, owed, ...rest } = goal;
   return {
     ...rest,
     status: 'active',
+    // What a turn that was cut short was at comes before a review
+    ...(owed && !goal.cut ? { owed } : {}),
     ...(unread === undefined ? {} : { unread: 0 }),
   };
 }
@@ -274,10 +276,15 @@ export function readGoal(saved: string): SessionGoal | undefined {
       }))
       .slice(-MOST_REVIEWS),
   };
+  // Only 1.27 and earlier write a `reason` beside the pause. One of them had the goal last, and left
+  // `pause` and `cut` as a later version had written them before
+  const earlier = typeof value.reason === 'string';
+  if (earlier) delete goal.cut;
   if (goal.status !== 'paused') return goal;
   if (status === 'budget')
     return pausedGoal(goal, 'budget', PAUSE_REASONS.budget, 0);
   if (
+    !earlier &&
     record(pause) &&
     CAUSES.has(String(pause.by)) &&
     typeof pause.reason === 'string'
@@ -389,6 +396,8 @@ export interface GoalWait {
   jobs: string[];
   /** When a turn of the goal looks at them although none has ended. Without it none does. */
   next?: number;
+  /** Instead of jobs: what the last request failed on, which is made again at `next`. */
+  trouble?: string;
 }
 /** A goal as it is told: to a person who asks for it, in a notice, to a program. */
 export interface GoalReport {

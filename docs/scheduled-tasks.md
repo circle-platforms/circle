@@ -107,7 +107,8 @@ gone fails without starting: it never runs in another folder.
 ## Notes
 
 - A schedule can work toward a [goal](usage.md#goals): its prompt is then `/goal TEXT`, and the
-  run lasts until the goal ends or pauses. A goal that pauses fails the run. The model of a
+  run lasts until the goal ends or pauses, and four hours at most, like every run: a goal that
+  needs longer is stopped there. A goal that pauses fails the run. The model of a
   scheduled run has no `goal` tool, since nobody is there to ask for a change.
 - Clocks follow your machine's local time. A wall time that daylight saving skips does not
   come that day.
