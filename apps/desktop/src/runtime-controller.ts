@@ -4179,6 +4179,17 @@ export class RuntimeController {
       throw Error('model is not listed for the current connection');
     runtime.setModel(id);
   }
+  /** Whether a restart would cut something in a conversation, on screen or not. */
+  private get working(): boolean {
+    return [...this.runtimes.values(), ...this.taskRuntimes.values()].some(
+      (owner) =>
+        !owner.isClosing &&
+        (owner.busy ||
+          owner.hasSessionAutomation ||
+          owner.jobs.list().some((job) => job.status === 'running') ||
+          this.jobWakes.get(owner)?.due),
+    );
+  }
   snapshot(): WorkbenchSnapshot {
     this.metadata.refresh();
     if (this.viewedSessionId && !this.store.get(this.viewedSessionId))
@@ -4616,6 +4627,7 @@ export class RuntimeController {
       ...(this.versionRequirement
         ? { versionRequirement: this.versionRequirement }
         : {}),
+      ...(this.working ? { working: true as const } : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,

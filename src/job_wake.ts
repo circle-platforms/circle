@@ -47,6 +47,15 @@ export class JobWake {
   get snoozed(): boolean {
     return this.held;
   }
+  /** A turn is to read what ended: it has been held up only for a moment. */
+  get due(): boolean {
+    return (
+      !this.held &&
+      this.wakes < this.most &&
+      !this.host.closed() &&
+      (this.owed || this.host.hasNotice())
+    );
+  }
   get wakesInARow(): number {
     return this.wakes;
   }

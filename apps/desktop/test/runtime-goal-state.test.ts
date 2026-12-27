@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -567,6 +567,59 @@ test('while a goal waits for a background job the window has its name and the ti
   await f.goal('pause');
   assert.equal(f.shown().goal!.status, 'paused');
   assert.equal(f.shown().goal!.waits, undefined);
+});
+
+test('the window knows while a restart would cut something, also in a conversation that is not on screen', async (t) => {
+  let end = () => {};
+  const f = await world(t, [
+    say('', [
+      {
+        id: randomUUID(),
+        name: 'execute',
+        args: {
+          command: 'while [ ! -e done ]; do sleep 0.05; done',
+          description: 'the long check',
+          background: true,
+        },
+      },
+    ]),
+    say('it runs'),
+    () =>
+      new Promise((resolve) => {
+        end = () => resolve(say('it has ended'));
+      }),
+    hangs,
+  ]);
+  const working = () => f.updates.at(-1)!.snapshot.working;
+  assert.equal(working(), undefined);
+  await f.call('set-mode', { mode: 'auto' });
+  await f.call('prompt', { text: 'start the long check' });
+  await f.when(
+    () => f.model.requests.length === 2 && f.shown().state === 'idle',
+    'the job runs beside no turn',
+  );
+  assert.equal(working(), true, 'a background job');
+  await f.call('new-session');
+  assert.equal(working(), true, 'of another conversation');
+  // Its end, the moment until a turn reads it, and that turn: then it is over, and the window is told
+  const from = f.updates.length;
+  await writeFile(join(f.workspace, 'done'), '');
+  await f.when(() => f.model.requests.length === 3, 'the turn that reads it');
+  end();
+  await f.when(() => working() === undefined, 'nothing is left');
+  assert.deepEqual(
+    f.updates
+      .slice(from)
+      .map(({ snapshot }) => snapshot.working)
+      .filter((now, at, all) => now !== all[at - 1]),
+    [true, undefined],
+    'without a moment in between that says so',
+  );
+  await f.goal('port the parser');
+  await f.when(() => f.model.requests.length === 4, 'the goal is at work');
+  assert.equal(working(), true);
+  await f.goal('pause');
+  await f.when(() => working() === undefined, 'it is paused');
 });
 
 test('loops come with their prompts and the time of the next run, beside a goal or alone', async (t) => {

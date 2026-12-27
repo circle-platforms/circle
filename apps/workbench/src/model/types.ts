@@ -765,6 +765,8 @@ export interface WorkbenchSnapshot {
   whatsNew?: WhatsNewNotice;
   /** Minimum Circle client version required by connected Hub discovery or a task pack. */
   versionRequirement?: VersionRequirementView;
+  /** A turn, a goal, a loop or a background job is at work in one of the conversations: a restart would cut it. */
+  working?: true;
 }
 export interface VersionRequirementView {
   currentVersion: string;

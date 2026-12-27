@@ -61,6 +61,8 @@ export function VersionRequirementBanner() {
     requirement &&
     (requirement.mode === 'auto' || requirement.status === 'updating'),
   );
+  // Nobody has said that the restart may cut what is at work: it waits, or the person presses the button
+  const held = requirement?.mode === 'auto' && snapshot.working === true;
   const checkedRef = useRef<string | undefined>(undefined);
   const downloadedRef = useRef<string | undefined>(undefined);
   const installedRef = useRef<string | undefined>(undefined);
@@ -88,12 +90,13 @@ export function VersionRequirementBanner() {
     if (
       state.phase === 'ready' &&
       !state.linux?.sandbox &&
+      !held &&
       installedRef.current !== state.version
     ) {
       installedRef.current = state.version;
       actRef.current('install');
     }
-  }, [autoTrigger, requirement, state]);
+  }, [autoTrigger, requirement, state, held]);
   if (!active || !requirement) return null;
   const text =
     requirement.status === 'updating'
@@ -120,7 +123,12 @@ export function VersionRequirementBanner() {
           percent: percent(state),
         })
       : state?.phase === 'ready'
-        ? t('Circle {version} is ready to install', { version: state.version })
+        ? t(
+            held && !state.linux?.sandbox
+              ? 'Circle {version} is downloaded. It is installed once the goals, turns and background jobs at work have ended, or when you restart now.'
+              : 'Circle {version} is ready to install',
+            { version: state.version },
+          )
         : state?.phase === 'failed'
           ? t('update failed: {error}', { error: state.error })
           : state?.phase === 'installing'
