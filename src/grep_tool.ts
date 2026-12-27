@@ -114,6 +114,40 @@ function alternativesNote(alternatives: string[][]): string {
     '. Only `|` and `.*` are read this way; other regex syntax is not.'
   );
 }
+/** How a line writes the first alternative that it holds when case does not count: its own spelling, with `.*` between the pieces. */
+function spelledIn(line: string, folded: string[][]): string | undefined {
+  let lower = line.toLowerCase();
+  // A letter that gets longer in lower case would move all that stands after it: it stays
+  if (lower.length !== line.length)
+    lower = Array.from(line, (char) => {
+      const small = char.toLowerCase();
+      return small.length === char.length ? small : char;
+    }).join('');
+  for (const parts of folded) {
+    const found: string[] = [];
+    let from = 0;
+    for (const part of parts) {
+      const at = lower.indexOf(part, from);
+      if (at < 0) break;
+      from = at + part.length;
+      found.push(line.slice(at, from));
+    }
+    if (found.length === parts.length) return found.join('.*');
+  }
+  return undefined;
+}
+const SPELLINGS = 3;
+function otherCaseNote(lines: number, files: number, as: Set<string>): string {
+  const many = (count: number, one: string): string =>
+    `${count} ${one}${count === 1 ? '' : 's'}`;
+  const shown = [...as].slice(0, SPELLINGS).map((text) => `\`${text}\``);
+  const more = as.size - shown.length;
+  return (
+    `Note: the search is case-sensitive. Ignoring case, ${many(lines, 'line')} in ` +
+    `${many(files, 'file')} would match, written ${shown.join(', ')}` +
+    `${more > 0 ? ` and ${many(more, 'other way')}` : ''}.`
+  );
+}
 /** The first piece of the first alternative a line holds, or undefined. */
 function heldPiece(line: string, alternatives: string[][]): string | undefined {
   for (const parts of alternatives) {
@@ -138,7 +172,7 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     pattern: {
       type: 'string',
       description:
-        'Literal text to search for; `|` and `.*` also work, no other regex.',
+        'Literal text to search for, case-sensitive; `|` and `.*` also work, no other regex.',
     },
     path: {
       type: 'string',
@@ -273,6 +307,14 @@ export function readSearchableFile(
   }
 }
 
+function decoded(data: Buffer): string | undefined {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(data);
+  } catch {
+    return undefined;
+  }
+}
+
 export async function grepSearch(
   sandbox: Sandbox,
   args: Record<string, unknown>,
@@ -362,10 +404,8 @@ export async function grepSearch(
       }
       if (bytesFirst && !needles.some((needle) => read.data.includes(needle)))
         continue;
-      let text: string;
-      try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(read.data);
-      } catch {
+      const text = decoded(read.data);
+      if (text === undefined) {
         counts.not_utf8++;
         continue;
       }
@@ -398,6 +438,33 @@ export async function grepSearch(
         named ? parts.map(named.fill) : parts,
       );
   if (alternatives) search(alternatives);
+  /** What the search would find if case did not count. */
+  const inOtherCase = (): string | undefined => {
+    const folded = (alternatives ?? [[pattern]]).map((parts) =>
+      parts.map((part) => part.toLowerCase()),
+    );
+    let lines = 0;
+    let found = 0;
+    const as = new Set<string>();
+    for (const file of files) {
+      signal.throwIfAborted();
+      const read = readSearchableFile(sandbox, file, root, directory);
+      if (!('data' in read)) continue;
+      const text = decoded(read.data);
+      const lower = text?.toLowerCase();
+      if (!text || !lower || !folded.some((parts) => lower.includes(parts[0]!)))
+        continue;
+      const before = lines;
+      for (const line of text.split('\n')) {
+        const spelled = spelledIn(line, folded);
+        if (spelled === undefined) continue;
+        lines++;
+        as.add(spelled);
+      }
+      if (lines > before) found++;
+    }
+    return lines ? otherCaseNote(lines, found, as) : undefined;
+  };
   if (!directory && !results.size) {
     const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);
     if (reason || excluded)
@@ -443,6 +510,15 @@ export async function grepSearch(
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
   if (alternatives) notes.push(alternativesNote(alternatives));
   else if (!paths.length && looksLikeRegex(written)) notes.push(REGEX_HINT);
+  // How a file writes a secret in another case is nearly the secret
+  if (
+    !paths.length &&
+    !named &&
+    pattern.toLowerCase() !== pattern.toUpperCase()
+  ) {
+    const other = inOtherCase();
+    if (other) notes.push(other);
+  }
   const after = notes.length ? `\n\n${notes.join('\n\n')}` : '';
   return truncate(body, RESULT_LIMIT - after.length, shownText) + after;
 }

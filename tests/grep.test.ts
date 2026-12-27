@@ -192,6 +192,49 @@ test('a path that grep gives leads the other file tools to the same file, and no
     assert.match(String(await call('read_file', { path })), /needle/, path);
 });
 
+test('a search that finds nothing says what it would find if case did not count, and how that is written', async (t) => {
+  const root = realpathSync(scratch(t));
+  const file = (name: string, text: string | Buffer) =>
+    writeFileSync(join(root, name), text);
+  file('list.txt', 'HTTP3-Quic listener\nQuic again\nplain\n');
+  file('more.txt', 'about quIC\r\n');
+  file('.env', 'QUIC=secret\n');
+  file('gbk.txt', Buffer.from([0x71, 0x75, 0x69, 0x63, 0xb4, 0xed, 0x0a]));
+  const run = grep(root);
+  const said = async (args: Record<string, unknown>) =>
+    /Note: the search is case-sensitive\. .*/.exec(await run(args))?.[0];
+  const all =
+    'Note: the search is case-sensitive. Ignoring case, 3 lines in 2 files would match, written `Quic`, `quIC`.';
+  assert.equal(
+    await said({ pattern: 'QUIC', path: 'list.txt' }),
+    all
+      .replace('3 lines in 2 files', '2 lines in 1 file')
+      .replace(', `quIC`', ''),
+  );
+  assert.equal(await said({ pattern: 'QUIC', glob: '*.txt' }), all);
+  assert.equal(await said({ pattern: 'QUIC|QUic', glob: '*.txt' }), all);
+  // Spelled as a pattern that finds it
+  assert.match(
+    (await said({ pattern: 'http3.*LISTENER' }))!,
+    /1 line in 1 file would match, written `HTTP3.*listener`\.$/,
+  );
+  assert.equal(
+    await run({ pattern: 'HTTP3.*listener' }),
+    `list.txt\n\nNote: no line holds the pattern as literal text, so it was searched as \`HTTP3.*listener\`. Only \`|\` and \`.*\` are read this way; other regex syntax is not.`,
+  );
+  // Nothing is said beside what was found, nor where nothing is
+  assert.equal(await said({ pattern: 'Quic' }), undefined);
+  assert.equal(await said({ pattern: 'absent' }), undefined);
+  file('ways.txt', 'abcd\nabcD\nabCd\naBcd\nAbcd\n');
+  assert.match(
+    (await said({ pattern: 'ABCD' }))!,
+    /5 lines in 1 file would match, written `abcd`, `abcD`, `abCd` and 2 other ways\.$/,
+  );
+  // A letter that lower case makes longer moves nothing
+  file('dotted.txt', 'İİ Word\n');
+  assert.match((await said({ pattern: 'WORD' }))!, /written `Word`\.$/);
+});
+
 test('a list of paths that is cut says so before them, and how many there are', () => {
   assert.equal(pathList(['a', 'b'], 2), 'a\nb');
   assert.equal(
