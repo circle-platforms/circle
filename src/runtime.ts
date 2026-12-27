@@ -41,6 +41,7 @@ import type {
   Message,
   PreparedRun,
   ToolCall,
+  MediaAttachment,
 } from './types.js';
 import { GatewayModel, EFFORT_LEVELS, defaultEffort } from './model.js';
 import { connectionKey } from './chatgpt_plan.js';
@@ -941,6 +942,8 @@ export class AgentRuntime {
     { harness: Harness; waiting: number; sent: string[] }
   >();
   private automationNow?: SessionAutomation;
+  /** What came with the goal's text besides it, for the turns that give the text to the model. */
+  private goalFiles?: { goal: string; files: string; media: MediaAttachment[] };
   /** The attempts of compactions whose tokens a goal has counted. */
   private countedAttempts = new Set<string>();
   private closing = false;
@@ -1134,8 +1137,11 @@ export class AgentRuntime {
         );
       if (!options.inspect) {
         try {
-          this.store.claimSession(this.session.id, (error) =>
-            this.ownershipLost(error),
+          this.store.claimSession(
+            this.session.id,
+            (error) => this.ownershipLost(error),
+            // Whoever can only watch it for now asks again by itself
+            { wait: options.headless || !options.viewOccupied },
           );
         } catch (error) {
           // Only the terminal's `circle -c` watches a held session. Everyone else
@@ -1886,6 +1892,9 @@ export class AgentRuntime {
         // An MCP server's list of tools that outlived its ttlMs is listed again, so the turn offers what it lists now
         await this.mcp.refreshExpired(signal);
         this.refreshIntegrationTools();
+        // The number may have been set since the tool was described
+        if (this.toldWorkflowAgents !== this.workflowAgents)
+          this.describeWorkflows(this.harness.tools);
       },
       beforeTurn: (prompt) => {
         this.requireTurnConnection();
@@ -3058,10 +3067,7 @@ export class AgentRuntime {
           sessionId: options.sessionId,
         }),
       checkAgentType: (name) => this.workflowAgentType(name),
-      maxConcurrent: maxWorkflowAgents(
-        process.env,
-        this.options.settings.workflow_agents,
-      ),
+      maxConcurrent: this.workflowAgents,
       stallMs: agentStallMs(),
       timer: this.options.workflowStallTimer ?? realStallTimer,
       ...(this.options.workflowSliceMs
@@ -4582,6 +4588,14 @@ export class AgentRuntime {
         .map(([name, description]) => `- ${name}: ${description}`)
         .join('\n');
   }
+  /** How many agents of a workflow work at once, and what the model was told of it. */
+  private get workflowAgents(): number {
+    return maxWorkflowAgents(
+      process.env,
+      this.options.settings.workflow_agents,
+    );
+  }
+  private toldWorkflowAgents = 0;
   /** The workflow tool's words, with the saved workflows it can run by name. */
   private describeWorkflows(tools: Tool[]): void {
     const tool = tools.find((item) => item.name === 'workflow');
@@ -4589,10 +4603,7 @@ export class AgentRuntime {
     const saved = this.savedWorkflows().workflows;
     const said = (text: string) =>
       shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
-    const most = maxWorkflowAgents(
-      process.env,
-      this.options.settings.workflow_agents,
-    );
+    const most = (this.toldWorkflowAgents = this.workflowAgents);
     tool.description =
       readFileSync(
         join(import.meta.dirname, 'prompts/tools/workflow.md'),
@@ -6868,12 +6879,14 @@ export class AgentRuntime {
    * this runtime stays view-only until a later call succeeds.
    */
   resumeLease(): boolean {
-    if (this.closing) return false;
+    if (this.closing || this.ownershipError) return false;
     this.away = false;
     const wasInspect = this.viewOnly;
     try {
-      this.store.claimSession(this.session.id, (error) =>
-        this.ownershipLost(error),
+      this.store.claimSession(
+        this.session.id,
+        (error) => this.ownershipLost(error),
+        { wait: false },
       );
     } catch (error) {
       if (!(error instanceof SessionOccupiedError)) throw error;
@@ -6937,7 +6950,14 @@ export class AgentRuntime {
       // stops and a goal pauses, and both say why.
       run: async ({ prompt, ...turn }) => {
         requireFolder(this.options.workspace);
-        return this.harness.run(prompt, undefined, undefined, turn);
+        // They go where the files that the goal's text names go: with the turn that gives it
+        const given =
+          prompt && turn.source === 'goal' && turn.mentions
+            ? this.goalFiles
+            : undefined;
+        return given && given.goal === this.automationView().goal?.id
+          ? this.harness.run(prompt + given.files, prompt, given.media, turn)
+          : this.harness.run(prompt, undefined, undefined, turn);
       },
       stopTurn: () =>
         void this.harness
@@ -7001,14 +7021,27 @@ export class AgentRuntime {
       });
     }
   }
-  /** `/goal` and `/loop` with what the person typed after them. A refusal is thrown. */
-  sessionAutomation(name: 'goal' | 'loop', args: string): AutomationNotice {
+  /**
+   * `/goal` and `/loop` with what the person typed after them. A refusal is thrown. `given`: the
+   * files that the desktop's window sends with the text of a goal.
+   */
+  sessionAutomation(
+    name: 'goal' | 'loop',
+    args: string,
+    given?: { files: string; media: MediaAttachment[] },
+  ): AutomationNotice {
     const automation = this.closing ? undefined : this.openAutomation();
     if (!automation)
       throw new AutomationRefused('session is not writable', !!args.trim());
     if (name === 'loop') return automation.loopCommand(args);
     const { cutShort } = automation;
     const notice = automation.goalCommand(args);
+    if (given)
+      this.goalFiles = {
+        goal: this.automationView().goal!.id,
+        files: given.files && `\n[attached with the goal]${given.files}`,
+        media: given.media,
+      };
     if (cutShort && !automation.cutShort) this.forgetCutTurn();
     return notice;
   }
@@ -7040,9 +7073,11 @@ export class AgentRuntime {
     return this.automation?.reviews ?? false;
   }
   /** Goes on with a goal that was at work when Circle ended unexpectedly. True when there was one. */
-  continueCutGoal(): boolean {
+  continueCutGoal(after?: 'returned'): boolean {
     return (
-      !this.busy && !this.viewOnly && (this.openAutomation()?.goOn() ?? false)
+      !this.busy &&
+      !this.viewOnly &&
+      (this.openAutomation()?.goOn(after) ?? false)
     );
   }
   /** Nobody attends this run: its goal does not look at background jobs for ever. */
@@ -7397,12 +7432,32 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
     return `Sent to ${jobId}: it reaches the subagent before its next model request. ${channel.waiting} waiting.`;
   }
 
+  /**
+   * Another Circle took this conversation over, as one can that finds the lock not renewed for long. This
+   * runtime shows it and does nothing more: when the other one leaves, a new runtime goes on with it.
+   */
+  get lost(): boolean {
+    return this.ownershipError !== undefined;
+  }
+  /** A goal was at work here when the conversation was lost. */
+  lostGoal = false;
   private ownershipLost(error: Error): void {
+    this.lostGoal =
+      this.automationNow !== undefined &&
+      this.automationView().goal?.status === 'active';
     this.automationNow?.disarm();
     this.automationNow = undefined;
-    this.ownershipError = error;
+    this.ownershipError = new Error(
+      'another Circle took this conversation over · its turn and its background jobs stopped here',
+      { cause: error },
+    );
+    this.options.inspect = true;
+    this.harness.options.inspect = true;
     this.bus.emit('error', {
-      payload: { message: error.message, session_ownership_lost: true },
+      payload: {
+        message: this.ownershipError.message,
+        session_ownership_lost: true,
+      },
     });
     // Turn cancellation deliberately leaves background jobs alive for an ordinary
     // stop. Losing execution ownership must instead stop every owned writer, while

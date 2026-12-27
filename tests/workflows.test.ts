@@ -16,7 +16,7 @@ import { Harness } from '../src/harness.js';
 import { titleConversation } from '../src/session_title.js';
 import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import type { ScriptedModel } from '../src/testing.js';
+import { ScriptedModel } from '../src/testing.js';
 import {
   emptyUsage,
   type Message,
@@ -729,6 +729,28 @@ return results.length`;
       7,
     );
   });
+
+test('a conversation that is open is told the number of agents that is set now', async (t) => {
+  const variable = 'CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS';
+  envFor(t, variable);
+  delete process.env[variable];
+  const told: (string | undefined)[] = [];
+  const answers = ({ tools }: ModelRequest) => {
+    const { description } = tools.find(({ name }) => name === 'workflow')!;
+    told.push(/At most (\d+) agents run at once/.exec(description)?.[1]);
+    return Promise.resolve(reply('answered'));
+  };
+  const runtime = runtimeFor(
+    t,
+    folders(t),
+    new ScriptedModel([answers, answers]),
+  );
+  await runtime.harness.run('one');
+  // As the desktop application saves it, for the conversations that are open too
+  runtime.options.settings.workflow_agents = 24;
+  await runtime.harness.run('two');
+  assert.deepEqual(told, ['6', '24']);
+});
 
 test('the output of a run says that a step is being done only until it has ended', async (t) => {
   const paths = folders(t);

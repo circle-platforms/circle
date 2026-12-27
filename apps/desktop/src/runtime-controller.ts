@@ -437,6 +437,20 @@ const WITHOUT_FOLDER = new Set<string>([
   'hub-disconnect',
   'trust-certificate',
 ]);
+/** Commands about the application and not about the conversation on screen: they run also while another Circle has that one. */
+const WITHOUT_CONVERSATION = new Set<string>([
+  'save-settings',
+  'save-secret',
+  'remove-secret',
+  'probe-connection',
+  'discover-models',
+  'set-task-folder',
+  'check-update',
+  'dismiss-whats-new',
+  'confirm-version-upgrade',
+  'dismiss-version-requirement',
+  'link-opened',
+]);
 /** Commands that write into the folder or say what is in it. */
 const IN_FOLDER = new Set<string>([
   'init',
@@ -509,6 +523,31 @@ const text = (value: unknown, label: string, max = 1_000_000) => {
   if (typeof value !== 'string' || value.length > max)
     throw Error(`invalid ${label}`);
   return value;
+};
+/** How often a conversation on screen that another Circle has is looked at. */
+const VIEWED_WATCH_MS = 2000;
+/** The pictures and PDFs that came with a message or with a goal. */
+const givenMedia = (value: unknown): MediaAttachment[] => {
+  if (value !== undefined && (!Array.isArray(value) || value.length > 16))
+    throw Error('invalid attachments');
+  return (
+    (value ?? []) as {
+      content: string;
+      mime: MediaAttachment['mime_type'];
+      name: string;
+    }[]
+  ).map((item) =>
+    attachmentFromBase64(
+      // up to the core's 20 MiB, as base64 behind a data: prefix
+      text(
+        item.content,
+        'attachment',
+        Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
+      ).replace(/^data:[^;]+;base64,/, ''),
+      item.mime,
+      text(item.name, 'filename', 500),
+    ),
+  );
 };
 const flag = (value: unknown) => {
   if (typeof value !== 'boolean') throw Error('boolean required');
@@ -803,6 +842,7 @@ export class RuntimeController {
   private active!: AgentRuntime;
   // Inspecting another process's history never acquires its execution lease.
   private viewedSessionId?: string;
+  private viewedWatch?: NodeJS.Timeout;
   private pendingTrustReloads = new Set<AgentRuntime>();
   private previous: string | null = null;
   private sequence = 0;
@@ -830,6 +870,8 @@ export class RuntimeController {
   private stoppedAt = new Map<string, string>();
   /** Those of ControllerOptions.cutGoals that have not been opened since. */
   private readonly cutGoals: Set<string>;
+  /** Until each of them was tried once after the start: they are about to be at work. */
+  private startingGoals: boolean;
   private toolStates = new Map<
     string,
     {
@@ -959,6 +1001,7 @@ export class RuntimeController {
   constructor(readonly options: ControllerOptions) {
     this.home = options.home;
     this.cutGoals = new Set(options.cutGoals);
+    this.startingGoals = this.cutGoals.size > 0;
     this.planUsage = new PlanUsageReader(this.home);
     mkdirSync(this.home, { recursive: true, mode: 0o700 });
     this.taskSettingsPath = join(
@@ -1062,10 +1105,39 @@ export class RuntimeController {
             if (!this.maybeContinueInterruptedTurn(runtime))
               if (!this.maybeResumePausedTurn(runtime))
                 this.maybeContinueNetworkInterruptedTurn(runtime);
+        void this.continueCutGoals();
       }
     });
     this.mutation = ready;
     return ready;
+  }
+  /** The goals of the conversations that are not on screen go on too, one after the other: a person's command goes between them. */
+  private async continueCutGoals(): Promise<void> {
+    if (!this.startingGoals) return;
+    for (const id of this.cutGoals)
+      // One that cannot be opened now, as its folder is gone or another Circle has it, stays paused
+      await this.betweenCommands(async () => {
+        const row = this.store.get(id);
+        if (
+          !row ||
+          !this.cutGoals.has(id) ||
+          !isFolderTrusted(loadSettings(this.home), row.workspace)
+        )
+          return;
+        const owner = this.runtimes.open(row.workspace, id);
+        await this.reloadTrustedRuntime(owner);
+        this.maybeContinueCutGoal(owner);
+      });
+    this.startingGoals = false;
+    if (!this.closing) this.publish();
+  }
+  /** Something that no command asked for, in its turn among them. */
+  private betweenCommands(task: () => Promise<void> | void): Promise<void> {
+    const done = this.mutation.then(async () => {
+      if (!this.closing) await task();
+    });
+    this.mutation = done.catch(() => {});
+    return this.mutation;
   }
   private get appRun(): string {
     return this.options.appRun ?? PROCESS_RUN;
@@ -1284,6 +1356,45 @@ export class RuntimeController {
     this.active = runtime;
     this.viewedSessionId = undefined;
     this.workspaceSessions.set(runtime.options.workspace, runtime.session.id);
+  }
+  /** Takes the conversation on screen, which another Circle had, back from it. False while it is not free. */
+  private async takeBackViewed(row: CheckpointSession): Promise<boolean> {
+    this.workspacePath(row.workspace);
+    let runtime = this.runtimes.open(row.workspace, row.id);
+    if (runtime.lost) {
+      // It stopped for good when the other one took the conversation: a new one goes on, and with its goal
+      if (runtime.busy || sessionOccupied(this.home, row.id)) return false;
+      const { lostGoal } = runtime;
+      runtime = await this.relocate(
+        runtime,
+        row.workspace,
+        row.origin_workspace ?? row.workspace,
+      );
+      if (lostGoal && this.mayStartTurn(runtime))
+        runtime.continueCutGoal('returned');
+    }
+    if (!runtime.resumeLease()) return false;
+    this.active = runtime;
+    this.viewedSessionId = undefined;
+    this.workspaceSessions.set(row.workspace, row.id);
+    return true;
+  }
+  /** While the conversation on screen is another Circle's: once that one lets go of it, it is the window's again by itself. */
+  private watchViewed(): void {
+    if (this.viewedWatch || this.closing) return;
+    this.viewedWatch = setTimeout(() => {
+      this.viewedWatch = undefined;
+      const id = this.viewedSessionId;
+      if (!id || this.closing) return;
+      if (sessionOccupied(this.home, id)) return this.watchViewed();
+      void this.betweenCommands(async () => {
+        const row = this.viewedSessionId === id && this.store.get(id);
+        if (row && (await this.takeBackViewed(row))) this.publish();
+      }).then(() => {
+        if (this.viewedSessionId === id) this.watchViewed();
+      });
+    }, VIEWED_WATCH_MS);
+    this.viewedWatch.unref();
   }
   private get selectedSessionId(): string {
     return this.viewedSessionId ?? this.active.session.id;
@@ -4191,8 +4302,18 @@ export class RuntimeController {
       throw Error('model is not listed for the current connection');
     runtime.setModel(id);
   }
+  /** The conversations, on screen or not, whose goal is at work. */
+  private get goalsAtWork(): string[] {
+    return [...this.runtimes.values()]
+      .filter(
+        (owner) =>
+          !owner.isClosing && owner.automationView().goal?.status === 'active',
+      )
+      .map((owner) => owner.session.id);
+  }
   /** Whether a restart would cut something in a conversation, on screen or not. */
   private get working(): boolean {
+    if (this.startingGoals) return true;
     return [...this.runtimes.values(), ...this.taskRuntimes.values()].some(
       (owner) =>
         !owner.isClosing &&
@@ -4210,6 +4331,7 @@ export class RuntimeController {
     const settings = runtime.options.settings;
     const savedSettings = loadSettings(this.home);
     const inspecting = !!this.viewedSessionId;
+    if (inspecting) this.watchViewed();
     const defaultFolder = this.defaultWorkspace(savedSettings);
     const taskRoot = this.tasksRootFor(savedSettings);
     // One listing for the sessions, the subagents and the tasks' owners: it costs a
@@ -4229,6 +4351,7 @@ export class RuntimeController {
     const nativeAgents = this.nativeTaskAgents(historyInputs, listed);
     const workflows = this.projectWorkflows();
     const workflowAgents = this.workflowAgents(listed, workflows);
+    const { goalsAtWork } = this;
     const sessions: Session[] = rows.map((row) => {
       const owner =
         this.runtimes.get(row.id) ??
@@ -4646,6 +4769,7 @@ export class RuntimeController {
         ? { versionRequirement: this.versionRequirement }
         : {}),
       ...(this.working ? { working: true as const } : {}),
+      ...(goalsAtWork.length ? { goalsAtWork } : {}),
       settings: {
         theme: savedSettings.theme,
         hideThinking: savedSettings.hide_thinking,
@@ -5064,6 +5188,18 @@ export class RuntimeController {
         at: event.ts,
       });
       this.notices.set(id, rows);
+    }
+    if (event.kind === 'error' && event.payload.session_ownership_lost) {
+      // Another Circle has the conversation now: it is shown as any other one's, and taken back like it
+      const rows = this.notices.get(id) ?? [];
+      rows.push({
+        id: `taken-over-${randomUUID()}`,
+        after: runtime.store.get(id)?.head ?? null,
+        text: `✖ ${String(event.payload.message)}`,
+        at: event.ts,
+      });
+      this.notices.set(id, rows);
+      if (this.active === runtime) this.viewedSessionId ??= runtime.session.id;
     }
     if (
       event.kind === 'info' &&
@@ -5925,6 +6061,9 @@ export class RuntimeController {
             ? { errorStatus: meta.status }
             : {}),
           ...(typeof meta?.code === 'string' ? { errorCode: meta.code } : {}),
+          ...(error instanceof SessionOccupiedError
+            ? { errorCode: 'SESSION_OCCUPIED', errorDetail: error.sessionId }
+            : {}),
           ...(errorDetail ? { errorDetail } : {}),
           ...(typeof meta?.scope === 'string' && meta.scope
             ? { errorScope: meta.scope }
@@ -6746,29 +6885,7 @@ export class RuntimeController {
     const kind = p.kind ?? 'steering';
     if (!['steering', 'follow-up', 'now'].includes(String(kind)))
       throw Error('invalid queue kind');
-    if (
-      p.attachments !== undefined &&
-      (!Array.isArray(p.attachments) || p.attachments.length > 16)
-    )
-      throw Error('invalid attachments');
-    const attachments = (
-      (p.attachments ?? []) as {
-        content: string;
-        mime: MediaAttachment['mime_type'];
-        name: string;
-      }[]
-    ).map((item) =>
-      attachmentFromBase64(
-        // up to the core's 20 MiB, as base64 behind a data: prefix
-        text(
-          item.content,
-          'attachment',
-          Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
-        ).replace(/^data:[^;]+;base64,/, ''),
-        item.mime,
-        text(item.name, 'filename', 500),
-      ),
-    );
+    const attachments = givenMedia(p.attachments);
     const display =
       p.display === undefined ? undefined : text(p.display, 'display');
     // A command whose durable input is already recorded is a replay: it goes
@@ -6985,6 +7102,7 @@ export class RuntimeController {
         else this.workspacePath(workspace);
     if (
       this.viewedSessionId &&
+      !WITHOUT_CONVERSATION.has(command.name) &&
       ![
         'state',
         'close',
@@ -7015,12 +7133,9 @@ export class RuntimeController {
         throw Error('task conversations use their own worktree');
       // This acquires a lease only after the previous writer released it. A live
       // foreign writer rejects the action without touching the selected history.
-      this.workspacePath(row.workspace);
-      runtime = this.runtimes.open(row.workspace, row.id);
-      if (!runtime.resumeLease()) throw new SessionOccupiedError(row.id);
-      this.active = runtime;
-      this.viewedSessionId = undefined;
-      this.workspaceSessions.set(row.workspace, row.id);
+      if (!(await this.takeBackViewed(row)))
+        throw new SessionOccupiedError(row.id);
+      runtime = this.active;
     }
     if (
       this.runtimes.lifecycle(this.selectedSessionId) !== 'open' &&
@@ -7260,11 +7375,21 @@ export class RuntimeController {
         this.cancelling.add(id);
         try {
           await runtime.cancel({
-            keepQueue: false,
+            keepQueue: true,
             compactionOperationId: operationId,
           });
         } finally {
           this.cancelling.delete(id);
+        }
+        // What the turn had not read yet is sent next, one turn each, as esc in the terminal does it
+        if (
+          !runtime.isClosing &&
+          !runtime.busy &&
+          runtime.harness.pendingMessageCount
+        ) {
+          this.jobWakes.get(runtime)?.personSent();
+          const work = runtime.runPendingInputs();
+          if (work) this.track(work, runtime);
         }
         return {};
       }
@@ -7284,9 +7409,18 @@ export class RuntimeController {
           !meansGoal(runtime.automationView().goal, p.goal)
         )
           throw new AutomationRefused('the goal has changed meanwhile');
+        const args = text(p.args ?? '', 'arguments');
+        // Read for the person, as the files of a message are: a saved secret in one reads as its name
+        const files = runtime.jobs.redact(
+          text(p.files ?? '', 'files'),
+          runtime.session.id,
+          [args],
+        );
+        const media = givenMedia(p.attachments);
         const notice = runtime.sessionAutomation(
           p.name,
-          text(p.args ?? '', 'arguments'),
+          args,
+          files || media.length ? { files, media } : undefined,
         );
         if (goalWent(notice)) this.jobWakes.get(runtime)?.snooze();
         return { notice };
@@ -8903,6 +9037,7 @@ export class RuntimeController {
   private async closeAll(): Promise<void> {
     this.persistLocation();
     this.closing = true;
+    clearTimeout(this.viewedWatch);
     this.planUsage.stop();
     for (const runtime of this.runtimes.values()) runtime.beginClose();
     for (const runtime of this.taskRuntimes.values()) runtime.beginClose();

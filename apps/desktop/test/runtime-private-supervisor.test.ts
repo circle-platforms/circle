@@ -244,17 +244,18 @@ test('a runtime that is started again by itself is told which goals were at work
       await settle();
       const told = () =>
         children.map(({ env }) => env!.CIRCLE_DESKTOP_CUT_GOALS);
-      assert.deepEqual(told(), [undefined, 'at-work']);
+      assert.deepEqual(told(), [undefined, 'at-work not-on-screen']);
       // Soon after it stays stopped, and the person starts it: that goal waits for them
       children[1]!.emit('exit', 1);
       await settle();
       assert.equal(children.length, 2);
       await supervisor.restart();
-      assert.deepEqual(told(), [undefined, 'at-work', undefined]);
+      assert.deepEqual(told(), [undefined, 'at-work not-on-screen', undefined]);
     },
     { restartDelayMs: 0 },
     {
       sessions: [goal('at-work', 'active'), goal('resting', 'paused')],
+      goalsAtWork: ['at-work', 'not-on-screen'],
       runtime: { connected: true },
     },
   );

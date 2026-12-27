@@ -10,6 +10,8 @@ export interface NoticeAnchor {
     /** The last stored row before it, and how many rows on from there it stood. */
     after: string | null;
     steps: number;
+    /** The runtime's own rows between that one and it: they can stay when it goes. */
+    between?: string[];
     /** What is stored in its place, if anything is: the answer or the command, or the result of this call. */
     becomes?: 'row' | { call: string };
   };
@@ -38,13 +40,14 @@ export function lastRow(rows: readonly Message[]): NoticeAnchor {
       id: last.id,
       after: rows[at]?.id ?? null,
       steps: rows.length - 1 - at,
+      between: rows.slice(at + 1, -1).map(({ id }) => id),
       ...(becomes ? { becomes } : {}),
     },
   };
 }
 /**
  * The place in the transcript as it is now. A passing row leaves it to what is stored in its place,
- * and else to the last stored row before it. A stored row that is gone, as after a switch to another
+ * and else to the last row before it that is still there. A stored row that is gone, as after a switch to another
  * branch, takes the line with it.
  */
 export function anchorNow(
@@ -54,9 +57,25 @@ export function anchorNow(
 ): NoticeAnchor {
   const { passing } = anchor;
   if (!passing) return anchor;
-  const { id, after, steps, becomes } = passing;
-  if (rows.some((row) => row.id === id)) return { id, passing };
-  if (!becomes) return { id: after };
+  const { id, after, steps, between = [], becomes } = passing;
+  const there = (one: string) => rows.some((row) => row.id === one);
+  if (there(id)) return { id, passing };
+  const at = between.findLastIndex(there);
+  const left = between[at] ?? after;
+  // The runtime's own row can go as well, when the runtime does
+  const back: NoticeAnchor =
+    at < 0
+      ? { id: after }
+      : {
+          id: left,
+          passing: {
+            id: between[at]!,
+            after,
+            steps,
+            between: between.slice(0, at),
+          },
+        };
+  if (!becomes) return back;
   const before = rows.findIndex((row) => row.id === after);
   const next =
     becomes !== 'row'
@@ -67,9 +86,9 @@ export function anchorNow(
   if (next && (next.tool || next.shell || next.role === 'assistant')) {
     const place = lastRow([next]);
     return place.passing
-      ? { id: next.id, passing: { ...place.passing, after, steps } }
+      ? { id: next.id, passing: { ...place.passing, after, steps, between } }
       : place;
   }
   // It may be stored a moment later
-  return atWork ? { id: after, passing } : { id: after };
+  return atWork ? { id: left, passing } : back;
 }

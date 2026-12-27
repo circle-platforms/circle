@@ -208,6 +208,11 @@ const NETWORK_CODES = [
   'ENOTFOUND',
   'EPIPE',
   'EAI_AGAIN',
+  'ENETDOWN',
+  'ENETUNREACH',
+  'EHOSTUNREACH',
+  'EHOSTDOWN',
+  'EADDRNOTAVAIL',
   'UND_ERR_SOCKET',
 ];
 function tlsFailure(error: unknown): boolean {
@@ -608,7 +613,13 @@ export class ModelGuard {
       request.signal.throwIfAborted();
       if (tries >= limit) throw exhausted(error);
       // What a summary may repeat is no measure for an outage that is waited out
-      if (!patience) request.recovery?.take();
+      if (!patience)
+        try {
+          request.recovery?.take();
+        } catch {
+          // What failed tells whether it passes: that the allowance is used up does not
+          throw exhausted(error);
+        }
       retries++;
       tries++;
     };

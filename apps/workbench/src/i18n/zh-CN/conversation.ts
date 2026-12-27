@@ -47,6 +47,7 @@ export const conversation: Record<string, string> = {
   'you stopped it': '已手动停止',
   'Circle was closed': 'Circle 已关闭',
   'Circle ended unexpectedly': 'Circle 意外停止',
+  'this conversation is back · the goal goes on': '会话已取回，目标接着执行',
   'Circle ended unexpectedly and started again · the goal goes on':
     'Circle 意外停止后已重新启动，目标接着执行',
   'you left the conversation': '已离开此会话',
@@ -165,6 +166,8 @@ export const conversation: Record<string, string> = {
     '钩子改写了此次调用的输入（{name}），改写后无法运行：',
   'stopping work before deletion…': '正在停止任务以便删除…',
   'open in another terminal; view only': '已在其他终端打开，仅可查看',
+  'this session is open in another terminal. Close it there to continue, or copy it with circle --fork {id}':
+    '这个会话已在其他终端打开。请在那边关掉它再继续，或者用 circle --fork {id} 复制一份',
   'no model connected': '未连接模型',
   // the heading and the session actions
   'find in conversation': '在对话中查找',
@@ -258,6 +261,8 @@ export const conversation: Record<string, string> = {
   'plan steps': '计划步骤',
   'plan completed · {n} steps': '计划已完成 · {n} 个步骤',
   '✖ the turn failed': '✖ 这一轮失败了',
+  '✖ another Circle took this conversation over · its turn and its background jobs stopped here':
+    '✖ 另一个 Circle 接管了这个会话 · 这里正在执行的一轮和后台任务已停止',
   // a finished job's notice that waits for the next message
   'waits for your message': '等待下一条消息',
   'waits for your message after {n} turn started by jobs':

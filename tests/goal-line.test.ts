@@ -183,7 +183,7 @@ test('a goal that waits for background jobs says for which and when it looks at 
   );
   assert.equal(draw(waits(long), 40).line, ' ◎ goal active · waits for j3');
   assert.equal(draw(waits(long), 24).line, ' ◎ goal active · 2m 14s');
-  // A request that is made again: what it failed on leaves before the time does
+  // A request that is made again: what it failed on is cut, and leaves before the time does
   const failed = {
     goal: goal({
       doing: 'retry',
@@ -197,6 +197,10 @@ test('a goal that waits for background jobs says for which and when it looks at 
   );
   assert.equal(
     draw(failed, 60).line,
+    ` ◎ goal active · 2m 14s · Connection e… · tries again ${at}`,
+  );
+  assert.equal(
+    draw(failed, 58).line,
     ` ◎ goal active · 2m 14s · tries again ${at}`,
   );
   assert.equal(draw(failed, 40).line, ` ◎ goal active · tries again ${at}`);

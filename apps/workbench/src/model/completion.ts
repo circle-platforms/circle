@@ -14,6 +14,9 @@ export function interruptedLabel(): string {
 }
 
 /** The stop line, in either language the transcript may already be holding. */
+/** AgentRuntime.lost */
+const TAKEN_OVER =
+  '✖ another Circle took this conversation over · its turn and its background jobs stopped here';
 const STOP_NOTICE = new Set(['✖ Interrupted', '✖ 已中断']);
 
 export function isStopNotice(
@@ -115,6 +118,7 @@ export function completionNoticeText(
   // The runtime's own words for a failed turn and a failed session title.
   if (message.text === '✖ the turn failed') return t('✖ the turn failed');
   if (message.text === '✖ Interrupted') return t('✖ Interrupted');
+  if (message.text === TAKEN_OVER) return t(TAKEN_OVER);
   if (message.text.startsWith('title failed · ')) {
     const reason = message.text.slice('title failed · '.length);
     return t('title failed · {message}', {

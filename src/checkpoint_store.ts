@@ -526,18 +526,22 @@ export class CheckpointStore {
   dropDeferred(sessionId: string): void {
     if (this.deferred.delete(sessionId)) this.wrote([sessionId]);
   }
-  /** Hold execution ownership through turns, background tasks and shutdown. */
+  /** Hold execution ownership through turns, background tasks and shutdown. `wait`: see acquireSessionLease. */
   claimSession(
     sessionId: string,
     onCompromised?: (error: Error) => void,
+    options?: { wait?: boolean },
   ): void {
     if (!this.home) return;
     const fresh = !this.ownership.has(sessionId);
     if (fresh)
       this.ownership.set(
         sessionId,
-        acquireSessionLease(this.home, sessionId, (error) =>
-          this.ownershipHandlers.get(sessionId)?.(error),
+        acquireSessionLease(
+          this.home,
+          sessionId,
+          (error) => this.ownershipHandlers.get(sessionId)?.(error),
+          options,
         ),
       );
     if (onCompromised) this.ownershipHandlers.set(sessionId, onCompromised);
@@ -554,7 +558,10 @@ export class CheckpointStore {
       for (const id of [...new Set(sessionIds)].sort()) {
         const owned = this.ownership.get(id);
         if (owned) owned.assertActive();
-        else if (this.home) temporary.push(acquireSessionLease(this.home, id));
+        else if (this.home)
+          temporary.push(
+            acquireSessionLease(this.home, id, undefined, { brief: true }),
+          );
       }
       return operation();
     } finally {

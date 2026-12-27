@@ -85,7 +85,11 @@ export function automationStatus(
         waiting(waits, (job) => truncate(terminalText(job), cells)),
         rest,
       );
-    const cells = Math.min(JOB_CELLS, room - stringWidth(stripAnsi(words(0))));
+    // Measured with one cell of it: without any, what sets it off is not there either
+    const cells = Math.min(
+      JOB_CELLS,
+      room - stringWidth(stripAnsi(words(1))) + 1,
+    );
     const least = Math.min(
       LEAST_JOB,
       stringWidth(terminalText(waits.trouble ?? waits.jobs[0]!)),

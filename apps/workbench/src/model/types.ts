@@ -767,6 +767,8 @@ export interface WorkbenchSnapshot {
   versionRequirement?: VersionRequirementView;
   /** A turn, a goal, a loop or a background job is at work in one of the conversations: a restart would cut it. */
   working?: true;
+  /** The conversations, on screen or not, whose goal is at work: a runtime that is started again after a crash goes on with them. */
+  goalsAtWork?: string[];
 }
 export interface VersionRequirementView {
   currentVersion: string;

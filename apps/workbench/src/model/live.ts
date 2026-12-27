@@ -11,6 +11,7 @@ import type {
 } from '../../../desktop/src/runtime-protocol';
 import { RuntimeTokenBuffer } from '../../../desktop/src/runtime-token-stream';
 import type {
+  Attachment,
   ActionFailure,
   BeginConversation,
   BeginResult,
@@ -44,6 +45,7 @@ import { presentHostError } from './host-error.ts';
 import { SessionActionError } from './action-error';
 import { desktopAutomationText, runtimeStoppedNotice } from './runtime-notice';
 import { holdsWords } from './goal';
+import { commandAttachments } from './command-attachments';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus';
 import { sessionHasContent } from './session-management';
 import { folderErrorText, folderProblemText } from './folder-problem';
@@ -127,6 +129,11 @@ function retryOf(
     };
   return undefined;
 }
+
+/** The files that go with a command, as the runtime takes them. */
+type GivenFiles = { files: string; attachments: Attachment[] };
+const tooLarge = () =>
+  t('the message and its files are over 64 MB; remove some pictures or PDFs');
 
 /** Local drafts/view preferences are separate from core-owned history and execution state. */
 export class LiveRuntime implements RuntimePort {
@@ -762,11 +769,16 @@ export class LiveRuntime implements RuntimePort {
           );
         throw Object.assign(
           Error(
-            folderErrorText(
-              reply.errorCode,
-              reply.errorReason,
-              reply.errorDetail,
-            ) ??
+            (reply.errorCode === 'SESSION_OCCUPIED'
+              ? t(
+                  'this session is open in another terminal. Close it there to continue, or copy it with circle --fork {id}',
+                  { id: reply.errorDetail ?? '' },
+                )
+              : folderErrorText(
+                  reply.errorCode,
+                  reply.errorReason,
+                  reply.errorDetail,
+                )) ??
               (reply.error
                 ? localError
                   ? t(reply.error)
@@ -1371,18 +1383,42 @@ export class LiveRuntime implements RuntimePort {
       new Set(this.snapshot.commands.map((item) => item.name)),
     );
     if (slash) {
+      const taken = commandAttachments(
+        slash.name,
+        slash.args,
+        session.attachments,
+      );
+      // Said here, with the line and the files left where they are
+      if (taken?.refused)
+        return {
+          notice: t(
+            'a loop takes no attached files ({names}) · name a file of the folder with @ in its text',
+            { names: taken.refused.join(', ') },
+          ),
+        };
+      if (JSON.stringify(taken?.given ?? '').length > MAX_PROMPT_PAYLOAD)
+        return { notice: tooLarge() };
       this.change((state) => {
         const target = state.sessions.find((item) => item.id === session.id);
         if (target?.draft === session.draft) target.draft = '';
       });
       try {
-        return await this.command(slash.name, slash.args, session.id);
+        const result = await this.command(
+          slash.name,
+          taken?.args ?? slash.args,
+          session.id,
+          undefined,
+          taken?.given,
+        );
+        if (taken) this.dropAttachments(session.id, session.attachments);
+        return result;
       } catch (error) {
         // The words of a refused goal go back to the box, unless others are there by now
         if (
           (error instanceof SessionActionError &&
             error.code === GOAL_TEXT_REFUSED) ||
-          (slash.name === 'goal' && holdsWords(slash.args))
+          (slash.name === 'goal' && holdsWords(slash.args)) ||
+          taken
         )
           this.change((state) => {
             const target = state.sessions.find(
@@ -1425,25 +1461,27 @@ export class LiveRuntime implements RuntimePort {
     };
     // Said here, with the message left in the box, rather than as a refused command
     if (JSON.stringify(payload).length > MAX_PROMPT_PAYLOAD)
-      return {
-        notice: t(
-          'the message and its files are over 64 MB; remove some pictures or PDFs',
-        ),
-      };
+      return { notice: tooLarge() };
     await this.native('prompt', payload, session.id);
     this.change((state) => {
       const item = state.sessions.find((item) => item.id === session.id);
-      if (!item) return;
-      if (item.draft === session.draft) item.draft = '';
-      const sent = new Set(
-        session.attachments.map((attachment) => attachment.id),
-      );
-      item.attachments = item.attachments.filter(
-        (attachment) => !sent.has(attachment.id),
-      );
+      if (item?.draft === session.draft) item.draft = '';
     });
+    this.dropAttachments(session.id, session.attachments);
     return {};
   };
+  /** What was sent leaves the box; what was added meanwhile stays. */
+  private dropAttachments(id: string, sent: readonly Attachment[]): void {
+    const gone = new Set(sent.map((attachment) => attachment.id));
+    if (!gone.size) return;
+    this.change((state) => {
+      const item = state.sessions.find((item) => item.id === id);
+      if (item)
+        item.attachments = item.attachments.filter(
+          (attachment) => !gone.has(attachment.id),
+        );
+    });
+  }
   runSkill = async (
     input: { name: string; text: string; display: string },
     sessionId = this.snapshot.activeSessionId,
@@ -1484,12 +1522,13 @@ export class LiveRuntime implements RuntimePort {
     args = '',
     sessionId = this.snapshot.activeSessionId,
     goal?: Parameters<RuntimePort['command']>[3],
+    given?: GivenFiles,
   ): Promise<CommandResult> => {
     const opening = (parseSlash('/' + name)?.name ?? name) === 'new';
     // Before the awaits, so keys during the native round-trip are kept.
     if (opening) armComposerFocus();
     try {
-      return await this.dispatchCommand(name, args, sessionId, goal);
+      return await this.dispatchCommand(name, args, sessionId, goal, given);
     } catch (error) {
       if (opening) cancelComposerFocus();
       throw error;
@@ -1500,6 +1539,7 @@ export class LiveRuntime implements RuntimePort {
     args = '',
     sessionId = this.snapshot.activeSessionId,
     goal?: Parameters<RuntimePort['command']>[3],
+    given?: GivenFiles,
   ): Promise<CommandResult> => {
     await this.changes;
     name = parseSlash('/' + name)?.name ?? name;
@@ -1649,6 +1689,7 @@ export class LiveRuntime implements RuntimePort {
         name,
         args,
         ...(goal ? { goal } : {}),
+        ...(given ?? {}),
       })) as {
         notice: AutomationNotice;
       };

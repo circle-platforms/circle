@@ -225,12 +225,16 @@ const LAST_WORDS =
 const workOn = (objective: string): string =>
   `Work toward this goal: ${objective}`;
 const LAST_REVIEW = 'Last review: ';
-/** What the model does not know of a goal that goes on after a crash: no notice says that its jobs are gone. */
-const AFTER_CRASH =
-  'Circle ended unexpectedly meanwhile and has started again. No background job from before is followed any more: no notice of one will come, and what it ran may have stopped or may still be running.';
+/** What had happened to a goal that goes on by itself, and what its model cannot know: no notice says that its jobs are gone. */
+const MEANWHILE = {
+  restart: 'Circle ended unexpectedly meanwhile and has started again.',
+  returned: 'Another Circle had this conversation meanwhile.',
+};
+const GONE_JOBS =
+  'No background job from before is followed any more: no notice of one will come, and what it ran may have stopped or may still be running.';
 /** What can follow the objective in that prompt, and in a summary that quotes it (compaction_message.ts). */
 const AFTER_OBJECTIVE = new RegExp(
-  `^(?:$|\\n(?:${LAST_REVIEW}|${AFTER_CRASH.slice(0, 26)}|\\[attached|</user_message>))`,
+  `^(?:$|\\n(?:${LAST_REVIEW}|${MEANWHILE.restart}|${MEANWHILE.returned}|\\[attached|</user_message>))`,
 );
 /** Whether a message gives the model the goal's text, whole and as it is now. */
 function gives(message: Message, objective: string): boolean {
@@ -331,8 +335,8 @@ export class SessionAutomation {
   private held?: SessionAutomation['waiting'];
   /** The person has said something since the goal was paused. */
   private saidMeanwhile = false;
-  /** A crash paused the goal, and the model has not been told yet. */
-  private crashed = false;
+  /** The jobs of the goal went without a notice, and the model has not been told yet. */
+  private cutBy?: keyof typeof MEANWHILE;
   private saver?: NodeJS.Timeout;
   private noticeDue = 0;
   /** The budget ran out outside a turn of the goal: its last request is still to be made. */
@@ -524,14 +528,14 @@ export class SessionAutomation {
   }
   private notice(
     event: GoalEvent,
-    more: { by?: 'model' | 'restart'; was?: string } = {},
+    more: { by?: 'model' | 'restart' | 'returned'; was?: string } = {},
   ): AutomationNotice {
     const goal = this.report;
     return { kind: 'goal', event, ...more, ...(goal ? { goal } : {}) };
   }
   private tell(
     event: GoalEvent,
-    more: { by?: 'model' | 'restart' } = {},
+    more: { by?: 'model' | 'restart' | 'returned' } = {},
   ): void {
     this.host.notice(this.notice(event, more));
   }
@@ -577,7 +581,7 @@ export class SessionAutomation {
     this.commit(goal);
     this.rest();
     this.held = undefined;
-    this.crashed = false;
+    this.cutBy = undefined;
     this.limit = undefined;
     this.halt(before?.id);
     this.workers.clear();
@@ -642,7 +646,7 @@ export class SessionAutomation {
       ...(turn ? { cut: true } : {}),
     });
     this.rest();
-    this.crashed ||= goal.pause?.by === 'crashed';
+    if (goal.pause?.by === 'crashed') this.cutBy ??= 'restart';
     // One that waited for background jobs waits on, or reads what they brought meanwhile. What the
     // person has said since then can be work that needs none of them: a review looks at that first
     if (this.held && !goal.cut) {
@@ -658,8 +662,11 @@ export class SessionAutomation {
     this.wake();
     return this.notice('resumed', by === 'model' ? { by } : {});
   }
-  /** A goal that a crash cut goes on, where Circle has started again by itself. True when there was one. */
-  goOn(): boolean {
+  /**
+   * A goal that was cut goes on, where Circle has started again by itself or has taken the
+   * conversation back from another one. True when there was one.
+   */
+  goOn(after: keyof typeof MEANWHILE = 'restart'): boolean {
     const goal = this.goal;
     if (
       goal?.status !== 'paused' ||
@@ -668,9 +675,9 @@ export class SessionAutomation {
     )
       return false;
     if (!this.record(activeGoal(goal))) return false;
-    this.crashed = true;
+    this.cutBy = after;
     this.rest();
-    this.tell('resumed', { by: 'restart' });
+    this.tell('resumed', { by: after });
     this.wake();
     return true;
   }
@@ -756,7 +763,7 @@ export class SessionAutomation {
         return 'The goal is paused. Finish your answer: nothing goes on with the goal until it is resumed.';
       case 'resume':
         this.resume('model');
-        return `The goal is active again, and the rest of this turn is work for it. Go on with it now.${this.afterCrash()}`;
+        return `The goal is active again, and the rest of this turn is work for it. Go on with it now.${this.afterCut()}`;
       case 'edit': {
         const text = typeof objective === 'string' ? objective.trim() : '';
         if (!text)
@@ -768,11 +775,11 @@ export class SessionAutomation {
         throw new AutomationRefused('action must be pause, resume or edit');
     }
   }
-  /** What the model is told once, on a line of its own, where a crash took the jobs of the goal away. */
-  private afterCrash(): string {
-    if (!this.crashed) return '';
-    this.crashed = false;
-    return `\n${AFTER_CRASH}`;
+  /** What the model is told once, on a line of its own, where the jobs of the goal went without a notice. */
+  private afterCut(): string {
+    const { cutBy } = this;
+    this.cutBy = undefined;
+    return cutBy ? `\n${MEANWHILE[cutBy]} ${GONE_JOBS}` : '';
   }
   private paused(action: 'resume' | 'edit', by: Actor): SessionGoal {
     const goal = this.goal;
@@ -1338,7 +1345,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
         // The same request again where the last one got no answer: its text is there already
         const last = this.host.context().at(-1);
         if (
-          !this.crashed &&
+          !this.cutBy &&
           last?.internal === 'goal' &&
           gives(last, goal.objective)
         )
@@ -1357,7 +1364,7 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
           );
         return {
           source: 'goal',
-          prompt: `${workOn(goal.objective)}${said ? '\n' + LAST_REVIEW + said : ''}${this.afterCrash()}`,
+          prompt: `${workOn(goal.objective)}${said ? '\n' + LAST_REVIEW + said : ''}${this.afterCut()}`,
           ...(attached
             ? { mentions: '' }
             : { mentions: goal.objective, id: files + randomUUID() }),
@@ -1559,11 +1566,12 @@ Do not work on it unless the user asks for it. If they do, call goal with resume
       !this.loops.delete(loop.id)
     )
       return;
+    const stopped = error instanceof Error && error.message === 'Interrupted';
     this.host.notice({
       kind: 'stopped',
       id: loop.id,
-      reason: error instanceof Error ? error.message : String(error),
-      reasonFromRuntime: error instanceof UnusableReply,
+      reason: stopped ? PAUSE_REASONS.interrupt : this.causeOf(error),
+      reasonFromRuntime: stopped || error instanceof UnusableReply,
     });
   }
 }

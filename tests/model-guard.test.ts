@@ -367,16 +367,24 @@ test('timeouts are told apart from other failures, also through the SDKs, whose 
   ])
     assert.equal(errorKind(timedOut), 'timeout', String(timedOut));
   assert.equal(errorKind(new OpenAI.APIConnectionError({})), 'network');
-  assert.equal(
-    errorKind(
-      new TypeError('terminated', {
-        cause: Object.assign(new Error('other side closed'), {
-          code: 'UND_ERR_SOCKET',
+  // An answer that breaks off, as undici tells it: the other side closed, or this side's network went
+  for (const code of [
+    'UND_ERR_SOCKET',
+    'ENETDOWN',
+    'ENETUNREACH',
+    'EHOSTUNREACH',
+    'EHOSTDOWN',
+    'EADDRNOTAVAIL',
+  ])
+    assert.equal(
+      errorKind(
+        new TypeError('terminated', {
+          cause: Object.assign(new Error('read ' + code), { code }),
         }),
-      }),
-    ),
-    'network',
-  );
+      ),
+      'network',
+      code,
+    );
   assert.equal(
     errorKind(
       new OpenAI.APIError(
@@ -969,11 +977,13 @@ test('an outage that is waited out takes nothing from what a summary may repeat'
     'answered',
   );
   assert.equal(recovery.used, 0);
-  assert.equal(
-    (await outage(lostNetwork, minutes(60), { recovery, unattended: false }))
-      .outcome,
-    'compaction recovery budget exhausted',
-  );
+  const watched = await outage(lostNetwork, minutes(60), {
+    recovery,
+    unattended: false,
+  });
+  // Where it is not waited out, what a summary may repeat ends it, and the failure is the network's
+  assert.deepEqual([watched.outcome, watched.sends], ['gave up', 3]);
+  assert.equal(recovery.used, 2);
 });
 
 test('the selected endpoint determines the effort sent by normal and title calls', async (t) => {
