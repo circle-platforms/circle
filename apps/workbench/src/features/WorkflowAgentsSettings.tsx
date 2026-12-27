@@ -39,6 +39,10 @@ export function WorkflowAgentsSettings() {
                 )}
           </small>
         </span>
+        {/* Beside the button: under the last row of the page nobody sees it */}
+        <span role="status" className={BASE.meta}>
+          {saved && t('saved')}
+        </span>
         <input
           id={id}
           className={`${FIELD} task-limits-input`}
@@ -66,11 +70,6 @@ export function WorkflowAgentsSettings() {
           {t('save')}
         </Button>
       </div>
-      {saved && (
-        <p role="status" className={`${BASE.meta} panel-note`}>
-          {t('saved')}
-        </p>
-      )}
     </section>
   );
 }

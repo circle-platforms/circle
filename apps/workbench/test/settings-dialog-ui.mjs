@@ -491,7 +491,18 @@ try {
     }
     await agents.fill('24');
     await saveAgents.click();
-    await workflows.getByRole('status').waitFor();
+    const savedLine = workflows.getByRole('status');
+    await savedLine.getByText('saved', { exact: true }).waitFor();
+    assert.equal(
+      await savedLine.evaluate((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return node.contains(
+          document.elementFromPoint(x + width / 2, y + height / 2),
+        );
+      }),
+      true,
+      'that it is saved shows without scrolling',
+    );
     assert.equal((await stored(page)).workflowAgents, 24);
     checks.push('the number of subagents of a workflow is saved');
 
