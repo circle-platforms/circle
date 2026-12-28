@@ -1,6 +1,15 @@
 import { Lexer, type Token, type Tokens } from 'marked';
 import { decodeHTML } from 'entities';
 import { splitAutolink } from '../../autolink.js';
+import {
+  plainFootnotes,
+  restoreFormulas,
+  scriptText,
+  splitFormulas,
+  takeFormulas,
+  type Formula,
+} from '../../markdown_text.js';
+import { texToText } from '../../tex_text.js';
 import { Kept } from '../kept.js';
 import { palette, paletteRev, sgrJoin } from '../theme.js';
 import { stringWidth, stripAnsi, wrap } from '../string_width.js';
@@ -92,6 +101,120 @@ function trimAutolinks(tokens: Token[]): void {
     }
     if ('tokens' in token && token.tokens) trimAutolinks(token.tokens);
   }
+}
+const textToken = (text: string): Tokens.Text => ({
+  type: 'text',
+  raw: text,
+  text,
+  escaped: false,
+});
+/** A formula in the text, and one with a line of its own a little further in. */
+function formulaText({ tex, display, source }: Formula): string {
+  const text = texToText(tex) ?? source;
+  return display ? text.replace(/^/gm, '  ') : text;
+}
+const HTML_LINE_BREAK = /^\s*<br\s*\/?>\s*$/i;
+/** What the few HTML tags that replies use mean here: a line break, a key, raised and lowered text. */
+function readTags(tokens: Token[]): Token[] {
+  const read: Token[] = [];
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index]!;
+    if (token.type !== 'html') {
+      read.push(token);
+      continue;
+    }
+    if (HTML_LINE_BREAK.test(token.raw)) {
+      read.push({ type: 'br', raw: '\n' });
+      continue;
+    }
+    const tag = /^<(kbd|sub|sup)>$/i.exec(token.raw)?.[1]?.toLowerCase();
+    const end = tag
+      ? tokens.findIndex(
+          (other, at) => at > index && other.raw.toLowerCase() === `</${tag}>`,
+        )
+      : -1;
+    const inside = tokens.slice(index + 1, end);
+    if (end < 0 || inside.some((other) => other.type !== 'text')) {
+      read.push(token);
+      continue;
+    }
+    const text = inside
+      .map((other) => decodeHTML(String((other as Tokens.Text).text)))
+      .join('');
+    read.push(
+      tag === 'kbd'
+        ? { type: 'codespan', raw: text, text }
+        : textToken(scriptText(text, tag === 'sup')),
+    );
+    index = end;
+  }
+  return read;
+}
+/** Puts the formulas back, reads the tags, and takes a line of dashes under a paragraph for the rule it is meant as. */
+function readable(tokens: Token[], formulas: Formula[]): Token[] {
+  const back = (text: string): string => restoreFormulas(text, formulas);
+  return readTags(tokens).flatMap((token): Token[] => {
+    if (token.type === 'code' || token.type === 'codespan')
+      return [{ ...token, raw: back(token.raw), text: back(token.text) }];
+    if (token.type === 'html')
+      return HTML_LINE_BREAK.test(token.raw)
+        ? [{ type: 'space', raw: token.raw }]
+        : [{ ...token, raw: back(token.raw), text: back(token.text) }];
+    if (token.type === 'table') {
+      const cell = (of: Tokens.TableCell): Tokens.TableCell => ({
+        ...of,
+        tokens: readable(of.tokens, formulas),
+      });
+      return [
+        {
+          ...token,
+          header: token.header.map(cell),
+          rows: token.rows.map((row: Tokens.TableCell[]) => row.map(cell)),
+        },
+      ];
+    }
+    if (token.type === 'list')
+      return [
+        {
+          ...token,
+          items: token.items.map((item: Tokens.ListItem) => ({
+            ...item,
+            tokens: readable(item.tokens, formulas),
+          })),
+        },
+      ];
+    if (token.type === 'text' && !token.tokens)
+      return formulas.length
+        ? splitFormulas(String(token.text), formulas).map((part) =>
+            textToken(typeof part === 'string' ? part : formulaText(part)),
+          )
+        : [token];
+    const made: Tokens.Generic = { ...token };
+    if ('href' in made) made.href = back(String(made.href));
+    if ('text' in made) made.text = back(String(made.text));
+    if (made.tokens) made.tokens = readable(made.tokens, formulas);
+    // Markdown makes a heading of the paragraph above a line of dashes. Nobody writes a reply's headings so: the dashes
+    // are a rule, or, while the reply is being written, the first sign of a list.
+    const dashes =
+      token.type === 'heading' &&
+      !/^ {0,3}#/.test(token.raw) &&
+      /\n {0,3}(-+)[ \t]*\n*$/.exec(token.raw)?.[1];
+    if (!dashes) return [made];
+    const paragraph = { ...made, type: 'paragraph' };
+    return dashes.length < 3
+      ? [
+          {
+            ...paragraph,
+            tokens: [...(made.tokens ?? []), textToken(`\n${dashes}`)],
+          },
+        ]
+      : [
+          paragraph,
+          { type: 'space', raw: '\n' },
+          { type: 'hr', raw: dashes },
+          { type: 'space', raw: '\n' },
+        ];
+  });
 }
 function inline(tokens: Token[], style = ''): Span[] {
   const p = palette();
@@ -419,8 +542,11 @@ function blocks(
       const desired = table.header.map((_cell, index) =>
         Math.max(
           1,
-          ...values.map((row) =>
-            stringWidth(row[index]!.map((span) => span.text).join('')),
+          ...values.flatMap((row) =>
+            row[index]!.map((span) => span.text)
+              .join('')
+              .split('\n')
+              .map((line) => stringWidth(line)),
           ),
         ),
       );
@@ -485,9 +611,10 @@ export function markdownRows(
   options: MarkdownStyle = {},
 ): string[] {
   const room = Math.max(1, width);
-  const tokens = Lexer.lex(protectTableCodePipes(terminalText(text)), {
-    gfm: true,
-  });
+  const { text: source, formulas } = takeFormulas(
+    plainFootnotes(terminalText(text)),
+  );
+  const tokens = Lexer.lex(protectTableCodePipes(source), { gfm: true });
   trimAutolinks(tokens);
-  return blocks(tokens, room, options);
+  return blocks(readable(tokens, formulas), room, options);
 }

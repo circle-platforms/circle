@@ -73,16 +73,16 @@ export function PopoutApp({
       notify(String(error)),
     );
   }, [sessionId, workspaceId]);
-  // The theme and the text size the main window has, and the system's light or dark
+  // The theme, the text size and the code font the main window has, and the system's light or dark
   // while the theme follows it.
-  const { theme, textSize } = snapshot.settings;
+  const { theme, textSize, codeFont } = snapshot.settings;
   useEffect(() => {
-    const apply = () => applyTheme(theme, textSize);
+    const apply = () => applyTheme(theme, textSize, codeFont);
     apply();
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [theme, textSize]);
+  }, [theme, textSize, codeFont]);
   // The main window can open a page or select a new shell here, as in the drawer.
   const [address, setAddress] = useState<{ url: string; request: number }>();
   const [requestedTerminal, setRequestedTerminal] = useState<string>();

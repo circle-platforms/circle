@@ -4,7 +4,7 @@ import {
   type DesktopToken,
   setPalette,
 } from '../../../src/ink/theme.ts';
-import type { TextSize, Theme } from './model/types';
+import type { CodeFont, TextSize, Theme } from './model/types';
 /** Interface and code text sizes in px for each preset; code is one step smaller. */
 export const TEXT_SIZES: Record<TextSize, [number, number]> = {
   small: [13, 12],
@@ -13,6 +13,15 @@ export const TEXT_SIZES: Record<TextSize, [number, number]> = {
   larger: [17, 16],
 };
 export const textSizes = Object.keys(TEXT_SIZES) as TextSize[];
+/** The code fonts to choose from. The names are the fonts' own; the system's has none (undefined). */
+export const CODE_FONTS: Record<CodeFont, string | undefined> = {
+  plex: 'IBM Plex Mono',
+  system: undefined,
+  jetbrains: 'JetBrains Mono',
+  geist: 'Geist Mono',
+  source: 'Source Code Pro',
+};
+export const codeFonts = Object.keys(CODE_FONTS) as CodeFont[];
 // Compatibility names map to semantic slots, never to another colour table.
 const aliases = {
   bg: 'surface-1',
@@ -46,7 +55,11 @@ const aliases = {
 } as const satisfies Record<string, DesktopToken>;
 
 /** Browser tokens come only from Circle's palette, including translucent overlays. */
-export function applyTheme(choice: Theme, size: TextSize = 'default') {
+export function applyTheme(
+  choice: Theme,
+  size: TextSize = 'default',
+  codeFont: CodeFont = 'plex',
+) {
   const dark =
     choice === 'auto'
       ? matchMedia('(prefers-color-scheme: dark)').matches
@@ -73,6 +86,8 @@ export function applyTheme(choice: Theme, size: TextSize = 'default') {
   const [ui, code] = TEXT_SIZES[size] ?? TEXT_SIZES.default;
   root.style.setProperty('--ui-size', ui + 'px');
   root.style.setProperty('--code-size', code + 'px');
+  // The design library's code-fonts.css gives --font-mono for it.
+  root.dataset.codeFont = codeFont in CODE_FONTS ? codeFont : 'plex';
   root.dataset.theme = dark ? 'dark' : 'light';
   root.style.colorScheme = dark ? 'dark' : 'light';
 }

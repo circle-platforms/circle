@@ -191,6 +191,13 @@ export const common: Record<string, string> = {
   'session details': '会话详情',
   // settings
   'text size': '文字大小',
+  'code font': '代码字体',
+  formula: '公式',
+  footnotes: '脚注',
+  'back to the text': '回到正文',
+  'not done': '未完成',
+  'code, terminals, diffs and the editor': '用于代码块、终端、差异和编辑器',
+  system: '系统',
   small: '小',
   default: '默认',
   large: '大',

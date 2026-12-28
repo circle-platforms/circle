@@ -1320,7 +1320,11 @@ export function App() {
   }, [session.id, executionWorkspaceId]);
   useEffect(() => {
     const apply = () => {
-      applyTheme(snapshot.settings.theme, snapshot.settings.textSize);
+      applyTheme(
+        snapshot.settings.theme,
+        snapshot.settings.textSize,
+        snapshot.settings.codeFont,
+      );
       // The browser's own pages (a certificate warning) and its pointer use these colours
       void desktopHost()
         ?.setTheme(document.documentElement.dataset.theme === 'dark')
@@ -1330,7 +1334,11 @@ export function App() {
     const media = matchMedia('(prefers-color-scheme: dark)');
     media.addEventListener('change', apply);
     return () => media.removeEventListener('change', apply);
-  }, [snapshot.settings.theme, snapshot.settings.textSize]);
+  }, [
+    snapshot.settings.theme,
+    snapshot.settings.textSize,
+    snapshot.settings.codeFont,
+  ]);
   const pickFiles = async (
     importing = false,
     into?: (attachment: Attachment) => void,

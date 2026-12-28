@@ -290,17 +290,16 @@ try {
     'trusted native true/false/true updates existing xterm without recreating DOM or PID; actual AX listitems/text; selection and scroll retained; all 600 CJK lines copied once',
   );
   await page.getByRole('button', { name: 'settings', exact: true }).click();
-  const choices = page.getByRole('radiogroup', {
-    name: 'terminal screen reader',
+  const support = page.getByRole('switch', {
+    name: 'accessibility support',
     exact: true,
   });
-  await choices.getByRole('radio', { name: 'always on', exact: true }).click();
-  assert.equal(
-    await choices
-      .getByRole('radio', { name: 'always on', exact: true })
-      .getAttribute('aria-checked'),
-    'true',
-  );
+  // Not set yet, it shows what the system says: on. Off and on again makes it the person's choice.
+  assert.equal(await support.isChecked(), true);
+  await support.click();
+  assert.equal(await support.isChecked(), false);
+  await support.click();
+  assert.equal(await support.isChecked(), true);
   await app.evaluate(({ app }) => app.setAccessibilitySupportEnabled(false));
   await closeNativeSettings(page);
   await page
@@ -324,10 +323,8 @@ try {
     'Settings mode change preserves existing terminal DOM',
   );
   await page.getByRole('button', { name: 'settings', exact: true }).click();
-  await page
-    .getByRole('radiogroup', { name: 'terminal screen reader', exact: true })
-    .getByRole('radio', { name: 'follow system', exact: true })
-    .click();
+  await support.click();
+  assert.equal(await support.isChecked(), false);
   await page.screenshot({ path: join(output, 'original-settings.png') });
   report.checks.push(
     'original Settings ALWAYS ON override and AUTO selection use original controls; terminal process preserved across original routes',
