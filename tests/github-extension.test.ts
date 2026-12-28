@@ -347,21 +347,40 @@ test('disableBundled turns off a catalogued bundled extension before load()', as
   await mkdir(home);
   await mkdir(workspace);
   let statusUpdates = 0;
+  let toolUpdates = 0;
   const host = new ExtensionHost({
     home,
     workspace,
     trusted: true,
     bundledRoot: fileURLToPath(new URL('../src/extensions', import.meta.url)),
-    settings: { hub: { enabled: true } },
+    settings: { hub: { enabled: true }, github: { enabled: false } },
     onStatus: () => {
       statusUpdates++;
+    },
+    onTools: () => {
+      toolUpdates++;
     },
   });
   try {
     assert.equal(host.extensions.find((e) => e.name === 'hub')?.enabled, true);
+    assert.equal(
+      host.extensions.find((e) => e.name === 'github')?.enabled,
+      false,
+    );
     await host.disableBundled('hub');
     assert.equal(host.extensions.find((e) => e.name === 'hub')?.enabled, false);
     assert.equal(statusUpdates, 1);
+    assert.equal(toolUpdates, 0);
+    // Disabling already-disabled bundled extensions is a no-op with no spurious refreshes.
+    await host.disableBundled('hub');
+    await host.disableBundled('github');
+    assert.equal(host.extensions.find((e) => e.name === 'hub')?.enabled, false);
+    assert.equal(
+      host.extensions.find((e) => e.name === 'github')?.enabled,
+      false,
+    );
+    assert.equal(statusUpdates, 1);
+    assert.equal(toolUpdates, 0);
   } finally {
     await host.close();
     await rm(root, { recursive: true, force: true });

@@ -1011,11 +1011,10 @@ export class ExtensionHost {
         bundledEntry(item.path, root, name)
       );
     });
-    if (!ext) return;
+    if (!ext || !ext.enabled) return;
     ext.enabled = false;
     const scope = this.scopes.get(ext);
     if (!scope) {
-      this.options.onTools?.();
       this.options.onStatus?.();
       return;
     }
