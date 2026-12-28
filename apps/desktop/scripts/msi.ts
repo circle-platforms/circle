@@ -5,7 +5,15 @@
 // for test/msi.test.ts.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,6 +300,24 @@ async function present(path: string, what: string): Promise<void> {
   }
 }
 
+/**
+ * Stages the packaged app, icon and output MSI path under the short temporary
+ * `work` folder. WiX's native cabinet compressor (`wixnative.exe`) fails with a
+ * broken pipe (`WIX0001`) when harvested paths exceed Windows MAX_PATH (260).
+ */
+export async function stageMsiInputs(options: {
+  work: string;
+  app: string;
+  icon: string;
+  name: string;
+}): Promise<{ app: string; icon: string; output: string }> {
+  const app = join(options.work, 'app');
+  await symlink(options.app, app, 'junction');
+  const icon = join(options.work, 'circle.ico');
+  await copyFile(options.icon, icon);
+  return { app, icon, output: join(options.work, options.name) };
+}
+
 export async function buildMsi(): Promise<string> {
   refuseOtherHosts(process.platform);
   const root = fileURLToPath(new URL('..', import.meta.url));
@@ -338,13 +364,25 @@ export async function buildMsi(): Promise<string> {
   try {
     const wxs = join(work, 'Circle.wxs');
     const license = join(work, 'LICENSE.rtf');
+    const staged = await stageMsiInputs({ work, app, icon, name });
     await writeFile(
       license,
       licenseRtf(await readFile(join(root, '../../LICENSE'), 'utf8')),
     );
     await writeFile(wxs, PACKAGE_SOURCE);
-    wix(wixBuildArgs({ wxs, app, icon, license, version, output, work }));
-    wix(wixValidateArgs({ msi: output, work }));
+    wix(
+      wixBuildArgs({
+        wxs,
+        app: staged.app,
+        icon: staged.icon,
+        license,
+        version,
+        output: staged.output,
+        work,
+      }),
+    );
+    wix(wixValidateArgs({ msi: staged.output, work }));
+    await copyFile(staged.output, output);
   } catch (error) {
     await rm(output, { force: true });
     throw error;

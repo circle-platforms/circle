@@ -41,6 +41,7 @@ import {
   processEnded,
   scratch,
   until,
+  writtenPids,
 } from './helpers.js';
 
 function gate() {
@@ -594,19 +595,20 @@ for (const leaseOwner of ['root', 'child'] as const) {
     writeFileSync(
       script,
       `const fs = require('node:fs');
-    fs.writeFileSync('background.pid', String(process.pid));
+    fs.writeFileSync('background.pid.tmp', String(process.pid) + '\\n');
+    fs.renameSync('background.pid.tmp', 'background.pid');
     setInterval(() => { if (fs.existsSync('trigger')) fs.writeFileSync('forbidden', 'late write'); }, 10);`,
     );
     const job = await runtime.jobs.startShell(
       `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`,
       { sessionId: runtime.session.id, startedBy: 'model' },
     );
-    const readyDeadline = Date.now() + 5000;
-    while (!existsSync(join(workspace, 'background.pid'))) {
-      assert.ok(Date.now() < readyDeadline, 'background process started');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const pid = Number(readFileSync(join(workspace, 'background.pid'), 'utf8'));
+    const pidPath = join(workspace, 'background.pid');
+    await until(() => (writtenPids(pidPath)?.[0] ?? 0) > 0, {
+      label: 'background process started',
+    });
+    const pid = writtenPids(pidPath)![0]!;
+    assert.ok(Number.isInteger(pid) && pid > 0);
     let extensionsAborted = false;
     let closingExtensions!: () => void;
     const extensionCleanup = new Promise<void>((resolve) => {

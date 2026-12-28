@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +24,7 @@ import {
   msiName,
   msiVersion,
   refuseOtherHosts,
+  stageMsiInputs,
   withMsiArtifact,
   wixBuildArgs,
   wixValidateArgs,
@@ -532,3 +540,45 @@ test(
     }
   },
 );
+
+test('stageMsiInputs exposes deep source folders through short temp paths without deleting the source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'circle-msi-stage-'));
+  const work = await mkdtemp(join(tmpdir(), 'circle-msi-work-'));
+  try {
+    const deep = join(
+      root,
+      'a'.repeat(40),
+      'b'.repeat(40),
+      'c'.repeat(40),
+      'Circle-win32-x64',
+    );
+    const nested = join(deep, 'resources', 'nested');
+    const icon = join(root, 'circle.ico');
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, 'payload.txt'), 'kept');
+    await writeFile(icon, 'ico-bytes');
+
+    const staged = await stageMsiInputs({
+      work,
+      app: deep,
+      icon,
+      name: msiName('1.2.3'),
+    });
+    assert.ok(staged.app.length < deep.length);
+    assert.equal(
+      await readFile(
+        join(staged.app, 'resources', 'nested', 'payload.txt'),
+        'utf8',
+      ),
+      'kept',
+    );
+    assert.equal(await readFile(staged.icon, 'utf8'), 'ico-bytes');
+    assert.equal(staged.output, join(work, msiName('1.2.3')));
+
+    await rm(work, { recursive: true, force: true });
+    assert.equal(await readFile(join(nested, 'payload.txt'), 'utf8'), 'kept');
+  } finally {
+    await rm(work, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+});

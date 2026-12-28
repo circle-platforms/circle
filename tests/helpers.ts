@@ -283,13 +283,14 @@ export function writtenPids(path: string): number[] | undefined {
 }
 /** Whether no process has this id any more (signal 0 checks, on Windows too). */
 export function processGone(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
     return false;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return true;
-    if (code === 'EPERM') return false;
+    if (code === 'EPERM' || code === 'EACCES') return false;
     throw error;
   }
 }

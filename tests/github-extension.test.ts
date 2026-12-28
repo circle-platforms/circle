@@ -339,3 +339,31 @@ test('the GitHub extension shows no status line and its connection tool tells th
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('disableBundled turns off a catalogued bundled extension before load()', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'circle-bundled-disable-'));
+  const home = path.join(root, 'home');
+  const workspace = path.join(root, 'workspace');
+  await mkdir(home);
+  await mkdir(workspace);
+  let statusUpdates = 0;
+  const host = new ExtensionHost({
+    home,
+    workspace,
+    trusted: true,
+    bundledRoot: fileURLToPath(new URL('../src/extensions', import.meta.url)),
+    settings: { hub: { enabled: true } },
+    onStatus: () => {
+      statusUpdates++;
+    },
+  });
+  try {
+    assert.equal(host.extensions.find((e) => e.name === 'hub')?.enabled, true);
+    await host.disableBundled('hub');
+    assert.equal(host.extensions.find((e) => e.name === 'hub')?.enabled, false);
+    assert.equal(statusUpdates, 1);
+  } finally {
+    await host.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});

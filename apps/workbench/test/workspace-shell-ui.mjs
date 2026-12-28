@@ -83,19 +83,18 @@ async function settled(page) {
   let last = -1;
   for (let i = 0; i < 40; i++) {
     const width = await page.evaluate(
-      () =>
-        new Promise(
-          (resolve) =>
+      (drawerSel) =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() =>
             requestAnimationFrame(() =>
-              requestAnimationFrame(() =>
-                resolve(
-                  document.querySelector(drawerSel)?.getBoundingClientRect()
-                    .width ?? 0,
-                ),
+              resolve(
+                document.querySelector(drawerSel)?.getBoundingClientRect()
+                  .width ?? 0,
               ),
             ),
-          drawerSel,
+          ),
         ),
+      wbDrawer,
     );
     if (width === last) return;
     last = width;
@@ -143,7 +142,7 @@ async function checkFaces(page, zh) {
         element.setAttribute('data-face-probe', '');
         break;
       }
-  });
+  }, wbSel);
   await page.evaluate(() => document.fonts.ready);
   const chinese = await platformFonts(page, '[data-face-probe]');
   assert.ok(

@@ -59,6 +59,56 @@ test('a stale snapshot after disable keeps the switch off', () => {
   assert.equal(settled.phase, 'complete');
 });
 
+test('hub applies without a reload and completes once its command is registered', () => {
+  assert.equal(phaseAfterExtensionSave('live', 'hub', true), 'waiting');
+  assert.equal(phaseAfterExtensionSave('live', 'hub', false), 'waiting');
+
+  const enabling = action({ target: true });
+  assert.equal(
+    reconcileExtensionAction('hub', enabling, {
+      enabled: true,
+      commands: [],
+      view: undefined,
+    }),
+    'keep',
+  );
+  const done = reconcileExtensionAction('hub', enabling, {
+    enabled: true,
+    commands: ['hub'],
+    view: undefined,
+  });
+  assert.notEqual(done, 'keep');
+  if (done === 'keep') return;
+  assert.equal(done.phase, 'complete');
+
+  const disabled = action({ target: false, phase: 'complete' });
+  const stale = reconcileExtensionAction('hub', disabled, {
+    enabled: true,
+    commands: ['hub'],
+    view: undefined,
+  });
+  assert.notEqual(stale, 'keep');
+  if (stale === 'keep') return;
+  assert.equal(stale.phase, 'waiting');
+  assert.equal(stale.target, false);
+
+  const stillRegistered = reconcileExtensionAction('hub', stale, {
+    enabled: false,
+    commands: ['hub'],
+    view: undefined,
+  });
+  assert.equal(stillRegistered, 'keep');
+
+  const settled = reconcileExtensionAction('hub', stale, {
+    enabled: false,
+    commands: [],
+    view: undefined,
+  });
+  assert.notEqual(settled, 'keep');
+  if (settled === 'keep') return;
+  assert.equal(settled.phase, 'complete');
+});
+
 test('a generic extension still completes only after reload', () => {
   assert.equal(
     reconcileExtensionAction(

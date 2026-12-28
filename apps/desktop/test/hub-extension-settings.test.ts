@@ -167,3 +167,19 @@ test('switching the Hub applies to every open conversation, not only the one ask
     String(applied()),
   );
 });
+
+test('switching the Hub extension off before the runtime initializes updates the extension snapshot immediately', async (t) => {
+  const { call, controller } = await start(t, true);
+  assert.equal(
+    controller.snapshot().extensions.find((e) => e.name === 'hub')?.enabled,
+    true,
+  );
+  await call('save-settings', {
+    settings: {},
+    extensions: [{ name: 'hub', enabled: false }],
+  });
+  assert.equal(
+    controller.snapshot().extensions.find((e) => e.name === 'hub')?.enabled,
+    false,
+  );
+});
