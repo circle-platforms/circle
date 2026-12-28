@@ -1,9 +1,9 @@
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { BASE } from 'circle-design/base';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import {
   setTerminalAccessibility,
-  useTerminalAccessibilityChoice,
+  useTerminalAccessibilitySwitch,
 } from '../terminal-accessibility';
 import { desktopHost, setDefaultWorkspace, setTaskFolder } from '../host';
 import { KeybindingsEditor } from './KeybindingsEditor';
@@ -21,15 +21,16 @@ import {
   Page,
   Button,
   Choice,
+  CHOICE,
   Facts,
   Switch,
   FIELD_BLOCK,
   SECTION,
   SETTING,
 } from '../components/common';
-import { TEXT_SIZES, textSizes } from '../theme';
+import { CODE_FONTS, codeFonts, TEXT_SIZES, textSizes } from '../theme';
 import { LANGUAGES, languageChoice, setLanguage, t } from '../i18n';
-import type { DialogId, TextSize } from '../model/types';
+import type { CodeFont, DialogId, TextSize } from '../model/types';
 
 type Settings = ReturnType<typeof useRuntime>['snapshot']['settings'];
 
@@ -54,14 +55,17 @@ const THEME_LABELS: Record<'auto' | 'light' | 'dark', () => string> = {
 const SETTINGS_THEMES = ['auto', 'light', 'dark'] as const;
 
 export function AppearanceSection() {
-  const terminalAccessibility = useTerminalAccessibilityChoice();
+  const accessibility = useTerminalAccessibilitySwitch();
+  const codeFontId = useId();
   const { snapshot } = useRuntime();
   const settings = snapshot.settings;
   const save = useSave();
   return (
     <Page
       title={t('appearance')}
-      description={t('Theme, text size and language for this window.')}
+      description={t(
+        'Theme, text size, code font and language for this window.',
+      )}
     >
       <Choice
         label={t('theme')}
@@ -92,6 +96,30 @@ export function AppearanceSection() {
           })
         }
       />
+      <div className={SETTING}>
+        <span className={SETTING_PARTS.text}>
+          <label htmlFor={codeFontId}>{t('code font')}</label>
+          <small className={SETTING_PARTS.hint}>
+            {t('code, terminals, diffs and the editor')}
+          </small>
+        </span>
+        <select
+          id={codeFontId}
+          className={CHOICE}
+          value={settings.codeFont}
+          onChange={(event) =>
+            save((value) => {
+              value.codeFont = event.target.value as CodeFont;
+            })
+          }
+        >
+          {codeFonts.map((font) => (
+            <option key={font} value={font}>
+              {CODE_FONTS[font] ?? t('system')}
+            </option>
+          ))}
+        </select>
+      </div>
       <Choice
         label={t('language')}
         value={languageChoice()}
@@ -108,17 +136,15 @@ export function AppearanceSection() {
         )}
         onChange={(language) => setLanguage(language, localStorage)}
       />
-      <Choice
-        label={t('terminal screen reader')}
-        value={terminalAccessibility}
-        options={
-          [
-            ['auto', t('follow system')],
-            ['always', t('always on')],
-          ] as const
-        }
-        onChange={setTerminalAccessibility}
-      />
+      <div className={SETTING}>
+        <Switch
+          label={t('accessibility support')}
+          checked={accessibility}
+          onChange={(checked) =>
+            setTerminalAccessibility(checked ? 'always' : 'never')
+          }
+        />
+      </div>
     </Page>
   );
 }

@@ -63,7 +63,7 @@ const LOCAL_SESSION = [
   'shared',
   'presentation',
 ] as const;
-const LOCAL_SETTINGS = ['textSize', 'keybindings'] as const;
+const LOCAL_SETTINGS = ['textSize', 'codeFont', 'keybindings'] as const;
 // Each session's view but its attachments, and the window's own settings
 const VIEWS_KEY = 'circle.workbench.live.views.v1';
 // Each session's draft attachments, apart from the rest of its view

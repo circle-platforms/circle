@@ -636,6 +636,7 @@ export function createFixtures(): WorkbenchSnapshot {
       attribution: true,
       workspaceFolder: '/workspace/orbit-api',
       textSize: 'default',
+      codeFont: 'plex',
       keybindings: {},
     },
     uiPlugins: ['files', 'browser'],

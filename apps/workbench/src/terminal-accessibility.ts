@@ -1,14 +1,13 @@
 import { useSyncExternalStore } from 'react';
 import type { NativeAccessibilityState } from '../../desktop/src/contracts';
-export type TerminalAccessibilityChoice = 'auto' | 'always';
+/** 'auto' is the state before the person has set the switch: the system decides. */
+export type TerminalAccessibilityChoice = 'auto' | 'always' | 'never';
 const key = 'circle-terminal-accessibility';
 let choice: TerminalAccessibilityChoice = 'auto';
 try {
-  if (
-    typeof localStorage !== 'undefined' &&
-    localStorage.getItem(key) === 'always'
-  )
-    choice = 'always';
+  const saved =
+    typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+  if (saved === 'always' || saved === 'never') choice = saved;
 } catch {
   /* An unavailable preference store keeps the accessible default. */
 }
@@ -19,7 +18,17 @@ let generation = 0;
 const notify = () => {
   for (const listener of listeners) listener();
 };
-const enabled = () => choice === 'always' || !host?.supported || host.enabled;
+const enabled = () =>
+  choice === 'auto' ? !host?.supported || host.enabled : choice === 'always';
+// Until the desktop has answered, the switch stands at off, so that opening
+// settings does not show it sliding from on to off.
+const shown = () =>
+  choice === 'auto' &&
+  !host &&
+  typeof window !== 'undefined' &&
+  window.circleDesktop?.nativeAccessibility
+    ? false
+    : enabled();
 const receive = (state: NativeAccessibilityState) => {
   if (
     !state ||
@@ -65,7 +74,7 @@ function subscribe(listener: () => void) {
   };
 }
 export function setTerminalAccessibility(value: TerminalAccessibilityChoice) {
-  if (value !== 'auto' && value !== 'always') return;
+  if (value !== 'auto' && value !== 'always' && value !== 'never') return;
   choice = value;
   try {
     localStorage.setItem(key, value);
@@ -76,9 +85,6 @@ export function setTerminalAccessibility(value: TerminalAccessibilityChoice) {
 }
 export const useTerminalScreenReader = () =>
   useSyncExternalStore(subscribe, enabled, () => true);
-export const useTerminalAccessibilityChoice = () =>
-  useSyncExternalStore(
-    subscribe,
-    () => choice,
-    () => 'auto' as const,
-  );
+/** What the switch in settings shows. */
+export const useTerminalAccessibilitySwitch = () =>
+  useSyncExternalStore(subscribe, shown, () => false);

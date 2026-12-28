@@ -73,6 +73,7 @@ async function start() {
   applyTheme(
     runtime.getSnapshot().settings.theme,
     runtime.getSnapshot().settings.textSize,
+    runtime.getSnapshot().settings.codeFont,
   );
   boot('render');
   if (popout) document.documentElement.dataset.popout = popout.kind;

@@ -63,8 +63,9 @@ export function settingsGroups(context: SettingsContext): SettingsGroup[] {
       keywords: words(
         t('theme'),
         t('text size'),
+        t('code font'),
         t('language'),
-        t('terminal screen reader'),
+        t('accessibility support'),
       ),
     },
     {

@@ -4850,6 +4850,7 @@ export class RuntimeController {
           : {}),
         taskFolder: taskRoot,
         textSize: 'default',
+        codeFont: 'plex',
         keybindings: {},
         hooks: runtime.hookListing().map(({ hook, active }) => ({
           source: hook.source,

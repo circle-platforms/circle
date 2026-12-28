@@ -21,8 +21,8 @@ export const pages: Record<string, string> = {
   'defaults for new sessions': '新会话的默认值',
   'change it with “save as default” below': '用下面的“设为默认”来更改',
   'credit Circle in commits and pull requests': '在提交和 PR 中署名 Circle',
-  'Theme, text size and language for this window.':
-    '此窗口的主题、文字大小和语言。',
+  'Theme, text size, code font and language for this window.':
+    '此窗口的主题、文字大小、代码字体和语言。',
   'How a session starts, and what a double Esc does.':
     '会话如何开始，以及连按两次 Esc 的作用。',
   'Keys for the window and for the message box.': '窗口和消息框的按键。',
