@@ -1,4 +1,4 @@
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHash } from 'node:crypto';
@@ -476,17 +476,19 @@ test('the runtime mode joins plan and the approval modes, and plan exit can impl
     { message: assistant('ok') },
   ]);
   const questions: unknown[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    question: async (args) => {
-      questions.push(args);
-      return JSON.stringify([['implement in auto mode']]);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async (args) => {
+        questions.push(args);
+        return JSON.stringify([['implement in auto mode']]);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(runtime.mode, 'manual');
   runtime.setMode('auto');
@@ -629,13 +631,15 @@ test('default_mode starts a session, a restored plan wins, and /new applies it a
   const root = scratch(t);
   const settings = defaultSettings();
   settings.default_mode = 'accept-edits';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel([]),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel([]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(runtime.mode, 'accept-edits');
   assert.equal(
@@ -651,13 +655,15 @@ test('default_mode starts a session, a restored plan wins, and /new applies it a
   // plan as the default: read-only from the first message, boundary recorded
   const planSettings = defaultSettings();
   planSettings.default_mode = 'plan';
-  const planned = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: planSettings,
-    model: new ScriptedModel([]),
-    headless: true,
-  });
+  const planned = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: planSettings,
+      model: new ScriptedModel([]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => planned.close());
   assert.equal(planned.mode, 'plan');
   assert.equal(planned.harness.planMode, true);
@@ -667,14 +673,16 @@ test('default_mode starts a session, a restored plan wins, and /new applies it a
   // resuming that transcript keeps plan even though the default is now auto
   const autoSettings = defaultSettings();
   autoSettings.default_mode = 'auto';
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: autoSettings,
-    model: new ScriptedModel([]),
-    headless: true,
-    session: id,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: autoSettings,
+      model: new ScriptedModel([]),
+      headless: true,
+      session: id,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.equal(resumed.harness.planMode, true);
   assert.equal(resumed.mode, 'plan');

@@ -665,7 +665,9 @@ async function createPopoutWindow(
       __dirname,
       process.platform === 'darwin'
         ? 'assets/circle-macos.png'
-        : 'assets/circle.png',
+        : process.platform === 'win32'
+          ? 'assets/circle.ico'
+          : 'assets/circle.png',
     ),
     show: false,
     autoHideMenuBar: process.platform !== 'darwin',
@@ -798,7 +800,9 @@ async function openWindow() {
       __dirname,
       process.platform === 'darwin'
         ? 'assets/circle-macos.png'
-        : 'assets/circle.png',
+        : process.platform === 'win32'
+          ? 'assets/circle.ico'
+          : 'assets/circle.png',
     ),
     show: false,
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',

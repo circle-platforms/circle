@@ -256,7 +256,9 @@ jobs:
           $msi = "$out\circle-desktop-$version-windows-x64.msi"
           $packaged = "$out\Circle-win32-x64"
           $installed = "$env:ProgramFiles\Circle"
-          $shortcut = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Circle.lnk"
+          $shortcutFolder = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Circle"
+          $shortcut = "$shortcutFolder\Circle.lnk"
+          $desktopShortcut = "$env:PUBLIC\Desktop\Circle.lnk"
           $data = "$env:APPDATA\Circle"
           $uninstall = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
           function Invoke-Msiexec([string[]] $arguments) {
@@ -290,13 +292,16 @@ jobs:
             $difference | Format-Table -AutoSize | Out-String -Width 400 | Write-Host
             throw 'the installed folder differs from the packaged one'
           }
-          if (-not (Test-Path $shortcut)) { throw "$shortcut is missing" }
-          $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
-          if ($target -ne "$installed\Circle.exe") { throw "the Start menu entry starts $target" }
           # The link stores its AppUserModelID as UTF-16 text, at any byte offset
-          $link = [BitConverter]::ToString([IO.File]::ReadAllBytes($shortcut))
           $id = [BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes('com.qingshanfeihu.circle'))
-          if (-not $link.Contains($id)) { throw 'the Start menu entry has no AppUserModelID' }
+          foreach ($pair in @(@('Start menu', $shortcut), @('Desktop', $desktopShortcut))) {
+            $label, $linkPath = $pair
+            if (-not (Test-Path $linkPath)) { throw "$linkPath is missing" }
+            $target = (New-Object -ComObject WScript.Shell).CreateShortcut($linkPath).TargetPath
+            if ($target -ne "$installed\Circle.exe") { throw "the $label shortcut starts $target" }
+            $link = [BitConverter]::ToString([IO.File]::ReadAllBytes($linkPath))
+            if (-not $link.Contains($id)) { throw "the $label shortcut has no AppUserModelID" }
+          }
           $entry = @(Get-Entry)
           if ($entry.Count -ne 1 -or $entry[0].DisplayVersion -ne $version -or $entry[0].Publisher -ne 'qingshanfeihu') {
             $entry | Format-List | Out-String | Write-Host
@@ -306,6 +311,8 @@ jobs:
           Invoke-Msiexec @('/x', "`"$msi`"", '/qn', '/l*v', "`"$env:RUNNER_TEMP\msi-uninstall.log`"")
           if (Test-Path $installed) { throw "$installed is still there after removing Circle" }
           if (Test-Path $shortcut) { throw "$shortcut is still there after removing Circle" }
+          if (Test-Path $shortcutFolder) { throw "$shortcutFolder is still there after removing Circle" }
+          if (Test-Path $desktopShortcut) { throw "$desktopShortcut is still there after removing Circle" }
           if (Get-Entry) { throw 'Installed apps still lists Circle' }
           if ((Get-Content "$data\msi-smoke.txt") -ne 'kept') { throw 'removing Circle changed its data folder' }
           Remove-Item "$data\msi-smoke.txt"

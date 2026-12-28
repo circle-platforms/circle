@@ -3,6 +3,9 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { DIFF_PARTS } from 'circle-design/components/diff';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 
 // A write_file whose new file has long lines of prose, as a tool row of the conversation
 // shows it: every line wraps under its own text, the sign and number stay in their column,
@@ -57,7 +60,10 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page
+      .locator(`${sel(WB_PARTS.overview)} .overview-card`)
+      .first()
+      .waitFor();
     await page.evaluate((rows) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');
@@ -103,14 +109,12 @@ try {
       await page.waitForTimeout(100);
     }
     await block.scrollIntoViewIfNeeded();
-    const measured = await block.evaluate((node) => {
+    const measured = await block.evaluate((node, diffCode) => {
       const pre = node.querySelector('pre');
       const rows = [...pre.children];
       const lineHeight = parseFloat(getComputedStyle(pre).lineHeight);
       const textLeft = (row) =>
-        Math.round(
-          row.querySelector('.ch-diff-code').getBoundingClientRect().left,
-        );
+        Math.round(row.querySelector(diffCode).getBoundingClientRect().left);
       const body = rows.filter((row) => row.querySelector('.diff-gutter'));
       return {
         sideways: pre.scrollWidth - pre.clientWidth,
@@ -137,7 +141,7 @@ try {
         background: getComputedStyle(body[2]).backgroundColor,
         text: pre.textContent.split('\n').slice(0, 3),
       };
-    });
+    }, sel(DIFF_PARTS.code));
     assert.equal(measured.sideways, 0, JSON.stringify(measured));
     // Every row is as wide as the block: its colour runs the full width
     assert.deepEqual(

@@ -7,7 +7,7 @@ import { ruleFileFor, type ApprovalRule } from '../src/approval_rules.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const THREAD = 'thread-with-rules';
 const command = (text: string) => ({ command: text });
@@ -274,16 +274,18 @@ test('a denied command does not run in an auto session, and the model is told th
     },
     { message: { id: 'done', role: 'assistant', content: 'told' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-    approve: async () => {
-      throw new Error('an auto session shows no card');
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      approve: async () => {
+        throw new Error('an auto session shows no card');
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('run that');

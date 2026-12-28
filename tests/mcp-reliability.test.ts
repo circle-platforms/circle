@@ -6,7 +6,7 @@ import { McpManager } from '../src/mcp_loader.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type McpStub, type StubOptions } from './mcp-stub.js';
 
 // How Circle keeps a server's connection: reconnecting a dropped one, trying a first connection and a listing again,
@@ -256,12 +256,14 @@ test('/mcp reconnect all connects again the servers that failed, and leaves the 
   const home = join(root, 'home');
   mkdirSync(home);
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   // No waits between the first tries: the server stays down for all of them
   runtime.mcp.connectWaitsMs = [];

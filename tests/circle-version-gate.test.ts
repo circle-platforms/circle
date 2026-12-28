@@ -19,7 +19,13 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 test('parseMinCircleVersion accepts strict semver and rejects ranges or leading zeroes', () => {
@@ -225,17 +231,19 @@ test('AgentRuntime detects min_circle_version on /hub discovery and engines.circ
     { message: { id: 'm2', role: 'assistant', content: 'listed' } },
   ]);
 
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    clientVersion: '1.18.1',
-    onVersionRequirement: (req) => {
-      seen.push(req);
-    },
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      clientVersion: '1.18.1',
+      onVersionRequirement: (req) => {
+        seen.push(req);
+      },
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
 

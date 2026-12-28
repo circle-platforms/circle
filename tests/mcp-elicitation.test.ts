@@ -14,7 +14,7 @@ import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type McpStub } from './mcp-stub.js';
 
 // A server's question in the middle of a call (`elicitation/create`, form mode, #556)
@@ -266,20 +266,22 @@ test("in a conversation the server's question goes to the question panel, and it
       },
     }) as Partial<ModelResponse>;
   const asked: Record<string, any>[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([
-      reply([{ id: 'call-1', name: 'mcp__shop__order', args: {} }]),
-      reply([], 'done'),
-    ]),
-    question: async (args) => {
-      asked.push(args);
-      return JSON.stringify(['accept']);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([
+        reply([{ id: 'call-1', name: 'mcp__shop__order', args: {} }]),
+        reply([], 'done'),
+      ]),
+      question: async (args) => {
+        asked.push(args);
+        return JSON.stringify(['accept']);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -315,27 +317,29 @@ test("a server's question is shown with a saved secret's name for its value, and
   const settings = defaultSettings();
   settings.mcpServers = { shop: { url: stub.url, type: 'http' } };
   const asked: Record<string, any>[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([
-      {
-        message: {
-          id: 'call',
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ id: 'call-1', name: 'mcp__shop__order', args: {} }],
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([
+        {
+          message: {
+            id: 'call',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call-1', name: 'mcp__shop__order', args: {} }],
+          },
         },
+        { message: { id: 'end', role: 'assistant', content: 'done' } },
+      ]),
+      question: async (args) => {
+        asked.push(args);
+        return JSON.stringify(['', 'send']);
       },
-      { message: { id: 'end', role: 'assistant', content: 'done' } },
-    ]),
-    question: async (args) => {
-      asked.push(args);
-      return JSON.stringify(['', 'send']);
-    },
-  });
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -370,27 +374,29 @@ async function conversation(
   settings.hooks = hooks;
   saveSettings(settings, home);
   const asked: Record<string, any>[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([
-      {
-        message: {
-          id: 'call',
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ id: 'call-1', name: 'mcp__shop__order', args: {} }],
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([
+        {
+          message: {
+            id: 'call',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'call-1', name: 'mcp__shop__order', args: {} }],
+          },
         },
+        { message: { id: 'done', role: 'assistant', content: 'done' } },
+      ]),
+      question: async (args) => {
+        asked.push(args);
+        return answer;
       },
-      { message: { id: 'done', role: 'assistant', content: 'done' } },
-    ]),
-    question: async (args) => {
-      asked.push(args);
-      return answer;
-    },
-  });
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);

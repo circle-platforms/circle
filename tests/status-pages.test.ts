@@ -23,7 +23,7 @@ import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { emptyUsage, type Message, type ModelResponse } from '../src/types.js';
 import type { Job } from '../src/jobs.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 const PALETTES: [string, Palette][] = [
   ['dark', buildPalette(...DEFAULT_DARK)],
@@ -432,13 +432,15 @@ test('a background job is one faint line under its call and a notice row whose g
     },
     reply('p3', 'Both are going.'),
   ]);
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('start them');
   const failed = runtime.jobs

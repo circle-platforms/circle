@@ -3,6 +3,23 @@ import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { countClass } from 'circle-design/components/count';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbHead = sel(WB_PARTS.head);
+const wbHeadEnd = sel(WB_PARTS.headEnd);
+const wbTitle = sel(WB_PARTS.title);
+const wbTitleText = sel(WB_PARTS.titleText);
+const wbDrawer = sel(WB_PARTS.drawer);
+const wbOverview = sel(WB_PARTS.overview);
+const wbModes = sel(WB_PARTS.modes);
+const drawerView = sel(DRAWER_PARTS.view);
+const overviewSep = sel(OVERVIEW_PARTS.sep);
+const countSel = sel(countClass());
 
 // The window as a whole in the preview: the top bar's icons, the overview beside the
 // conversation and each mode of the drawer, in both themes, both languages and three window
@@ -67,15 +84,17 @@ async function settled(page) {
   for (let i = 0; i < 40; i++) {
     const width = await page.evaluate(
       () =>
-        new Promise((resolve) =>
-          requestAnimationFrame(() =>
+        new Promise(
+          (resolve) =>
             requestAnimationFrame(() =>
-              resolve(
-                document.querySelector('.ch-wb-drawer')?.getBoundingClientRect()
-                  .width ?? 0,
+              requestAnimationFrame(() =>
+                resolve(
+                  document.querySelector(drawerSel)?.getBoundingClientRect()
+                    .width ?? 0,
+                ),
               ),
             ),
-          ),
+          drawerSel,
         ),
     );
     if (width === last) return;
@@ -107,14 +126,14 @@ async function platformFonts(page, selector) {
 const FACES = { latin: /\(IBMPlexSans[-)]/, chinese: /\(IBMPlexSansSC[-)]/ };
 async function checkFaces(page, zh) {
   await page.evaluate(() => document.fonts.ready);
-  const latin = await platformFonts(page, '.ch-wb-title-text');
+  const latin = await platformFonts(page, wbTitleText);
   assert.ok(
     latin.some((name) => FACES.latin.test(name)),
     `the title is in IBM Plex Sans: ${latin}`,
   );
   if (!zh) return;
-  await page.evaluate(() => {
-    for (const element of document.querySelectorAll('.ch-wb *'))
+  await page.evaluate((rootSel) => {
+    for (const element of document.querySelectorAll(`${rootSel} *`))
       if (
         [...element.childNodes].some(
           (node) =>
@@ -161,18 +180,19 @@ async function captureModes(page, locale, theme, width) {
   const zh = locale === 'zh';
   await atEnd(page);
   if (width === 1280) await checkFaces(page, zh);
-  const titleGeometry = await page.locator('.ch-wb-head').evaluate((node) => ({
-    titleRight: node.querySelector('.ch-wb-title').getBoundingClientRect()
-      .right,
-    actionsLeft: node.querySelector('.ch-wb-head-end').getBoundingClientRect()
-      .left,
-  }));
+  const titleGeometry = await page.locator(wbHead).evaluate(
+    (node, { titleSel, headEndSel }) => ({
+      titleRight: node.querySelector(titleSel).getBoundingClientRect().right,
+      actionsLeft: node.querySelector(headEndSel).getBoundingClientRect().left,
+    }),
+    { titleSel: wbTitle, headEndSel: wbHeadEnd },
+  );
   assert.ok(
     titleGeometry.titleRight <= titleGeometry.actionsLeft + 1,
     `the session title does not run under the top bar's icons at ${width}px`,
   );
   // Where the bar has room, the title is whole, and its tooltip has it in any case.
-  const title = await page.locator('.ch-wb-title').evaluate((node) => ({
+  const title = await page.locator(wbTitle).evaluate((node) => ({
     whole:
       node.querySelector('span').scrollWidth <=
       node.querySelector('span').clientWidth,
@@ -184,10 +204,7 @@ async function captureModes(page, locale, theme, width) {
     assert.ok(title.whole, `the session title is whole at ${width}px`);
   for (const [kind] of MODES) {
     // The overview may be on already, as it is by default where there is room.
-    if (
-      kind !== 'overview' ||
-      !(await page.locator('.ch-wb-overview').isVisible())
-    )
+    if (kind !== 'overview' || !(await page.locator(wbOverview).isVisible()))
       await button(page, kind, zh).click();
     if (kind === 'overview') {
       await page.locator('.overview-card').first().waitFor();
@@ -292,17 +309,17 @@ async function captureModes(page, locale, theme, width) {
         // The frame of a short difference ends with its last line: the room left below
         // stays empty, not inside a frame drawn down to the bottom of the drawer
         await page
-          .locator('.ch-drawer-view .diff-block pre span')
+          .locator(`${drawerView} .diff-block pre span`)
           .last()
           .waitFor();
-        const blank = await page.evaluate(() => {
-          const block = document.querySelector('.ch-drawer-view .diff-block');
+        const blank = await page.evaluate((viewSel) => {
+          const block = document.querySelector(`${viewSel} .diff-block`);
           const last = block.querySelector('pre').lastElementChild;
           return (
             block.getBoundingClientRect().bottom -
             last.getBoundingClientRect().bottom
           );
-        });
+        }, drawerView);
         assert.ok(
           blank < 16,
           `changes: the frame runs ${blank}px past its last line at ${width}px`,
@@ -354,15 +371,13 @@ async function captureModes(page, locale, theme, width) {
     // After its picture: a long difference fills the height left under the list and
     // scrolls there, inside its frame
     if (kind === 'changes') {
-      const long = await page.evaluate(() => {
-        const block = document.querySelector('.ch-drawer-view .diff-block');
+      const long = await page.evaluate((viewSel) => {
+        const block = document.querySelector(`${viewSel} .diff-block`);
         const pre = block.querySelector('pre');
         const row = pre.lastElementChild;
         const added = Array.from({ length: 200 }, () => row.cloneNode(true));
         pre.append(...added);
-        const area = document
-          .querySelector('.ch-drawer-view')
-          .getBoundingClientRect();
+        const area = document.querySelector(viewSel).getBoundingClientRect();
         const frame = block.getBoundingClientRect();
         const result = {
           fills: Math.abs(frame.bottom - area.bottom) < 2,
@@ -371,7 +386,7 @@ async function captureModes(page, locale, theme, width) {
         // The mode stays mounted: the next picture has the difference as it was
         for (const node of added) node.remove();
         return result;
-      });
+      }, drawerView);
       assert.deepEqual(
         long,
         { fills: true, scrolls: true },
@@ -418,54 +433,55 @@ try {
       );
       // The top bar: the overview, a divider, then the modes in their order, with the
       // number of subagents and of background commands at work on their buttons.
-      const bar = await page.locator('.ch-wb-modes').evaluate((node) => ({
-        names: [...node.children].map((item) =>
-          item.matches('.ch-overview-sep')
-            ? '|'
-            : item.getAttribute('aria-label'),
-        ),
-        badges: [...node.querySelectorAll('.ch-count')].map(
-          (item) => item.textContent,
-        ),
-        // What they look like: a thin line in the border colour, and the design library's
-        // count on the corner of its icon, filled in the information colour.
-        divider: (() => {
-          const item = node.querySelector('.ch-overview-sep');
-          const style = getComputedStyle(item);
-          const box = item.getBoundingClientRect();
-          return {
-            width: Math.round(box.width),
-            height: Math.round(box.height),
-            painted: style.backgroundColor,
-          };
-        })(),
-        pill: (() => {
-          const item = node.querySelector('.ch-count');
-          // The count fades between colours; a theme set after the first paint may still be
-          // fading it, so read it settled.
-          for (const animation of item.getAnimations()) animation.finish();
-          const style = getComputedStyle(item);
-          const box = item.getBoundingClientRect();
-          const owner = item.parentElement.getBoundingClientRect();
-          return {
-            painted: style.backgroundColor,
-            italic: style.fontStyle === 'italic',
-            onCorner:
-              box.right <= owner.right + 1 &&
-              box.top <= owner.top + owner.height / 2,
-          };
-        })(),
-        tokens: (() => {
-          const probe = document.createElement('i');
-          document.body.append(probe);
-          probe.style.color = 'var(--border)';
-          const border = getComputedStyle(probe).color;
-          probe.style.color = 'var(--status-info)';
-          const info = getComputedStyle(probe).color;
-          probe.remove();
-          return { border, info };
-        })(),
-      }));
+      const bar = await page.locator(wbModes).evaluate(
+        (node, { sepSel, badgeSel }) => ({
+          names: [...node.children].map((item) =>
+            item.matches(sepSel) ? '|' : item.getAttribute('aria-label'),
+          ),
+          badges: [...node.querySelectorAll(badgeSel)].map(
+            (item) => item.textContent,
+          ),
+          // What they look like: a thin line in the border colour, and the design library's
+          // count on the corner of its icon, filled in the information colour.
+          divider: (() => {
+            const item = node.querySelector(sepSel);
+            const style = getComputedStyle(item);
+            const box = item.getBoundingClientRect();
+            return {
+              width: Math.round(box.width),
+              height: Math.round(box.height),
+              painted: style.backgroundColor,
+            };
+          })(),
+          pill: (() => {
+            const item = node.querySelector(badgeSel);
+            // The count fades between colours; a theme set after the first paint may still be
+            // fading it, so read it settled.
+            for (const animation of item.getAnimations()) animation.finish();
+            const style = getComputedStyle(item);
+            const box = item.getBoundingClientRect();
+            const owner = item.parentElement.getBoundingClientRect();
+            return {
+              painted: style.backgroundColor,
+              italic: style.fontStyle === 'italic',
+              onCorner:
+                box.right <= owner.right + 1 &&
+                box.top <= owner.top + owner.height / 2,
+            };
+          })(),
+          tokens: (() => {
+            const probe = document.createElement('i');
+            document.body.append(probe);
+            probe.style.color = 'var(--border)';
+            const border = getComputedStyle(probe).color;
+            probe.style.color = 'var(--status-info)';
+            const info = getComputedStyle(probe).color;
+            probe.remove();
+            return { border, info };
+          })(),
+        }),
+        { sepSel: overviewSep, badgeSel: countSel },
+      );
       // A running count is read after the button's name, as the design library's icon
       // button says.
       assert.deepEqual(bar.names, [
@@ -480,7 +496,7 @@ try {
       ]);
       assert.deepEqual(bar.badges, ['1', '1']);
       if (width === 290) {
-        const clipped = await page.locator('.ch-wb-modes').evaluate((node) => {
+        const clipped = await page.locator(wbModes).evaluate((node) => {
           const bounds = node.getBoundingClientRect();
           return [...node.querySelectorAll(':scope > button')]
             .filter((item) => {
@@ -547,7 +563,7 @@ try {
         'the source belongs to the drawer',
       );
       assert.equal(
-        await page.locator('.ch-wb').getAttribute('data-inspector-mode'),
+        await page.locator(wbSel).getAttribute('data-inspector-mode'),
         width >= 1050 ? 'split' : 'overlay',
       );
       await page
@@ -566,7 +582,7 @@ try {
         .locator('[data-drawer-mode="changes"]')
         .waitFor({ state: 'visible' });
       await settled(page);
-      const geometry = await page.locator('.ch-wb-drawer').evaluate((el) => {
+      const geometry = await page.locator(wbDrawer).evaluate((el) => {
         const r = el.getBoundingClientRect();
         return { left: r.left, width: r.width, right: r.right };
       });
@@ -577,7 +593,7 @@ try {
       if (width < 1050)
         assert.equal(
           await page
-            .locator(".ch-wb[data-inspector-mode='overlay'] .ch-wb-drawer")
+            .locator(`${wbSel}[data-inspector-mode='overlay'] ${wbDrawer}`)
             .count(),
           1,
         );

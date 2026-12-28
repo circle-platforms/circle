@@ -10,7 +10,13 @@ import { AgentRuntime } from '../src/runtime.js';
 import { SessionRuntimeManager } from '../src/session_manager.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cancellationFixture, cleanup, scratch, until } from './helpers.js';
+import {
+  cancellationFixture,
+  cleanup,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 function browserWithChild(child: ChildProcess) {
   const browser = new ChromeBrowser({
@@ -611,16 +617,20 @@ test('refused forced browser termination retains session history until a success
     (child as unknown as { exitCode: number | null }).exitCode = 1;
     child.emit('exit', 1, null);
   };
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'answer', role: 'assistant', content: 'saved answer' } },
-    ]),
-    headless: true,
-    beforeDelete: () => browser.close(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        {
+          message: { id: 'answer', role: 'assistant', content: 'saved answer' },
+        },
+      ]),
+      headless: true,
+      beforeDelete: () => browser.close(),
+    }),
+  );
   const sessions = new SessionRuntimeManager(() => {
     throw new Error('unexpected runtime creation');
   });

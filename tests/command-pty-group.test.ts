@@ -33,7 +33,7 @@ import {
   type CommandDescendantCoverage,
   type CommandPtyGroupProcessHandle,
 } from '../src/command_process.js';
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 import { signalProcessGroup } from '../src/process_group.js';
 
 function deferred<T>() {
@@ -295,13 +295,15 @@ test(
         { message: { id: 'seen-shared', role: 'assistant', content: 'seen' } },
         { message: { id: 'after-quiet', role: 'assistant', content: 'done' } },
       ]);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      commandLauncher: host.launcher,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        commandLauncher: host.launcher,
+      }),
+    );
     cleanup(t, () => runtime.close());
     const shared = await runtime.userShells.run(
       command(root, "console.log('shared human exact 中文');", 'shared-human'),
@@ -374,14 +376,16 @@ test(
     const sessionId = runtime.session.id;
     await runtime.close();
     const launches = host.launches.length;
-    const reopened = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      sessionId,
-      model: new ScriptedModel(),
-      commandLauncher: host.launcher,
-    });
+    const reopened = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        sessionId,
+        model: new ScriptedModel(),
+        commandLauncher: host.launcher,
+      }),
+    );
     cleanup(t, () => reopened.close());
     assert.equal(
       host.launches.length,
@@ -765,14 +769,16 @@ test(
       },
       { message: { id: 'end', role: 'assistant', content: 'done' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      commandLauncher: host.launcher,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        commandLauncher: host.launcher,
+      }),
+    );
     cleanup(t, () => runtime.close());
     runtime.policy.setYolo(runtime.session.id, true);
     const legacy = {
@@ -854,18 +860,20 @@ test(
     const id = runtime.session.id;
     await runtime.close();
     let relaunched = 0;
-    const restored = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      session: id,
-      model: new ScriptedModel(),
-      headless: true,
-      commandLauncher: async () => {
-        relaunched++;
-        throw Error('must not replay');
-      },
-    });
+    const restored = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        session: id,
+        model: new ScriptedModel(),
+        headless: true,
+        commandLauncher: async () => {
+          relaunched++;
+          throw Error('must not replay');
+        },
+      }),
+    );
     cleanup(t, () => restored.close());
     assert.deepEqual(
       restored.store

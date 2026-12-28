@@ -1,13 +1,17 @@
+import { BROWSER_PARTS } from 'circle-design/components/browser';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './design.mjs';
+
 /** The boxes the workspace lays out around the browser's page. */
 export const BROWSER_LAYOUT = [
-  '.ch-wb-main',
-  '.ch-wb-drawer',
-  '.ch-wb-overview',
+  sel(WB_PARTS.main),
+  sel(WB_PARTS.drawer),
+  sel(WB_PARTS.overview),
   '.work-drawer',
   '.browser-tabs',
   '.browser-address',
   '.native-browser-frame',
-  '.ch-browser-page',
+  sel(BROWSER_PARTS.page),
   '.composer-area',
 ];
 

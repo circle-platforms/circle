@@ -15,7 +15,7 @@ import {
   saveCredentials,
 } from '../src/settings.js';
 import { defaultRunOptions } from '../src/run_options.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('model scopes preserve order, match case-insensitive wildcards/ranges across provider prefixes and retain unlisted explicit IDs', () => {
   assert.deepEqual(
@@ -214,14 +214,16 @@ for (const scopedRun of [false, true])
     settings.theme = 'light'; // A project override must not become an account default.
     const run = defaultRunOptions();
     if (scopedRun) run.models = ['a'];
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings,
-      run,
-      model: new GatewayModel(settings, root),
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings,
+        run,
+        model: new GatewayModel(settings, root),
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     const app = new SessionApp(root, root, settings);
     app.runtime = runtime;
@@ -304,13 +306,15 @@ for (const protocol of ['openai', 'anthropic'] as const)
       model: 'qwen3.8-flash',
     };
     saveCredentials({ api_key: 'fixture' }, root);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings,
-      model: new GatewayModel(settings, root),
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings,
+        model: new GatewayModel(settings, root),
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     const app = new SessionApp(root, root, settings);
     app.runtime = runtime;
@@ -366,13 +370,15 @@ test('/effort names the tokens that a model with a thinking budget is sent', asy
       model: name,
     };
     const model = new GatewayModel(settings, root);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings,
-      model,
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings,
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     const app = new SessionApp(root, root, settings);
     app.runtime = runtime;
@@ -432,13 +438,15 @@ test('terminal custom discovery failure keeps known models and accepts a typed i
   };
   settings.enabled_models = ['enabled-model', 'second-enabled', 'pattern-*'];
   saveCredentials({ api_key: 'fixture' }, root);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new GatewayModel(settings, root),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new GatewayModel(settings, root),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

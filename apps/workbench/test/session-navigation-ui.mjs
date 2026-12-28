@@ -3,6 +3,10 @@ import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbTitle = sel(WB_PARTS.title);
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -59,10 +63,10 @@ try {
     page.evaluate((id) => window.navigationFixture.resolve(id), id);
   const aligned = async (id, title, index) => {
     await page.waitForFunction(
-      ({ id, title, index }) =>
+      ({ id, title, index, titleSel }) =>
         location.hash === `#/session/${id}` &&
         window.navigationFixture.runtime.getSnapshot().activeSessionId === id &&
-        document.querySelector('.ch-wb-title')?.textContent === title &&
+        document.querySelector(titleSel)?.textContent === title &&
         document
           .querySelector(`.sidebar a[href="#/session/${id}"]`)
           ?.getAttribute('aria-current') === 'page' &&
@@ -80,7 +84,7 @@ try {
             bounds.top < viewport.bottom
           );
         }),
-      { id, title, index },
+      { id, title, index, titleSel: wbTitle },
     );
   };
   await aligned('navigation-history', 'navigation history', 0);
@@ -172,18 +176,21 @@ try {
     await aligned('navigation-third', 'navigation third', 2);
   }
   assert.deepEqual(errors, []);
-  const receipt = await page.evaluate(() => ({
-    hash: location.hash,
-    activeSessionId:
-      window.navigationFixture.runtime.getSnapshot().activeSessionId,
-    header: document.querySelector('.ch-wb-title')?.textContent,
-    ariaCurrent: document
-      .querySelector('.sidebar a[aria-current=page]')
-      ?.getAttribute('href'),
-    commands: window.navigationFixture.commands
-      .filter((c) => c.name === 'select-session')
-      .map((c) => c.payload.id),
-  }));
+  const receipt = await page.evaluate(
+    (titleSel) => ({
+      hash: location.hash,
+      activeSessionId:
+        window.navigationFixture.runtime.getSnapshot().activeSessionId,
+      header: document.querySelector(titleSel)?.textContent,
+      ariaCurrent: document
+        .querySelector('.sidebar a[aria-current=page]')
+        ?.getAttribute('href'),
+      commands: window.navigationFixture.commands
+        .filter((c) => c.name === 'select-session')
+        .map((c) => c.payload.id),
+    }),
+    wbTitle,
+  );
   await writeFile(
     `${output}/receipt.json`,
     JSON.stringify(
@@ -202,16 +209,19 @@ try {
 } catch (error) {
   await page?.screenshot({ path: `${output}/failure.png` }).catch(() => {});
   const actual = await page
-    ?.evaluate(() => ({
-      hash: location.hash,
-      activeSessionId:
-        window.navigationFixture?.runtime.getSnapshot().activeSessionId,
-      header: document.querySelector('.ch-wb-title')?.textContent,
-      ariaCurrent: document
-        .querySelector('.sidebar a[aria-current=page]')
-        ?.getAttribute('href'),
-      visibleBody: document.querySelector('.transcript')?.textContent,
-    }))
+    ?.evaluate(
+      (titleSel) => ({
+        hash: location.hash,
+        activeSessionId:
+          window.navigationFixture?.runtime.getSnapshot().activeSessionId,
+        header: document.querySelector(titleSel)?.textContent,
+        ariaCurrent: document
+          .querySelector('.sidebar a[aria-current=page]')
+          ?.getAttribute('href'),
+        visibleBody: document.querySelector('.transcript')?.textContent,
+      }),
+      wbTitle,
+    )
     .catch(() => null);
   await writeFile(
     `${output}/failure.json`,

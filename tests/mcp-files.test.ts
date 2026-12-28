@@ -23,7 +23,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { approvalRequest } from '../src/tui/approval_preview.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubRequest, type StubTool } from './mcp-stub.js';
 
 const SCHEMA = {
@@ -94,18 +94,20 @@ async function setup(
   const replies: Partial<ModelResponse>[] = [];
   const model = new ScriptedModel(replies);
   const asked: ToolCall[] = [];
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-    fileMutations: options.fileMutations,
-    approve: async (call) => {
-      asked.push(structuredClone(call));
-      return options.approve ? options.approve(call) : 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+      fileMutations: options.fileMutations,
+      approve: async (call) => {
+        asked.push(structuredClone(call));
+        return options.approve ? options.approve(call) : 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const events: unknown[] = [];
   runtime.bus.subscribe((event) => events.push(event));

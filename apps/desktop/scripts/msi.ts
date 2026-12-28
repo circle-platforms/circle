@@ -39,12 +39,14 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
     Compressed="yes"
     Language="1033">
     <MajorUpgrade
+      Schedule="afterInstallExecute"
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of Circle is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="circle.ico" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="circle.ico" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/circle-platforms/circle" />
 
     <ui:WixUI Id="WixUI_Minimal" />
@@ -71,18 +73,47 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenuShortcut">
+      <Directory Id="ApplicationProgramsFolder" Name="Circle">
+        <Component Id="StartMenuShortcut">
+          <Shortcut
+            Id="CircleShortcut"
+            Name="Circle"
+            Target="[INSTALLFOLDER]Circle.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="circle.ico"
+            IconIndex="0">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="com.qingshanfeihu.circle" />
+          </Shortcut>
+          <RemoveFolder
+            Id="RemoveApplicationProgramsFolder"
+            Directory="ApplicationProgramsFolder"
+            On="uninstall" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\qingshanfeihu\Circle"
+            Name="StartMenuShortcut"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut">
         <Shortcut
-          Id="CircleShortcut"
+          Id="CircleDesktopShortcut"
           Name="Circle"
           Target="[INSTALLFOLDER]Circle.exe"
-          WorkingDirectory="INSTALLFOLDER">
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="circle.ico"
+          IconIndex="0">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="com.qingshanfeihu.circle" />
         </Shortcut>
         <RegistryValue
           Root="HKCU"
           Key="Software\qingshanfeihu\Circle"
-          Name="StartMenuShortcut"
+          Name="DesktopShortcut"
           Type="integer"
           Value="1"
           KeyPath="yes" />
@@ -92,6 +123,7 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
     <Feature Id="Main" Title="Circle">
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**" />
       <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Package>
 </Wix>

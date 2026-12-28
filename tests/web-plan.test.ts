@@ -13,7 +13,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { projectDataDir } from '../src/paths.js';
 import { emptyUsage } from '../src/types.js';
 import { defaultSettings } from '../src/settings.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import type { Message } from '../src/types.js';
 import { networkError } from '../src/net.js';
 const reply = (
@@ -273,13 +273,15 @@ test("plan mode writes only the conversation's own plan file, in the data folder
     { message: reply('done', 'planned') },
   ]);
   // Headless and in manual mode: a call that asked could not run at all
-  const runtime = new AgentRuntime({
-    home,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setPlanMode(true);
   await runtime.harness.run('plan');
@@ -333,14 +335,16 @@ test('delete remains a forced headless approval, and leaving plan mode requires 
     },
     { message: reply('still-plan', 'still planning') },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    question: async () => JSON.stringify([[]]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async () => JSON.stringify([[]]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('delete');

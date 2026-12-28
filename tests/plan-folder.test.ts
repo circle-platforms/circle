@@ -10,7 +10,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { buildTools } from '../src/tools.js';
 import { emptyUsage, type ToolContext } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const context: ToolContext = {
   sessionId: 's',
@@ -123,13 +123,15 @@ test('a model that writes a document into the plan folder is told to write it in
       usage: emptyUsage(),
     },
   ]);
-  runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('auto');
   await runtime.harness.run('write the review');

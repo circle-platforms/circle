@@ -8,7 +8,7 @@ import { saveSecret } from '../src/secrets.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubTool } from './mcp-stub.js';
 
 const TOKEN = 'token-value-6e2b91';
@@ -60,17 +60,19 @@ async function setup(t: TestContext, hooks?: unknown) {
   const replies: Partial<ModelResponse>[] = [];
   const asked: ToolCall[] = [];
   const answers: ApprovalDecision[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel(replies),
-    userHome: join(root, 'user'),
-    approve: async (call) => {
-      asked.push(structuredClone(call));
-      return answers.shift() ?? 'reject';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel(replies),
+      userHome: join(root, 'user'),
+      approve: async (call) => {
+        asked.push(structuredClone(call));
+        return answers.shift() ?? 'reject';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.equal(runtime.mcp.status[0]?.error, '', runtime.mcp.describe());

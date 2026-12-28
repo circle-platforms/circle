@@ -13,7 +13,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { buildTools } from '../src/tools.js';
 import type { ToolContext } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function fixture(t: TestContext) {
   // Grants are keyed by the native canonical name the tools use. On a Windows
@@ -253,15 +253,17 @@ test('ScriptedModel external read/edit changes the exact file and records balanc
     },
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: scratch(t),
-    workspace: f.workspace,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    fileMutations: f.backend,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: scratch(t),
+      workspace: f.workspace,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      fileMutations: f.backend,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   f.setOwner(runtime.session.id);
   f.grant();
@@ -346,19 +348,21 @@ test('a real approval cannot retain an external grant revoked while the edit wai
     { message: { id: 'done', role: 'assistant', content: 'stopped' } },
   ]);
   let approvals = 0;
-  const runtime = new AgentRuntime({
-    home: scratch(t),
-    workspace: f.workspace,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    fileMutations: f.backend,
-    approve: async () => {
-      approvals++;
-      f.revoke();
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: scratch(t),
+      workspace: f.workspace,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      fileMutations: f.backend,
+      approve: async () => {
+        approvals++;
+        f.revoke();
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   f.setOwner(runtime.session.id);
   f.grant();

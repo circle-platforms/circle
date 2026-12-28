@@ -12,7 +12,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { SubagentNavigation } from '../src/tui/subagents.js';
 const user = (id: string, content = id): Message => ({
   id,
@@ -290,13 +290,15 @@ test('moving a bundle to another data directory restores offloaded output from r
 });
 test('runtime import preserves summary/subagent prices, sends the restored projection and never replays historical tools', async (t) => {
   const root = scratch(t);
-  const source = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'source'),
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const source = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'source'),
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => source.close());
   const usage = { input_tokens: 100, output_tokens: 10, cache_read_tokens: 0 };
   const cost = {
@@ -354,13 +356,15 @@ test('runtime import preserves summary/subagent prices, sends the restored proje
   const before = source.stats();
   const text = source.exportSession();
   const model = new ScriptedModel([{ message: answer('next', 'continued') }]);
-  const target = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'target'),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const target = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'target'),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => target.close());
   await target.importSession(text);
   assert.equal(model.requests.length, 0);
@@ -374,13 +378,15 @@ test('runtime import preserves summary/subagent prices, sends the restored proje
 });
 test('version-two message exports still import as conversations without executing tools', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.importSession(
     toJsonl([user('input'), answer('answer')], {
@@ -453,13 +459,15 @@ test('a database failure halfway through graph import rolls back every created r
 });
 test('restored plan boundaries enforce the actual tool gate after import and restart', async (t) => {
   const root = scratch(t);
-  const source = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'source'),
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const source = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'source'),
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => source.close());
   source.setPlanMode(true);
   const text = source.exportSession();
@@ -481,13 +489,15 @@ test('restored plan boundaries enforce the actual tool gate after import and res
     { message: answer('done', 'still planning') },
   ]);
   const home = join(root, 'target');
-  const target = new AgentRuntime({
-    workspace: root,
-    home,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const target = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => target.close());
   await target.importSession(text);
   assert.equal(target.harness.planMode, true);
@@ -496,26 +506,30 @@ test('restored plan boundaries enforce the actual tool gate after import and res
   assert.equal(existsSync(join(root, 'blocked.txt')), false);
   const id = target.session.id;
   await target.close();
-  const reopened = new AgentRuntime({
-    workspace: root,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const reopened = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => reopened.close());
   assert.equal(reopened.harness.planMode, true);
   reopened.setPlanMode(false);
   await reopened.close();
-  const off = new AgentRuntime({
-    workspace: root,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const off = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => off.close());
   assert.equal(off.harness.planMode, false);
 });

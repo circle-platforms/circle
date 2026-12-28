@@ -13,7 +13,7 @@ import type {
   ModelRequest,
   ModelResponse,
 } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 function deferred<T = void>(): {
   promise: Promise<T>;
@@ -114,13 +114,15 @@ test('a message sent to a running subagent is in front of it at its next model r
     },
   };
   const settings = trustFolder(defaultSettings(), workspace);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('start the subagent and tell it');
   // A background child is a job: it carries on after the parent turn ends,
@@ -213,19 +215,21 @@ test('a message sent while a card is open waits behind it, and answers nothing',
       return response('parent-end', 'sent');
     },
   };
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-    approve: async () => {
-      approvals++;
-      cardOpen.resolve();
-      await release.promise;
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      approve: async () => {
+        approvals++;
+        cardOpen.resolve();
+        await release.promise;
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   let waitingOnCard = 0;
   let cardsAtSend = 0;
@@ -254,13 +258,15 @@ test('a message sent while a card is open waits behind it, and answers nothing',
 
 test('an id is not a permission: other hands, other jobs and other effects', async (t) => {
   const { home, workspace } = folders(t);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: trustFolder(defaultSettings(), workspace),
-    model: { model: 'none', complete: async () => response('x', 'unused') },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: trustFolder(defaultSettings(), workspace),
+      model: { model: 'none', complete: async () => response('x', 'unused') },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const mine: JobOwner = { sessionId: runtime.session.id, startedBy: 'model' };
   const job = {
@@ -391,13 +397,15 @@ test('what may not be sent is refused before anything is queued', async (t) => {
       return response('parent-end', 'sent what fits');
     },
   };
-  const app = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const app = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => app.close());
   await app.harness.run('start it and keep telling it');
   const said = (want: RegExp): string => {
@@ -477,13 +485,15 @@ test('a message that arrives late is still read before the subagent ends', async
     },
   };
   const childRequests: ModelRequest[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('start it');
   assert.match(sendSaid, /^Sent to/, sendSaid || 'nothing back');

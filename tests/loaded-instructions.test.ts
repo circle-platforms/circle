@@ -12,7 +12,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 function fixture(t: test.TestContext) {
   const base = realpathSync(scratch(t)),
     repo = join(base, 'repo'),
@@ -129,13 +129,15 @@ test('runtime catalog shows the files as they are until the first message, chang
       } as Message,
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: user,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: user,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const initial = runtime.loadedInstructions;
   // A runtime reads to the top of the file system: the test goes by what is in its own folder

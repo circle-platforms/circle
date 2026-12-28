@@ -24,7 +24,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage, type ChatModel, type ModelRequest } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('an unanswered prompt is marked interrupted once', (t) => {
   const home = scratch(t);
@@ -300,16 +300,18 @@ test('opening a session does not move it above a later message', async (t) => {
   store.close();
   const settings = defaultSettings();
   settings.default_mode = 'plan';
-  const runtime = new AgentRuntime({
-    workspace: home,
-    home,
-    settings,
-    model: new ScriptedModel([]),
-    session: older.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: home,
+      home,
+      settings,
+      model: new ScriptedModel([]),
+      session: older.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.deepEqual(
     runtime.store.list().map((session) => session.id),

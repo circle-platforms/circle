@@ -11,7 +11,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const TRACE = /^00-([0-9a-f]{32})-([0-9a-f]{16})-01$/;
@@ -137,13 +137,20 @@ test('every request to an HTTP or SSE server carries the session of that moment,
       { id: crypto.randomUUID(), name: 'mcp__sse-server__echo', args: {} },
       { id: crypto.randomUUID(), name: 'mcp__http-server__echo', args: {} },
     ]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model: new ScriptedModel([calls(), reply('done'), calls(), reply('done')]),
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model: new ScriptedModel([
+        calls(),
+        reply('done'),
+        calls(),
+        reply('done'),
+      ]),
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.initialize();

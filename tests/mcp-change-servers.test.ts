@@ -11,7 +11,7 @@ import {
   saveSettings,
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type McpStub } from './mcp-stub.js';
 
 const schema = { type: 'object', properties: {} };
@@ -32,13 +32,15 @@ async function runtimeWith(
   const settings = defaultSettings();
   settings.mcpServers = servers;
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   return { runtime, home };

@@ -11,6 +11,20 @@ import { chromium } from 'playwright';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import { testBrowserOptions } from './helpers/test-browser.ts';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { splitSideClass } from 'circle-design/components/split-pane';
+import { TREE_PARTS } from 'circle-design/components/tree-view';
+import { wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const drawerView = sel(DRAWER_PARTS.view);
+const drawerSplit = sel(DRAWER_PARTS.split);
+const drawerFile = sel(DRAWER_PARTS.file);
+const drawerFileIndex = sel(DRAWER_PARTS.fileIndex);
+const splitSideAlone = sel(splitSideClass({ alone: true }));
+const treeName = sel(TREE_PARTS.name);
+const treeDir = sel(TREE_PARTS.dir);
+const wbSel = sel(wbClass());
 
 const browserOptions = testBrowserOptions(chromium.executablePath());
 test(
@@ -56,7 +70,7 @@ test(
     // With no file open the tree is the whole drawer, and there is no title above it.
     assert.equal(
       await page
-        .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+        .locator(`[data-drawer-mode="files"] ${splitSideAlone}`)
         .count(),
       1,
     );
@@ -64,7 +78,7 @@ test(
     await filter.fill('connection');
     await index.getByRole('treeitem', { name: /connection.ts/ }).click();
     const editor = page.locator(
-      '[data-drawer-mode="files"] .ch-drawer-file .native-code-editor',
+      `[data-drawer-mode="files"] ${drawerFile} .native-code-editor`,
     );
     // The first document opens the lazy FileViewer and Monaco's 129 modules (~22 MB)
     // plus its worker: like page.goto, that first cold evaluation is setup (#185, #413).
@@ -77,7 +91,7 @@ test(
     // The file opens beside the tree, which keeps its filter.
     assert.equal(
       await page
-        .locator('[data-drawer-mode="files"] .ch-drawer-file-index')
+        .locator(`[data-drawer-mode="files"] ${drawerFileIndex}`)
         .count(),
       1,
     );
@@ -113,9 +127,9 @@ test(
     await page
       .getByRole('button', { name: 'all uncommitted', exact: true })
       .click();
-    await page.locator('.ch-drawer-view').waitFor();
-    const filled = await page.evaluate(() => {
-      const diff = document.querySelector('.ch-drawer-view');
+    await page.locator(drawerView).waitFor();
+    const filled = await page.evaluate((viewSel) => {
+      const diff = document.querySelector(viewSel);
       const drawer = document.querySelector('.work-drawer');
       const pre = diff?.querySelector('pre');
       if (!(diff instanceof HTMLElement) || !(drawer instanceof HTMLElement))
@@ -127,7 +141,7 @@ test(
         diffHeight: diffBox.height,
         maxHeight: pre ? getComputedStyle(pre).maxHeight : 'none',
       };
-    });
+    }, drawerView);
     assert.ok(filled, 'the changes diff is on screen');
     assert.ok(
       filled.gap < 32,
@@ -141,44 +155,47 @@ test(
     // The design library's split: the list over the difference in a drawer narrower than
     // 560 pixels, and beside it, as tall as it, in one as wide or wider.
     const split = () =>
-      page.evaluate(() => {
-        const list = document
-          .querySelector('.changes-list')!
-          .getBoundingClientRect();
-        const view = document
-          .querySelector('.ch-drawer-view')!
-          .getBoundingClientRect();
-        return {
-          mode: document
-            .querySelector('.ch-drawer-split')!
-            .parentElement!.getBoundingClientRect().width,
-          beside:
-            list.right <= view.left + 1 && Math.abs(list.top - view.top) < 1,
-          over: list.bottom <= view.top + 1,
-          width: list.width,
-          height: list.height,
-          viewHeight: view.height,
-        };
-      });
+      page.evaluate(
+        ({ viewSel, splitSel }) => {
+          const list = document
+            .querySelector('.changes-list')!
+            .getBoundingClientRect();
+          const view = document.querySelector(viewSel)!.getBoundingClientRect();
+          return {
+            mode: document
+              .querySelector(splitSel)!
+              .parentElement!.getBoundingClientRect().width,
+            beside:
+              list.right <= view.left + 1 && Math.abs(list.top - view.top) < 1,
+            over: list.bottom <= view.top + 1,
+            width: list.width,
+            height: list.height,
+            viewHeight: view.height,
+          };
+        },
+        { viewSel: drawerView, splitSel: drawerSplit },
+      );
     const stacked = await split();
     assert.ok(stacked.mode < 560, `the drawer opens ${stacked.mode}px wide`);
     assert.equal(stacked.over, true, 'a narrow drawer has the list over it');
     // A changed file's folder after its name (the library's tree dir) is in the row's own
     // type, as the name is: the library sets no size of its own on it
-    const folders = await page.evaluate(() =>
-      [...document.querySelectorAll('.changes-row')].flatMap((row) => {
-        const name = row.querySelector('.ch-tree-name');
-        const folder = row.querySelector('.ch-tree-dir');
-        if (!name || !folder) return [];
-        const [a, b] = [getComputedStyle(name), getComputedStyle(folder)];
-        return [
-          {
-            folder: folder.textContent,
-            name: `${a.fontSize}/${a.lineHeight}`,
-            dir: `${b.fontSize}/${b.lineHeight}`,
-          },
-        ];
-      }),
+    const folders = await page.evaluate(
+      ({ nameSel, dirSel }) =>
+        [...document.querySelectorAll('.changes-row')].flatMap((row) => {
+          const name = row.querySelector(nameSel);
+          const folder = row.querySelector(dirSel);
+          if (!name || !folder) return [];
+          const [a, b] = [getComputedStyle(name), getComputedStyle(folder)];
+          return [
+            {
+              folder: folder.textContent,
+              name: `${a.fontSize}/${a.lineHeight}`,
+              dir: `${b.fontSize}/${b.lineHeight}`,
+            },
+          ];
+        }),
+      { nameSel: treeName, dirSel: treeDir },
     );
     assert.ok(folders.length > 0, 'a changed file is listed with its folder');
     for (const { folder, name, dir } of folders)
@@ -187,10 +204,10 @@ test(
     await handle.focus();
     await page.keyboard.press('End');
     await page.waitForFunction(
-      () =>
-        document
-          .querySelector('.ch-drawer-split')!
-          .parentElement!.getBoundingClientRect().width >= 560,
+      (splitSel) =>
+        document.querySelector(splitSel)!.parentElement!.getBoundingClientRect()
+          .width >= 560,
+      drawerSplit,
     );
     const beside = await split();
     assert.equal(beside.beside, true, `the list beside it at ${beside.mode}px`);
@@ -204,18 +221,16 @@ test(
     );
     // Only the split turns: the mode's bar stays over it in whatever container holds the
     // mode, as the library's window frame (ch-wb) is one
-    const barOver = await page.evaluate(() => {
+    const barOver = await page.evaluate((splitSel) => {
       const drawer = document.querySelector<HTMLElement>('.work-drawer')!;
       drawer.style.containerType = 'inline-size';
       const bar = document
         .querySelector('[data-drawer-mode="changes"] > header')!
         .getBoundingClientRect();
-      const split = document
-        .querySelector('.ch-drawer-split')!
-        .getBoundingClientRect();
+      const split = document.querySelector(splitSel)!.getBoundingClientRect();
       drawer.style.containerType = '';
       return bar.bottom <= split.top + 1 && bar.width > split.width - 1;
-    });
+    }, drawerSplit);
     assert.equal(barOver, true, 'the bar stays over the list and difference');
     await page.keyboard.press('Home');
     await page.setViewportSize({ width: 1520, height: 980 });
@@ -267,9 +282,10 @@ test(
     }
     await page.setViewportSize({ width: 500, height: 720 });
     await page.waitForFunction(
-      () =>
-        document.querySelector<HTMLElement>('.ch-wb')?.dataset.inspectorMode ===
+      (rootSel) =>
+        document.querySelector<HTMLElement>(rootSel)?.dataset.inspectorMode ===
         'closed',
+      wbSel,
     );
     if (!(await page.locator('.work-drawer').isVisible()))
       await page

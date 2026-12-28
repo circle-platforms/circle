@@ -26,7 +26,7 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { saveSecret } from '../src/secrets.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const FIXTURE = resolve('tests/fixtures/mcp-server.ts');
@@ -75,12 +75,14 @@ test('an mcp_servers list moves into mcpServers once, the file as it was kept be
     'events',
     'socket',
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: loadSettings(home),
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: loadSettings(home),
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const saved = JSON.parse(readFileSync(path, 'utf8'));
@@ -307,16 +309,18 @@ test(".mcp.json servers wait for the person's approval in a session that can ask
   saveSettings(settings, home);
   const asked: Record<string, unknown>[] = [];
   let answer!: (reply: string) => void;
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-    question: (args) => {
-      asked.push(args);
-      return new Promise((resolve) => (answer = resolve));
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+      question: (args) => {
+        asked.push(args);
+        return new Promise((resolve) => (answer = resolve));
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   // Nothing is reached before the person answers
@@ -345,15 +349,17 @@ test(".mcp.json servers wait for the person's approval in a session that can ask
   assert.deepEqual(project.enabledMcpjsonServers, ['approved']);
   assert.deepEqual(project.disabledMcpjsonServers, ['refused']);
   // A new session in the project asks nothing again
-  const again = new AgentRuntime({
-    home,
-    workspace,
-    settings: loadSettings(home),
-    model: new ScriptedModel([]),
-    question: () => {
-      throw new Error('asked again');
-    },
-  });
+  const again = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: loadSettings(home),
+      model: new ScriptedModel([]),
+      question: () => {
+        throw new Error('asked again');
+      },
+    }),
+  );
   cleanup(t, () => again.close());
   await again.initialize();
   assert.ok(
@@ -372,14 +378,16 @@ test('a run that cannot ask connects the .mcp.json servers not declined', async 
     JSON.stringify({ mcpServers: { shared: { type: 'http', url: stub.url } } }),
   );
   const settings = trustFolder(defaultSettings(), workspace);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-    headless: true,
-    integrations: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+      headless: true,
+      integrations: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.ok(
@@ -459,12 +467,14 @@ test('saving a server for an extension writes it under its name in mcpServers', 
   const stub = await mcpStub(t, { tools: echo });
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const state = await runtime.saveMcpServer('docs', {
@@ -511,18 +521,20 @@ test("the question about a project's .mcp.json shows all that runs or is sent, a
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
   const asked: string[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-    question: async (args) => {
-      asked.push(
-        String((args.questions as { question: string }[])[0]!.question),
-      );
-      return 'null';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+      question: async (args) => {
+        asked.push(
+          String((args.questions as { question: string }[])[0]!.question),
+        );
+        return 'null';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await until(() => asked.length === 1);
@@ -559,16 +571,18 @@ test('.mcp.json servers wait on when the question is closed or left empty, and o
   // Closed as the desktop closes a card, closed as the terminal does, then answered with nothing chosen
   const replies = [JSON.stringify(['']), 'null', JSON.stringify([[]])];
   let asked = 0;
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-    question: async () => {
-      asked++;
-      return replies.shift()!;
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+      question: async () => {
+        asked++;
+        return replies.shift()!;
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const settled = () =>
     (runtime as unknown as { askingForServers?: Promise<void> })

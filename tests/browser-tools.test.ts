@@ -8,7 +8,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { saveSecret } from '../src/secrets.js';
-import { cleanup, scratch as made } from './helpers.js';
+import { cleanup, scratch as made, isolatedRuntimeOptions } from './helpers.js';
 
 const scratch = (t: test.TestContext) => made(t, 'circle-browser-tools-');
 
@@ -64,23 +64,25 @@ test('browser_upload takes paths as the file tools do, refuses credential files 
     { message: { id: '2', role: 'assistant', content: 'done' } },
   ]);
   let runtime!: AgentRuntime;
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port, {
-      confirm: async (_session, approval) => {
-        asked.push(approval);
-        return answers.shift()!;
-      },
-      files: (path) => {
-        const full = runtime.sandbox.resolvePath(path);
-        runtime.sandbox.checkCredentialPath(full);
-        return full;
-      },
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port, {
+        confirm: async (_session, approval) => {
+          asked.push(approval);
+          return answers.shift()!;
+        },
+        files: (path) => {
+          const full = runtime.sandbox.resolvePath(path);
+          runtime.sandbox.checkCredentialPath(full);
+          return full;
+        },
+      }),
     }),
-  });
+  );
   cleanup(t, () => runtime.close());
   // auto mode answers the policy's questions, never this one
   runtime.policy.setYolo(runtime.session.id, true);
@@ -158,18 +160,20 @@ test('browser control is allowed site by site: the site goes to the card and the
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const asked: { name: string; site: unknown }[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port),
-    // The person allows each site for the session
-    approve: async (call) => {
-      asked.push({ name: call.name, site: call.args.site });
-      return 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port),
+      // The person allows each site for the session
+      approve: async (call) => {
+        asked.push({ name: call.name, site: call.args.site });
+        return 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('use the device');
   // Asked once for each site, never again on a site already allowed
@@ -261,24 +265,26 @@ test('a click that deletes on a page, or accepting a dialog that says so, asks e
     { message: { id: 'auto-done', role: 'assistant', content: 'done' } },
   ]);
   const asked: { id: string; deletes: unknown; choices: string }[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port),
-    // The person allows the site for the session, and allows each delete once: its card
-    // offers no "for this session"
-    approve: async (call) => {
-      const review = runtime.policy.review(call.name, call.args);
-      asked.push({
-        id: call.id,
-        deletes: call.args.deletes,
-        choices: review.verdict,
-      });
-      return review.verdict === 'ASK_FORCED' ? 'approve' : 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port),
+      // The person allows the site for the session, and allows each delete once: its card
+      // offers no "for this session"
+      approve: async (call) => {
+        const review = runtime.policy.review(call.name, call.args);
+        asked.push({
+          id: call.id,
+          deletes: call.args.deletes,
+          choices: review.verdict,
+        });
+        return review.verdict === 'ASK_FORCED' ? 'approve' : 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('remove vs3');
   assert.deepEqual(asked, [
@@ -358,19 +364,21 @@ test('a download the model starts is kept or discarded by the person, and the mo
     click('discarded'),
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port, {
-      confirm: async (_session, approval) => {
-        assert.equal(approval.kind, 'download');
-        return answers.shift()!;
-      },
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port, {
+        confirm: async (_session, approval) => {
+          assert.equal(approval.kind, 'download');
+          return answers.shift()!;
+        },
+      }),
+      approve: async () => 'always',
     }),
-    approve: async () => 'always',
-  });
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('export the configuration');
   const results = Object.fromEntries(
@@ -433,17 +441,19 @@ test("a sign-in's password is only ever a saved secret: the browser gets the val
     { message: { id: '2', role: 'assistant', content: 'done' } },
   ]);
   const cards: Record<string, unknown>[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port),
-    approve: async (call) => {
-      cards.push(structuredClone(call.args));
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port),
+      approve: async (call) => {
+        cards.push(structuredClone(call.args));
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('sign in to the device');
   const results = Object.fromEntries(
@@ -500,17 +510,19 @@ test('a navigation written with a variable is allowed for the site it goes to, n
   const settings = trustFolder(defaultSettings(), root);
   settings.variables = { BASE_URL: 'https://device.lan:8443' };
   const asked: unknown[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    extraTools: browserTools(port),
-    approve: async (call) => {
-      asked.push(call.args.site);
-      return 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      extraTools: browserTools(port),
+      approve: async (call) => {
+        asked.push(call.args.site);
+        return 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('open the device');
   assert.deepEqual(asked, ['https://device.lan:8443', 'https://other.example']);
@@ -545,13 +557,15 @@ test('a replay whose script clicks a control that deletes asks every time in man
     { navigate: 'https://device.lan/vs' },
     { click: { role: 'button', name: '添加' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model: new ScriptedModel([]),
-    extraTools: browserTools(port, { files: (path) => path }),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model: new ScriptedModel([]),
+      extraTools: browserTools(port, { files: (path) => path }),
+    }),
+  );
   cleanup(t, () => runtime.close());
   const replay = runtime.allTools.find(
     (tool) => tool.name === 'browser_replay',
@@ -668,13 +682,17 @@ test('coordinate confirmations are once only, cannot be model supplied, and reje
     { message: { id: 'c', role: 'assistant', content: 'done' } },
   ]);
   const decisions: ('always' | 'reject')[] = ['always', 'reject'];
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: browserTools(port, { confirm: async () => decisions.shift()! }),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: browserTools(port, {
+        confirm: async () => decisions.shift()!,
+      }),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('click fixture');

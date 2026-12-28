@@ -5,6 +5,17 @@ import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { confirmLinuxUpdate } from '../../desktop/test/helpers/native-update-confirm.mjs';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const dialogPage = sel(DIALOG_PARTS.page);
+const dialogIndex = sel(DIALOG_PARTS.index);
+const dialogIndexList = sel(DIALOG_PARTS.indexList);
+const dialogIndexGroup = sel(DIALOG_PARTS.indexGroup);
+const wbHead = sel(WB_PARTS.head);
+const wbSideLabel = sel(WB_PARTS.sideLabel);
+const wbBrandButton = sel(WB_PARTS.brandButton);
 
 // Settings, and the skills, MCP servers, extensions and the rest with them, are one
 // dialog over the window: a list of groups at the left, the chosen one at the right,
@@ -26,9 +37,9 @@ const settings = (page) => page.locator('.settings-dialog');
 // The window answers an address a moment after it changes, so these wait for it.
 const headingIs = (page, text) =>
   page.waitForFunction(
-    (text) =>
-      document.querySelector('.ch-dialog-page h1')?.textContent === text,
-    text,
+    ({ text, pageSel }) =>
+      document.querySelector(`${pageSel} h1`)?.textContent === text,
+    { text, pageSel: dialogPage },
   );
 // Another dialog over settings is ready once it has the keyboard; until then an esc may
 // reach the dialog under it first, which does not close while one is over it.
@@ -49,27 +60,30 @@ const takenFocus = (page, selector = '[role="dialog"]') =>
   );
 const currentIs = (page, text) =>
   page.waitForFunction(
-    (text) =>
-      document.querySelector('.ch-dialog-index [aria-current="page"]')
+    ({ text, indexSel }) =>
+      document.querySelector(`${indexSel} [aria-current="page"]`)
         ?.textContent === text,
-    text,
+    { text, indexSel: dialogIndex },
   );
 // A route change commits before the list's scroll effect runs. Measure only
 // after the requested section is selected and the list has brought it into view.
 const currentInView = (page, text) =>
-  page.waitForFunction((text) => {
-    const list = document.querySelector('.ch-dialog-index-list');
-    const current = list?.querySelector('[aria-current="page"]');
-    if (!current || current.textContent !== text) return false;
-    const a = list.getBoundingClientRect();
-    const b = current.getBoundingClientRect();
-    return (
-      b.left >= a.left - 1 &&
-      b.right <= a.right + 1 &&
-      b.top >= a.top - 1 &&
-      b.bottom <= a.bottom + 1
-    );
-  }, text);
+  page.waitForFunction(
+    ({ text, listSel }) => {
+      const list = document.querySelector(listSel);
+      const current = list?.querySelector('[aria-current="page"]');
+      if (!current || current.textContent !== text) return false;
+      const a = list.getBoundingClientRect();
+      const b = current.getBoundingClientRect();
+      return (
+        b.left >= a.left - 1 &&
+        b.right <= a.right + 1 &&
+        b.top >= a.top - 1 &&
+        b.bottom <= a.bottom + 1
+      );
+    },
+    { text, listSel: dialogIndexList },
+  );
 // What the list shows, group by group, and the heading of the page each opens.
 const GROUPS = [
   [
@@ -173,7 +187,7 @@ async function open(width, theme, language) {
   return { page, problems };
 }
 const labelsOf = (page) =>
-  page.locator('.ch-dialog-index-list button').allTextContents();
+  page.locator(`${dialogIndexList} button`).allTextContents();
 const stored = (page) =>
   page.evaluate(
     () =>
@@ -250,7 +264,7 @@ async function openFromSidebar(page) {
 }
 async function pick(page, label) {
   await page
-    .locator('.ch-dialog-index-list')
+    .locator(dialogIndexList)
     .getByRole('button', { name: label, exact: true })
     .click();
   // The list and the page change in one render, so the page is there once it says so.
@@ -383,7 +397,7 @@ try {
     // are in the sidebar and the dialog.
     assert.equal(
       await page
-        .locator('header.ch-wb-head')
+        .locator(`header${wbHead}`)
         .getByRole('button', { name: 'more' })
         .count(),
       0,
@@ -399,7 +413,7 @@ try {
     // The groups, under their headings, in order.
     assert.deepEqual(
       await page
-        .locator('.ch-dialog-index-group > .ch-wb-side-label')
+        .locator(`${dialogIndexGroup} > ${wbSideLabel}`)
         .allTextContents(),
       GROUPS.map(([group]) => group),
     );
@@ -465,7 +479,7 @@ try {
     );
     assert.equal(
       await page
-        .locator('.ch-dialog-page')
+        .locator(dialogPage)
         .getByText(/thinking depth|model/i)
         .count(),
       0,
@@ -509,7 +523,7 @@ try {
     // Models: the default model and thinking depth are here, with the connection.
     await pick(page, 'models & connection');
     const defaults = page
-      .locator('.ch-dialog-page section.settings-block')
+      .locator(`${dialogPage} section.settings-block`)
       .filter({
         has: page.getByRole('heading', {
           name: 'defaults for new sessions',
@@ -530,7 +544,7 @@ try {
       'the default model is named',
     );
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('button', { name: 'connection', exact: true })
       .waitFor();
     checks.push('the model, its depth and the connection are one group');
@@ -552,7 +566,7 @@ try {
     await credit.setChecked(false);
     assert.equal(
       await page
-        .locator('.ch-dialog-page')
+        .locator(dialogPage)
         .getByText(/^When enabled in a Git repository/)
         .isVisible(),
       true,
@@ -612,11 +626,11 @@ try {
     // details as well, so GitHub's link is the one that leads to its page.
     await pick(page, 'extensions');
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('button', { name: 'interface components', exact: true })
       .click();
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('link', { name: 'plugin details', exact: true })
       .and(page.locator('[href$="plugin=github"]'))
       .click();
@@ -627,7 +641,7 @@ try {
     await currentIs(page, 'extensions');
     assert.equal(await settings(page).count(), 1);
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('button', { name: 'back to plugins', exact: true })
       .click();
     await page.waitForFunction(() => location.hash === '#/page/extensions');
@@ -637,7 +651,7 @@ try {
     // Another dialog from a page opens over settings, and closes alone.
     await pick(page, 'mcp servers');
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('button', { name: 'add server', exact: true })
       .click();
     await overSettings(page, 'server configuration');
@@ -654,14 +668,14 @@ try {
     await pick(page, 'file access');
     assert.equal(
       await page
-        .locator('.ch-dialog-page')
+        .locator(dialogPage)
         .getByText(/Commands that reach a file indirectly are not blocked/)
         .isVisible(),
       true,
       'the name-based protection does not promise to block indirect commands',
     );
     await page
-      .locator('.ch-dialog-page')
+      .locator(dialogPage)
       .getByRole('button', { name: 'manage external file access', exact: true })
       .click();
     await overSettings(page, 'external file access');
@@ -752,7 +766,7 @@ try {
     });
     await settings(page).waitFor();
     await page
-      .locator('.ch-dialog-page .command-table')
+      .locator(`${dialogPage} .command-table`)
       .getByRole('button', { name: /^\/hotkeys/ })
       .click();
     await settings(page).waitFor({ state: 'detached' });
@@ -767,7 +781,7 @@ try {
     });
     await settings(page).waitFor();
     await page
-      .locator('.ch-dialog-page .command-table')
+      .locator(`${dialogPage} .command-table`)
       .getByRole('button', { name: /^\/themes/ })
       .click();
     await page.waitForFunction(() => location.hash === '#/page/appearance');
@@ -816,7 +830,7 @@ try {
     });
     await page.goto(base + '#/session/session1');
     await page.locator('.composer textarea').waitFor();
-    await page.locator('.sidebar-footer .ch-wb-brand-button').click();
+    await page.locator(`.sidebar-footer ${wbBrandButton}`).click();
     const underneath = page.getByRole('dialog', {
       name: 'frontend preview',
       exact: true,
@@ -889,7 +903,7 @@ try {
     // Wide, the list is a column under headings; narrow, one row to scroll along.
     assert.equal(
       await page
-        .locator('.ch-dialog-index-list')
+        .locator(dialogIndexList)
         .evaluate((node) => getComputedStyle(node).flexDirection),
       narrow ? 'row' : 'column',
     );
@@ -914,7 +928,7 @@ try {
         location.hash = '/page/' + id;
       }, id);
       await page.waitForFunction((id) => location.hash === '#/page/' + id, id);
-      await page.locator('.ch-dialog-page h1').first().waitFor();
+      await page.locator(`${dialogPage} h1`).first().waitFor();
       await currentIs(page, label);
       await currentInView(page, label);
       assert.equal(
@@ -924,8 +938,8 @@ try {
         true,
         `${id} fits at ${width}px`,
       );
-      const inView = await page.evaluate(() => {
-        const list = document.querySelector('.ch-dialog-index-list');
+      const inView = await page.evaluate((listSel) => {
+        const list = document.querySelector(listSel);
         const current = list.querySelector('[aria-current="page"]');
         const a = list.getBoundingClientRect();
         const b = current.getBoundingClientRect();
@@ -935,7 +949,7 @@ try {
           b.top >= a.top - 1 &&
           b.bottom <= a.bottom + 1
         );
-      });
+      }, dialogIndexList);
       assert.equal(inView, true, `${id} is in view in the list at ${width}px`);
       const box = await page.locator('.settings-dialog').boundingBox();
       assert.ok(

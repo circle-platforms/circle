@@ -16,7 +16,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubOptions, type StubTool } from './mcp-stub.js';
 
 const CHANGED = 'notifications/tools/list_changed';
@@ -46,13 +46,15 @@ async function world(t: TestContext, options: StubOptions, turns: number) {
   const model = new ScriptedModel(
     Array.from({ length: turns }, (_, i) => answer(`turn ${i}`)),
   );
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   const clock = { now: Date.UTC(2026, 10, 1) };
   runtime.mcp.now = () => clock.now;
@@ -213,13 +215,15 @@ test('a list given without ttlMs, as by a server of an earlier revision, is not 
   const settings = defaultSettings();
   settings.mcpServers = { hub: { url: stub.url, type: 'http' } };
   const model = new ScriptedModel([answer('one'), answer('two')]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace: root,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace: root,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   let now = Date.UTC(2026, 10, 1);
   runtime.mcp.now = () => now;

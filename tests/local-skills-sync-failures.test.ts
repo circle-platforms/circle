@@ -22,7 +22,13 @@ import {
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import type { ModelResponse } from '../src/types.js';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const TOKEN = 'synthetic-hub-token';
@@ -214,13 +220,15 @@ async function start(t: TestContext, mode: Mode, begin = true) {
   saveSettings(settings, home);
   const replies: Partial<ModelResponse>[] = [];
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const notices: string[] = [];
   runtime.bus.subscribe((event) => {

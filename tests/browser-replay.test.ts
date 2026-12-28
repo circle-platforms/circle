@@ -27,7 +27,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { saveSecret } from '../src/secrets.js';
 import type { Message, Tool, ToolContext } from '../src/types.js';
-import { cleanup, scratch as made } from './helpers.js';
+import { cleanup, scratch as made, isolatedRuntimeOptions } from './helpers.js';
 
 const scratch = (t: test.TestContext) => made(t, 'circle-browser-replay-');
 
@@ -1253,21 +1253,23 @@ test('in a conversation the model records its browser actions to a file, and ano
   });
   const cards: { name: string; args: Record<string, unknown> }[] = [];
   const conversation = (model: ScriptedModel) => {
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings,
-      model,
-      // As the desktop application and the terminal give them
-      extraTools: browserTools(
-        device,
-        runtimeBrowserOptions(() => runtime),
-      ),
-      approve: async (call) => {
-        cards.push({ name: call.name, args: structuredClone(call.args) });
-        return 'always';
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings,
+        model,
+        // As the desktop application and the terminal give them
+        extraTools: browserTools(
+          device,
+          runtimeBrowserOptions(() => runtime),
+        ),
+        approve: async (call) => {
+          cards.push({ name: call.name, args: structuredClone(call.args) });
+          return 'always';
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     return runtime;
   };

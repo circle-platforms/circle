@@ -15,7 +15,7 @@ import {
   type CircleSettings,
 } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const reply = (text: string) => ({
   message: {
@@ -66,13 +66,15 @@ async function firstSystem(
   change(settings);
   saveSettings(settings, home);
   const model = new ScriptedModel([reply('done')]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    headless,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      headless,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('commit this');
   return model.requests[0]!.system;

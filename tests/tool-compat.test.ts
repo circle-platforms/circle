@@ -13,7 +13,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { redact } from '../src/redact.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import type { Message, Tool } from '../src/types.js';
 test('read-only call aliases, field spellings and one-element string lists are repaired unambiguously', async (t) => {
   const root = scratch(t);
@@ -129,13 +129,15 @@ test('the real tool boundary rejects malformed and misspelled mutable calls befo
     { id: 'a3', role: 'assistant', content: 'fixed the request' },
   ];
   const model = new ScriptedModel(replies.map((message) => ({ message })));
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('test');
@@ -165,13 +167,15 @@ test('tool exceptions redact known credential shapes before model context and pe
     },
     { message: { id: 'done', role: 'assistant', content: 'recovered' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.tools.push({
     name: 'fails',
@@ -225,13 +229,15 @@ test('a value that does not match its pattern is told the field description and 
     },
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.tools.push({
     name: 'synthetic_get',

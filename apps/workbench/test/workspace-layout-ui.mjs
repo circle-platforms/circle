@@ -3,6 +3,18 @@ import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbHead = sel(WB_PARTS.head);
+const wbMain = sel(WB_PARTS.main);
+const wbDrawer = sel(WB_PARTS.drawer);
+const wbOverview = sel(WB_PARTS.overview);
+const splitRow = sel(SPLIT_PARTS.row);
+const splitHandle = sel(SPLIT_PARTS.handle);
+const wbNavFolded = sel(wbClass({ navFolded: true }));
 
 // The right-hand column: the overview pinned beside the conversation and the drawer's mode
 // beside the overview, the drawer's edge dragged, the overview stepping aside when the
@@ -48,40 +60,51 @@ try {
     await input.evaluate((el) => el.setSelectionRange(3, 11));
     const inputOwner = await input.elementHandle();
     const geometry = async () => {
-      return page.evaluate(() => {
-        const rect = (selector) => {
-          const node = document.querySelector(selector);
-          if (!node || !node.getClientRects().length) return null;
-          const box = node.getBoundingClientRect();
-          return { left: box.left, width: box.width, right: box.right };
-        };
-        // The handle's grip reaches past its line on both sides; what it takes of the row is
-        // its box less the margins it reaches out by.
-        const room = (selector) => {
-          const node = document.querySelector(selector);
-          const box = rect(selector);
-          if (!box) return null;
-          const style = getComputedStyle(node);
-          const start = parseFloat(style.marginLeft) || 0;
-          const end = parseFloat(style.marginRight) || 0;
-          return {
-            left: box.left - start,
-            width: box.width + start + end,
-            right: box.right + end,
+      return page.evaluate(
+        ({
+          wbSel,
+          wbHead,
+          wbMain,
+          wbDrawer,
+          wbOverview,
+          splitRow,
+          splitHandle,
+        }) => {
+          const rect = (selector) => {
+            const node = document.querySelector(selector);
+            if (!node || !node.getClientRects().length) return null;
+            const box = node.getBoundingClientRect();
+            return { left: box.left, width: box.width, right: box.right };
           };
-        };
-        // The top bar runs over the room beside the sidebar, which the conversation, the
-        // overview and the drawer share.
-        return {
-          mode: document.querySelector('.ch-wb').dataset.inspectorMode,
-          group: rect('.ch-wb-head'),
-          main: rect('.ch-wb-main'),
-          cluster: rect('.ch-wb-drawer'),
-          overview: rect('.ch-wb-overview'),
-          drawer: rect('.work-drawer'),
-          handle: room('.ch-wb-drawer > .ch-split-row > .ch-split-handle'),
-        };
-      });
+          // The handle's grip reaches past its line on both sides; what it takes of the row is
+          // its box less the margins it reaches out by.
+          const room = (selector) => {
+            const node = document.querySelector(selector);
+            const box = rect(selector);
+            if (!box) return null;
+            const style = getComputedStyle(node);
+            const start = parseFloat(style.marginLeft) || 0;
+            const end = parseFloat(style.marginRight) || 0;
+            return {
+              left: box.left - start,
+              width: box.width + start + end,
+              right: box.right + end,
+            };
+          };
+          // The top bar runs over the room beside the sidebar, which the conversation, the
+          // overview and the drawer share.
+          return {
+            mode: document.querySelector(wbSel).dataset.inspectorMode,
+            group: rect(wbHead),
+            main: rect(wbMain),
+            cluster: rect(wbDrawer),
+            overview: rect(wbOverview),
+            drawer: rect('.work-drawer'),
+            handle: room(`${wbDrawer} > ${splitRow} > ${splitHandle}`),
+          };
+        },
+        { wbSel, wbHead, wbMain, wbDrawer, wbOverview, splitRow, splitHandle },
+      );
     };
     // The layout settles over a frame or two: wait for what is asked, then look.
     const settled = async (what, check) => {
@@ -256,9 +279,10 @@ try {
     // The frame folds the right-hand column to a track with no room (is-drawer-folded).
     assert.equal(none.cluster?.width ?? 0, 0);
     await page.waitForFunction(
-      () =>
-        getComputedStyle(document.querySelector('.ch-wb-drawer')).visibility ===
+      (drawerSel) =>
+        getComputedStyle(document.querySelector(drawerSel)).visibility ===
         'hidden',
+      wbDrawer,
     );
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })
@@ -336,7 +360,7 @@ try {
         g.main.width >= MIN_CONVERSATION - 1,
     );
     assert.equal(
-      await page.locator('.ch-wb.is-nav-folded').count(),
+      await page.locator(wbNavFolded).count(),
       1,
       'the sidebar folded for the file',
     );
@@ -363,17 +387,18 @@ try {
         ),
     );
     assert.equal(
-      await page.locator('.ch-wb.is-nav-folded').count(),
+      await page.locator(wbNavFolded).count(),
       0,
       'a sidebar shown by hand is not folded again under the person',
     );
     await page.getByRole('button', { name: 'close file', exact: true }).click();
     await settled('the sidebar is back', (g) => g.group.width < 1100);
-    assert.equal(await page.locator('.ch-wb.is-nav-folded').count(), 0);
+    assert.equal(await page.locator(wbNavFolded).count(), 0);
     // A sidebar the person folded by hand stays as they left it, whatever the file does.
     await sidebarButton.click();
-    await page.waitForFunction(() =>
-      document.querySelector('.ch-wb.is-nav-folded'),
+    await page.waitForFunction(
+      (selector) => document.querySelector(selector),
+      wbNavFolded,
     );
     await input.focus();
     await page.keyboard.press('ControlOrMeta+p');
@@ -383,13 +408,14 @@ try {
     await page.getByRole('button', { name: 'close file', exact: true }).click();
     await settled('the file closed', (g) => !g.drawer || g.drawer.width < 700);
     assert.equal(
-      await page.locator('.ch-wb.is-nav-folded').count(),
+      await page.locator(wbNavFolded).count(),
       1,
       'a sidebar folded by hand is not unfolded for the person',
     );
     await sidebarButton.click();
     await page.waitForFunction(
-      () => !document.querySelector('.ch-wb.is-nav-folded'),
+      (selector) => !document.querySelector(selector),
+      wbNavFolded,
     );
 
     // A narrow window: each lies over the conversation, one at a time.
@@ -497,7 +523,7 @@ try {
     );
     assert.ok(narrowFile.drawer.right <= 901);
     assert.equal(
-      await page.locator('.ch-wb.is-nav-folded').count(),
+      await page.locator(wbNavFolded).count(),
       1,
       'the sidebar folded for the file in a narrow window',
     );
@@ -506,7 +532,7 @@ try {
       'the sidebar back beside the narrow workspace',
       (g) => g.group.width < 700,
     );
-    assert.equal(await page.locator('.ch-wb.is-nav-folded').count(), 0);
+    assert.equal(await page.locator(wbNavFolded).count(), 0);
     await page.setViewportSize({ width: 1680, height: 950 });
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })

@@ -10,6 +10,15 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { settledLayout } from './helpers/settled-layout.mjs';
+import { BROWSER_PARTS } from 'circle-design/components/browser';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbFull = sel(wbClass({ full: true }));
+const wbDrawer = sel(WB_PARTS.drawer);
+const browserPage = sel(BROWSER_PARTS.page);
+const browserStill = sel(BROWSER_PARTS.still);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_BROWSER_CHROME_EVIDENCE ||
@@ -227,12 +236,10 @@ try {
   const pageCalls = async () =>
     without(without(await calls(), 'keys'), 'snapshot');
   const viewportRect = () =>
-    page.evaluate(() => {
-      const r = document
-        .querySelector('.ch-browser-page')
-        .getBoundingClientRect();
+    page.evaluate((pageSel) => {
+      const r = document.querySelector(pageSel).getBoundingClientRect();
       return [r.x, r.y, r.width, r.height];
-    });
+    }, browserPage);
   const openBrowser = async (language = 'en') => {
     const toggle = page.getByRole('button', {
       name: language === 'en' ? 'browser panel' : '浏览器 面板',
@@ -243,7 +250,7 @@ try {
     await page.locator('.native-browser .browser-tab').first().waitFor();
   };
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.ch-wb').waitFor();
+  await page.locator(wbSel).waitFor();
   await openBrowser();
   const address = page.getByRole('textbox', {
     name: 'browser address',
@@ -298,26 +305,24 @@ try {
   // In a narrow window the drawer opens over the conversation, at the page's last place or
   // another with the same size: the page is placed in the box it has there.
   await page.setViewportSize({ width: 900, height: 820 });
-  await page.locator(".ch-wb[data-inspector-mode='closed']").waitFor({
+  await page.locator(`${wbSel}[data-inspector-mode='closed']`).waitFor({
     state: 'attached',
   });
   await openBrowser();
-  await page.locator(".ch-wb[data-inspector-mode='overlay']").waitFor({
+  await page.locator(`${wbSel}[data-inspector-mode='overlay']`).waitFor({
     state: 'attached',
   });
   await settledLayout(page);
   await page.waitForFunction(
-    () => {
-      const r = document
-        .querySelector('.ch-browser-page')
-        .getBoundingClientRect();
+    (pageSel) => {
+      const r = document.querySelector(pageSel).getBoundingClientRect();
       const last = window.__browser.rects.at(-1);
       return (
         window.__browser.placements.at(-1) === true &&
         JSON.stringify(last) === JSON.stringify([r.x, r.y, r.width, r.height])
       );
     },
-    null,
+    browserPage,
     { timeout: 3000, polling: 100 },
   );
   const over = await viewportRect();
@@ -325,7 +330,7 @@ try {
   await page.setViewportSize({ width: 1400, height: 820 });
   await page
     .locator(
-      ".ch-wb[data-inspector-mode='closed'], .ch-wb[data-inspector-mode='split']",
+      `${wbSel}[data-inspector-mode='closed'], ${wbSel}[data-inspector-mode='split']`,
     )
     .first()
     .waitFor({ state: 'attached' });
@@ -514,7 +519,7 @@ try {
     ),
     'the page is pictured before the menu covers it',
   );
-  await page.locator('.ch-browser-page > .ch-browser-still').waitFor();
+  await page.locator(`${browserPage} > ${browserStill}`).waitFor();
   assert.deepEqual(await viewportRect(), before);
   await page.screenshot({ path: out + '/menu-en-light-1400.png' });
   await menu.getByRole('menuitem', { name: 'zoom in', exact: true }).click();
@@ -523,7 +528,7 @@ try {
   await page.keyboard.press('Escape');
   await menu.waitFor({ state: 'hidden' });
   await page
-    .locator('.ch-browser-page > .ch-browser-still')
+    .locator(`${browserPage} > ${browserStill}`)
     .waitFor({ state: 'detached' });
   // The zoom shows in the address bar while it is not 100%, as in Chrome
   const indicator = page.getByRole('button', {
@@ -956,9 +961,7 @@ try {
         );
         if (mode === 'full') {
           await wholeButton.click();
-          await page
-            .locator('.ch-wb.is-full .ch-wb-drawer .native-browser')
-            .waitFor();
+          await page.locator(`${wbFull} ${wbDrawer} .native-browser`).waitFor();
         }
         await settledLayout(page);
         const panel = await page.locator('.inspector').boundingBox();
@@ -1056,7 +1059,7 @@ try {
           });
           assert.equal(await exit.getAttribute('aria-pressed'), 'true');
           await exit.click();
-          await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
+          await page.locator(wbFull).waitFor({ state: 'detached' });
         }
         shots.push({ name, width: Math.round(panel.width) });
       }

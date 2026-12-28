@@ -23,7 +23,7 @@ import {
 import { renderScreen } from '../src/tui/render.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 function session(
   t: Parameters<typeof scratch>[0],
@@ -32,13 +32,15 @@ function session(
   const root = scratch(t);
   const settings = defaultSettings();
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

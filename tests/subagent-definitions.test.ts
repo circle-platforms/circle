@@ -24,7 +24,13 @@ import {
   type ModelResponse,
   type Tool,
 } from '../src/types.js';
-import { askedBy, cleanup, modelByAsker, scratch } from './helpers.js';
+import {
+  askedBy,
+  cleanup,
+  modelByAsker,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 // The keys of a subagent definition beyond its name, description, tools, model and effort
@@ -89,16 +95,18 @@ function runtimeFor(
     ceiling?: string;
   } = {},
 ) {
-  const runtime = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.userHome,
-    settings: options.settings ?? defaultSettings(),
-    model,
-    ...(options.approve ? { approve: options.approve } : {}),
-    ...(options.extraTools ? { extraTools: options.extraTools } : {}),
-    ...(options.ceiling ? { instructionCeiling: options.ceiling } : {}),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.userHome,
+      settings: options.settings ?? defaultSettings(),
+      model,
+      ...(options.approve ? { approve: options.approve } : {}),
+      ...(options.extraTools ? { extraTools: options.extraTools } : {}),
+      ...(options.ceiling ? { instructionCeiling: options.ceiling } : {}),
+    }),
+  );
   cleanup(t, () => runtime.close());
   return runtime;
 }
@@ -1102,20 +1110,22 @@ test('a skill loaded before a resume reaches only sessionPrompt: true subagents 
     );
   }
   agent(join(paths.home, 'agents'), 'optin', 'sessionPrompt: true\n');
-  const before = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.userHome,
-    settings: defaultSettings(),
-    model: modelByAsker({
-      go: [
-        reply('', [
-          { id: 'load-early', name: 'skill', args: { name: 'early' } },
-        ]),
-        reply('loaded'),
-      ],
+  const before = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.userHome,
+      settings: defaultSettings(),
+      model: modelByAsker({
+        go: [
+          reply('', [
+            { id: 'load-early', name: 'skill', args: { name: 'early' } },
+          ]),
+          reply('loaded'),
+        ],
+      }),
     }),
-  });
+  );
   await before.harness.run('go');
   const earlier = before.session.id;
   await before.close();

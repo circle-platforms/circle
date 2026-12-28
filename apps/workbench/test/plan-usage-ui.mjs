@@ -5,6 +5,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { MENU_PARTS } from 'circle-design/components/dropdown-menu';
+import { USAGE_PARTS } from 'circle-design/components/plan-usage';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const usageRow = sel(USAGE_PARTS.row);
+const wbModes = sel(WB_PARTS.modes);
+const wbOverview = sel(WB_PARTS.overview);
 
 // How much of a plan is used, in the overview's card: its states, folded and unfolded, and /usage,
 // which opens the overview on it. Then the connection form of a provider that asks for a key alone,
@@ -73,7 +81,7 @@ try {
       return {
         card,
         head: card.locator('h3 button'),
-        rows: card.locator('.ch-usage-row'),
+        rows: card.locator(usageRow),
         summary: card.locator('.overview-summary'),
         context: page.locator('section[aria-labelledby="overview-context"]'),
         say: async (text) => {
@@ -150,11 +158,11 @@ try {
       assert.equal(await head.getAttribute('aria-expanded'), 'true');
       assert.equal(await summary.innerText(), 'OpenCode Go');
       assert.deepEqual(
-        await rows.locator('.ch-usage-name').allInnerTexts(),
+        await rows.locator(sel(USAGE_PARTS.name)).allInnerTexts(),
         w(['5 hours', 'week', 'month'], ['5 小时', '每周', '每月']),
       );
       assert.equal(
-        await rows.first().locator('.ch-usage-reset').innerText(),
+        await rows.first().locator(sel(USAGE_PARTS.reset)).innerText(),
         w('resets 23:25', '23:25 重置'),
       );
       await shot(page.locator('aside.overview'), 'overview');
@@ -194,7 +202,7 @@ try {
         read([34, 52, 26], { readAt: at(0, 0, 2), problem: 'http 503' }),
       );
       assert.equal(
-        await card.locator('.ch-usage-note').innerText(),
+        await card.locator(sel(USAGE_PARTS.note)).innerText(),
         w(
           'as of 00:02; nothing newer could be read',
           '00:02 读取，之后没有读到新的',
@@ -212,7 +220,7 @@ try {
       await shot(card, 'unavailable');
 
       // The overview was put away: /usage opens it
-      const button = page.locator('.ch-wb-modes > [data-mode="overview"]');
+      const button = page.locator(`${wbModes} > [data-mode="overview"]`);
       await usage(read([11, 4, 2]));
       await button.first().click();
       await page.locator('aside.overview').waitFor({ state: 'detached' });
@@ -289,7 +297,7 @@ try {
       await busy();
       await newer(lasting([95, 4, 2]));
       await button.first().click();
-      const first = rows.first().locator('.ch-usage-pct');
+      const first = rows.first().locator(sel(USAGE_PARTS.pct));
       assert.equal(await first.innerText(), '11%');
       await pass(30);
       assert.equal(await asked(), turn + 4);
@@ -334,7 +342,7 @@ try {
       assert.equal(await page.locator('aside.overview').count(), 0);
       await say('/usage');
       await rows.first().waitFor();
-      assert.equal(await page.locator('.ch-wb-overview.is-over').count(), 1);
+      assert.equal(await page.locator(`${wbOverview}.is-over`).count(), 1);
       assert.equal(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
@@ -564,7 +572,7 @@ try {
       await dialog.waitFor({ state: 'detached' });
       await say('/models');
       const settings = page.getByRole('dialog');
-      await settings.locator('.ch-usage-row').first().waitFor();
+      await settings.locator(usageRow).first().waitFor();
       assert.equal(
         await settings.getByText(w('input price', '输入价格')).count(),
         0,
@@ -608,7 +616,7 @@ try {
         'beam-contributor',
       ]);
       assert.deepEqual(await checked(), [false, true, true, true]);
-      await settings.locator('.ch-usage-row').first().scrollIntoViewIfNeeded();
+      await settings.locator(usageRow).first().scrollIntoViewIfNeeded();
       await shot(settings, 'models-page-usage');
       assert.deepEqual(errors, []);
       await page.close();
@@ -624,10 +632,16 @@ try {
       await parts(page).shot(menu, `picker-long-${width}`);
       const cut = (part) =>
         long.locator(part).evaluate((one) => one.scrollWidth > one.clientWidth);
-      assert.equal(await cut('.ch-menu-label'), false, 'the name is whole');
-      assert.equal(await cut('.ch-menu-desc'), false, 'the note is whole');
-      assert.equal(await cut('.ch-menu-meta'), true, 'the id is cut');
-      const { width: left } = await long.locator('.ch-menu-meta').boundingBox();
+      assert.equal(
+        await cut(sel(MENU_PARTS.label)),
+        false,
+        'the name is whole',
+      );
+      assert.equal(await cut(sel(MENU_PARTS.desc)), false, 'the note is whole');
+      assert.equal(await cut(sel(MENU_PARTS.meta)), true, 'the id is cut');
+      const { width: left } = await long
+        .locator(sel(MENU_PARTS.meta))
+        .boundingBox();
       assert.ok(left > 60, `${left} px of the id are left`);
       assert.equal(
         await menu.evaluate((one) => one.scrollWidth <= one.clientWidth),

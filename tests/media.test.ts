@@ -23,7 +23,7 @@ import {
   pruneMessages,
 } from '../src/middleware/tool_result_prune.js';
 import type { MediaAttachment, Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8xkAAAAASUVORK5CYII=',
@@ -165,13 +165,15 @@ for (const protocol of ['openai', 'anthropic'] as const) {
     writeFileSync(join(root, 'document.pdf'), pdf);
     writeFileSync(join(root, 'note.txt'), 'real text');
     writeFileSync(join(root, '.env'), 'PRIVATE_VALUE=should-not-be-attached');
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home,
-      settings,
-      model: new GatewayModel(settings, home),
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home,
+        settings,
+        model: new GatewayModel(settings, home),
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     assert.equal(
       (await runtime.harness.run('Inspect @picture.png and @.env')).answer,
@@ -223,23 +225,27 @@ for (const protocol of ['openai', 'anthropic'] as const) {
     const model = new ScriptedModel([
       { message: { id: 'after', role: 'assistant', content: 'restored' } },
     ]);
-    const reopened = new AgentRuntime({
-      workspace: root,
-      home,
-      settings,
-      sessionId,
-      model,
-      headless: true,
-    });
+    const reopened = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home,
+        settings,
+        sessionId,
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => reopened.close());
     assert.deepEqual(reopened.harness.messages, original);
-    const imported = new AgentRuntime({
-      workspace: root,
-      home: join(root, 'imported'),
-      settings,
-      model,
-      headless: true,
-    });
+    const imported = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: join(root, 'imported'),
+        settings,
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => imported.close());
     await imported.importSession(bundle);
     assert.deepEqual(imported.harness.messages, original);
@@ -332,26 +338,28 @@ test('failed tools discard emitted media rather than persist a success attachmen
     },
     { message: { id: 'done', role: 'assistant', content: 'failed safely' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    extraTools: [
-      {
-        name: 'inspect',
-        description: '',
-        effect: 'read',
-        parameters: { type: 'object', properties: {} },
-        run: async (_, context) => {
-          context.emitAttachments!([
-            makeAttachment(png, 'image/png', 'image.png'),
-          ]);
-          throw new Error('inspection failed');
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      extraTools: [
+        {
+          name: 'inspect',
+          description: '',
+          effect: 'read',
+          parameters: { type: 'object', properties: {} },
+          run: async (_, context) => {
+            context.emitAttachments!([
+              makeAttachment(png, 'image/png', 'image.png'),
+            ]);
+            throw new Error('inspection failed');
+          },
         },
-      },
-    ],
-  });
+      ],
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('inspect');
   const result = model.requests[1]!.messages.find(

@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
@@ -39,7 +41,7 @@ try {
           `${server.resolvedUrls.local[0]}test/skills-page-ui.html?language=${language}&theme=${theme}`,
         );
         await page.getByRole('heading', { name: 'demo-skill' }).waitFor();
-        const detail = page.locator('.ch-wb-catalog-detail');
+        const detail = page.locator(sel(WB_PARTS.catalogDetail));
         const notes = await detail.locator('.panel-note').allTextContents();
         const combined = notes.join('\n');
 
@@ -78,7 +80,7 @@ try {
 
         // S8: legacySkillPacks banner surfaces in both languages without breaking detail notes.
         const pageNotes = await page
-          .locator('section.ch-wb-page > [role="status"].panel-note')
+          .locator(`section${sel(WB_PARTS.page)} > [role="status"].panel-note`)
           .allTextContents();
         const legacyText = pageNotes.join('\n');
         assert.match(legacyText, /legacy-hub-pack/);

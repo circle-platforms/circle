@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
+import { sel } from './helpers/design.mjs';
+
+const splitSide = sel(SPLIT_PARTS.side);
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, watch: null, hmr: false },
@@ -27,7 +31,7 @@ try {
         'test/context-index-resize-ui.html?theme=' +
         theme,
     );
-    const index = page.locator('.ch-split-side'),
+    const index = page.locator(splitSide),
       separator = index.getByRole('separator');
     await separator.waitFor();
     const marker = await page.locator('[data-document-marker]').elementHandle(),
@@ -149,15 +153,17 @@ try {
       .click();
     assert.equal(Number(await separator.getAttribute('aria-valuenow')), ownerA);
     await page.setViewportSize({ width: 500, height: 800 });
-    await page.waitForFunction(() =>
-      document.querySelector('.ch-split-side')?.classList.contains('is-over'),
+    await page.waitForFunction(
+      (selector) =>
+        document.querySelector(selector)?.classList.contains('is-over'),
+      splitSide,
     );
     await page.evaluate(() => (document.documentElement.style.zoom = '2'));
-    await page.waitForFunction(() => {
-      const node = document.querySelector('.ch-split-side');
+    await page.waitForFunction((selector) => {
+      const node = document.querySelector(selector);
       const bounds = node.getBoundingClientRect();
       return bounds.left >= -1 && bounds.right <= innerWidth + 1;
-    });
+    }, splitSide);
     const bounds = await index.boundingBox();
     assert.ok(
       bounds.x >= -1 && bounds.x + bounds.width <= 501,

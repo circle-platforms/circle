@@ -10,7 +10,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelResponse } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubResult, type StubTool } from './mcp-stub.js';
 
 // The schema the server listed when Circle connected: a run, and no field beside it
@@ -197,13 +197,15 @@ test('the model reads the whole result in its next request, and no error', async
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ];
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.harness.run('start a run');

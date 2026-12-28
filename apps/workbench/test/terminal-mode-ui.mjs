@@ -1,3 +1,6 @@
+import { countClass } from 'circle-design/components/count';
+import { menuClass } from 'circle-design/components/dropdown-menu';
+import { sel } from './helpers/design.mjs';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
@@ -91,14 +94,14 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.ch-count')
+        .locator(sel(countClass()))
         .textContent(),
       '1',
     );
     assert.equal(
       await page
         .getByRole('button', { name: 'terminal panel', exact: true })
-        .locator('.ch-count')
+        .locator(sel(countClass()))
         .count(),
       0,
     );
@@ -593,7 +596,7 @@ try {
     await allTerminals.waitFor();
     await allTerminals.click();
     await page
-      .locator('.ch-menu.term-tabs-menu [role="menuitem"]')
+      .locator(`${sel(menuClass())}.term-tabs-menu [role="menuitem"]`)
       .filter({ hasText: zh ? /^终端 1$/ : /^terminal 1$/ })
       .click();
     await page
@@ -634,7 +637,7 @@ try {
     // and brings the new shell to the front.
     await allTerminals.click();
     await page
-      .locator('.ch-menu.term-tabs-menu [role="menuitem"]')
+      .locator(`${sel(menuClass())}.term-tabs-menu [role="menuitem"]`)
       .filter({ hasText: /rack-pdu/ })
       .click();
     await page

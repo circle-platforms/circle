@@ -2,6 +2,9 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { ROW_PARTS } from 'circle-design/components/list-row';
+import { wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 if (!process.env.CIRCLE_AGENT_SOURCE_WIDTH) {
   const { execFile } = await import('node:child_process');
   const { promisify } = await import('node:util');
@@ -67,7 +70,7 @@ try {
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(server.resolvedUrls.local[0] + '__source_return_seed');
   assert.equal(
-    await page.locator('.ch-wb').count(),
+    await page.locator(sel(wbClass())).count(),
     0,
     'seed writes before any App runtime mounts',
   );
@@ -224,7 +227,9 @@ try {
     await page
       .locator('.search-results button')
       .filter({
-        has: page.locator('.ch-row-title').getByText(title, { exact: true }),
+        has: page
+          .locator(sel(ROW_PARTS.title))
+          .getByText(title, { exact: true }),
       })
       .click();
     await page.waitForURL((url) => url.hash === `#/session/${id}`);

@@ -16,6 +16,7 @@ import {
   processGone,
   until,
   writtenPids,
+  isolatedRuntimeOptions,
 } from './helpers.js';
 import type { Message } from '../src/types.js';
 import { rpcMessage } from '../src/rpc_codec.js';
@@ -54,13 +55,15 @@ test('RPC reports queue, busy guards, persisted usage, model changes and exporte
   ]);
   const settings = defaultSettings();
   settings.auth.base_url = 'http://127.0.0.1:1/v1';
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
   cleanup(t, () => {
@@ -143,14 +146,16 @@ test('RPC reports queue, busy guards, persisted usage, model changes and exporte
   input.end();
   assert.equal(await runner, 0);
   await runtime.close();
-  const reopened = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const reopened = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => reopened.close());
   assert.deepEqual(reopened.stats().usage, {
     input_tokens: 12,
@@ -172,13 +177,15 @@ test('RPC message DTOs match frozen serialization samples without loading a fram
 
 test('RPC finishes when its input was already destroyed', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
   const closed = once(input, 'close');
@@ -216,13 +223,15 @@ test('destroying RPC input lets an active scripted turn finish and saves its res
       };
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
   const output: any[] = [];
@@ -251,13 +260,15 @@ test('destroying RPC input lets an active scripted turn finish and saves its res
 
 test('RPC list_jobs and jobId stop the real process before reporting the settled job', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   writeFileSync(
     join(root, 'job.cjs'),
@@ -341,13 +352,15 @@ test('closing RPC input waits for a model job and delivers its actual result in 
     { message: answer('started') },
     { message: answer('noticed') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   runtime.policy.setYolo(runtime.session.id, true);
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
@@ -415,13 +428,15 @@ test('a failed wake turn reports the model failure and preserves the notice for 
     },
     { message: answer('noticed at last') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   runtime.policy.setYolo(runtime.session.id, true);
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
@@ -489,13 +504,15 @@ async function waitingSession(t: TestContext, replies: number) {
       message: answer(`turn ${i + 1}`),
     })),
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
   const output: Record<string, unknown>[] = [];
@@ -778,13 +795,15 @@ test('RPC returns provider presets without contacting the endpoint', async (t) =
     model: 'qwen3.8-flash',
   };
   saveCredentials({ api_key: 'fake' }, root);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const reply = await requestModels(runtime);
   assert.equal(reply.success, true);
@@ -816,13 +835,15 @@ test('RPC keeps custom model discovery failures explicit', async (t) => {
     model: 'manual',
   };
   saveCredentials({ api_key: 'fake' }, root);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const reply = await requestModels(runtime);
   assert.equal(reply.success, false);

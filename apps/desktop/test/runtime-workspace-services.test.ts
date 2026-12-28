@@ -43,6 +43,20 @@ async function moveAside(folder: string) {
     }
   }
 }
+// On Windows creating a junction right after renaming a watched directory
+// aside can hit a transient EBUSY/EPERM until the handle finishes releasing.
+async function linkWorkspace(target: string, path: string) {
+  const type = process.platform === 'win32' ? 'junction' : 'dir';
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await symlink(target, path, type);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 50 || (code !== 'EBUSY' && code !== 'EPERM')) throw error;
+      await delay(100);
+    }
+  }
+}
 const assistant = (content: string, calls?: any[]) => ({
   id: randomUUID(),
   role: 'assistant' as const,
@@ -698,11 +712,7 @@ test('a replaced trusted root cannot redirect an existing session into another t
   assert.equal(initial.ok, true);
   const revision = (initial.data as any).revision;
   await moveAside(f.workspace);
-  await symlink(
-    other,
-    f.workspace,
-    process.platform === 'win32' ? 'junction' : 'dir',
-  );
+  await linkWorkspace(other, f.workspace);
   for (const [service, method, params] of [
     ['documents', 'read', { path: 'marker.txt' }],
     [

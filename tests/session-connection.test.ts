@@ -15,7 +15,7 @@ import {
   loadSettings,
   saveSettings,
 } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 async function gateway(
   t: Parameters<typeof scratch>[0],
@@ -77,15 +77,17 @@ test('refreshing a connection replaces every local session SDK; logout cannot re
   saveCredentials({ api_key: 'synthetic-old' }, home);
   const sessions = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: structuredClone(settings),
-        model: new ScriptedModel(),
-        headless: true,
-        modelOverride: 'one-run-model',
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: structuredClone(settings),
+          model: new ScriptedModel(),
+          headless: true,
+          modelOverride: 'one-run-model',
+        }),
+      ),
   );
   cleanup(t, () => sessions.close());
   const a = sessions.create(workspace),
@@ -152,13 +154,15 @@ test('connection refresh refuses an active turn without replacing its current se
       throw new Error('unreachable');
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const previous = runtime.options.settings;
   const running = runtime.harness.run('held').catch(() => {});
@@ -184,20 +188,24 @@ test('another process changing login or logout cannot send new credentials to a 
   settings.auth.model = 'old-model';
   saveSettings(settings, home);
   saveCredentials({ api_key: 'synthetic-old' }, home);
-  const a = new AgentRuntime({
-    workspace,
-    home,
-    settings: structuredClone(settings),
-    model: new ScriptedModel(),
-    headless: true,
-  });
-  const b = new AgentRuntime({
-    workspace,
-    home,
-    settings: structuredClone(settings),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const a = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: structuredClone(settings),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
+  const b = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: structuredClone(settings),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => a.close());
   cleanup(t, () => b.close());
   a.setModel('old-model');
@@ -228,12 +236,14 @@ test('another process changing login or logout cannot send new credentials to a 
   await external(false);
   assert.throws(
     () =>
-      new AgentRuntime({
-        workspace,
-        home,
-        settings: structuredClone(settings),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          settings: structuredClone(settings),
+          headless: true,
+        }),
+      ),
     /saved connection changed/,
   );
   assert.throws(
@@ -291,13 +301,15 @@ test('external logout lets the in-flight cached request finish but blocks and pr
   settings.auth.model = 'old-model';
   saveSettings(settings, home);
   saveCredentials({ api_key: 'synthetic-old' }, home);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setModel('old-model');
   const running = runtime.harness.run('first turn');
@@ -331,12 +343,14 @@ test('reconnecting uses the new protocol default and preserves an explicit sessi
   });
   saveCredentials({ api_key: 'fixture' }, home);
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace: scratch(t),
-    settings,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace: scratch(t),
+      settings,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const switchTo = (protocol: string) => {
     const next = structuredClone(runtime.options.settings);
@@ -381,13 +395,15 @@ test('switching models in both directions fits each request from the original sa
     }),
     env: { CIRCLE_NO_MODELS_REFRESH: '1' },
   });
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    headless: true,
-    catalog,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      headless: true,
+      catalog,
+    }),
+  );
   cleanup(t, () => runtime.close());
   for (const id of ['strict', 'other', 'strict']) {
     runtime.setModel(id);

@@ -28,7 +28,7 @@ import {
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
 import { folderProblem, startableFolder } from '../src/workspace_folder.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 // A session outlives its folder: it can be deleted, renamed, replaced by a file or closed to this user while the
 // conversation is open, and it can come back.
@@ -79,17 +79,19 @@ function open(
     steps[turn++]?.before?.();
     return complete(...args);
   };
-  const runtime = new AgentRuntime({
-    workspace: dirs.workspace,
-    home: dirs.home,
-    userHome: join(dirs.root, 'user'),
-    settings: trustFolder(
-      { ...defaultSettings(), mcpServers: {} },
-      dirs.workspace,
-    ),
-    model,
-    ...options,
-  } as RuntimeOptions);
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: dirs.workspace,
+      home: dirs.home,
+      userHome: join(dirs.root, 'user'),
+      settings: trustFolder(
+        { ...defaultSettings(), mcpServers: {} },
+        dirs.workspace,
+      ),
+      model,
+      ...options,
+    } as RuntimeOptions),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   return { runtime, model };

@@ -10,7 +10,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { Watch } from '../src/watch.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 /** `jobs` is what the model starts in each turn: a title, or nothing for a turn that only answers. */
 async function printRun(
@@ -37,13 +37,15 @@ async function printRun(
       };
     }),
   );
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime!.close());
   const stderr: string[] = [];
   const stdout: string[] = [];

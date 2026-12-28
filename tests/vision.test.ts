@@ -44,7 +44,7 @@ import {
 import { ScriptedModel } from '../src/testing.js';
 import type { CircleEvent } from '../src/events.js';
 import type { ModelResponse, Tool, ToolCall } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function png(width = 4, height = 3): Buffer {
   const image = new PNG({ width, height });
@@ -318,16 +318,20 @@ function visionRuntime(
   process.env.CIRCLE_VISION_BASE_URL = serverBase;
   process.env.CIRCLE_VISION_KEY = 'vision-secret';
   process.env.CIRCLE_VISION_MODEL = 'vlm-1';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: options.home ?? root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    ...(options.extraTools ? { extraTools: options.extraTools } : {}),
-    ...(options.fileMutations ? { fileMutations: options.fileMutations } : {}),
-    ...(options.screenshot ? { screenshot: options.screenshot } : {}),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: options.home ?? root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      ...(options.extraTools ? { extraTools: options.extraTools } : {}),
+      ...(options.fileMutations
+        ? { fileMutations: options.fileMutations }
+        : {}),
+      ...(options.screenshot ? { screenshot: options.screenshot } : {}),
+    }),
+  );
   cleanup(t, () => {
     delete process.env.CIRCLE_VISION_BASE_URL;
     delete process.env.CIRCLE_VISION_KEY;
@@ -347,13 +351,15 @@ test('a side vision model that was changed in the files is asked at its own addr
   };
   saveSettings(settings, home);
   saveCredentials({ vision_key: 'key-of-first' }, home);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home,
-    settings: structuredClone(settings),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home,
+      settings: structuredClone(settings),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const asked = (): VisionConnection | undefined =>
     (
@@ -658,14 +664,16 @@ test('with a side vision model, the screenshot tool takes the picture for a mode
   process.env.CIRCLE_VISION_BASE_URL = server.base;
   process.env.CIRCLE_VISION_KEY = 'vision-secret';
   process.env.CIRCLE_VISION_MODEL = 'vlm-1';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: { platform: 'darwin', env: {}, run: desktop },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: { platform: 'darwin', env: {}, run: desktop },
+    }),
+  );
   cleanup(t, () => {
     delete process.env.CIRCLE_VISION_BASE_URL;
     delete process.env.CIRCLE_VISION_KEY;
@@ -699,21 +707,23 @@ test('without a side vision model the screenshot tool still takes nothing, and i
     ]),
     { imageInput: false },
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: {
-      platform: 'darwin',
-      env: {},
-      run: async (_command, args) => {
-        calls.push(args);
-        return { code: 0, stdout: Buffer.alloc(0) };
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: {
+        platform: 'darwin',
+        env: {},
+        run: async (_command, args) => {
+          calls.push(args);
+          return { code: 0, stdout: Buffer.alloc(0) };
+        },
       },
-    },
-  });
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('look');
@@ -793,17 +803,19 @@ test('a model without vision can explicitly save a browser screenshot as a file'
     { imageInput: false },
   );
   let runtime!: AgentRuntime;
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    extraTools: browserTools(
-      port,
-      runtimeBrowserOptions(() => runtime),
-    ),
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      extraTools: browserTools(
+        port,
+        runtimeBrowserOptions(() => runtime),
+      ),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('save a browser screenshot');
@@ -855,14 +867,16 @@ test('save-only reports a missing browser image without inventing a file', async
     ]),
     { imageInput: false },
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    extraTools: browserTools(port, { screenshotTarget: () => target }),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      extraTools: browserTools(port, { screenshotTarget: () => target }),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('save a browser screenshot');
@@ -892,17 +906,19 @@ test('save-only is explicit for a model that can read images too', async (t) => 
     { imageInput: true },
   );
   let runtime!: AgentRuntime;
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    extraTools: browserTools(
-      port,
-      runtimeBrowserOptions(() => runtime),
-    ),
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      extraTools: browserTools(
+        port,
+        runtimeBrowserOptions(() => runtime),
+      ),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('save a browser screenshot');
@@ -927,13 +943,15 @@ test('a picture given with the prompt is saved under the run data and its path s
     new ScriptedModel([reply('done', [], 'ok'), reply('again', [], 'ok')]),
     { imageInput: false },
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const notices: unknown[] = [];
   runtime.bus.subscribe((event: CircleEvent) => {
@@ -1054,13 +1072,15 @@ test('an unknown model whose endpoint refuses pictures is marked text-only, and 
   saveCredentials({ api_key: 'main-key' }, root);
   const model = new GatewayModel(settings, root, 'mystery-model', {}, catalog);
   assert.equal(model.imageInput, undefined);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await assert.rejects(
     runtime.harness.run('what is in @shot.png'),
@@ -1108,13 +1128,15 @@ test('a 400 about something else keeps its own error and does not mark the model
   });
   saveCredentials({ api_key: 'main-key' }, root);
   const model = new GatewayModel(settings, root, 'mystery-model', {}, catalog);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await assert.rejects(
     runtime.harness.run('what is in @shot.png'),
@@ -1206,13 +1228,15 @@ for (const [kind, message] of [
     const catalog = new ModelCatalog(root, { data: slimCatalog({}), env: {} });
     saveCredentials({ api_key: 'main-key' }, root);
     const model = new GatewayModel(settings, root, 'served-vlm', {}, catalog);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings,
-      model,
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings,
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     for (const prompt of ['what is in @shot.png', 'and now @shot.png'])
       await assert.rejects(

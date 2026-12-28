@@ -10,7 +10,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { lastVisibleReply, WelcomeState } from '../src/tui/welcome_state.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 let made = 0;
 const message = (content: string, role: 'user' | 'assistant' = 'assistant') =>
@@ -31,15 +31,17 @@ function open(t: TestContext, turns: number) {
   }
   const root = scratch(t);
   const settings = trustFolder(defaultSettings(), root);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    userHome: root,
-    settings,
-    model: new ScriptedModel([]),
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      userHome: root,
+      settings,
+      model: new ScriptedModel([]),
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const { store } = runtime;
   for (let turn = 0; turn < turns; turn++)

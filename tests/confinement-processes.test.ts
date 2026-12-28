@@ -34,7 +34,7 @@ import {
   type ConfinementScene,
   type ProbeResult,
 } from './confinement-scene.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const need = confinementOrSkip();
 // The bot host does not run on Windows, and these tests make links and run programs of a POSIX shell
@@ -280,13 +280,15 @@ test(
         env: { TEST_SUPPLIED: 'given in the entry' },
       },
     };
-    const runtime = new AgentRuntime({
-      home: join(scene.root, 'circle-home'),
-      workspace: scene.mine,
-      settings,
-      model: new ScriptedModel([]),
-      confinement: scene.confinement,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home: join(scene.root, 'circle-home'),
+        workspace: scene.mine,
+        settings,
+        model: new ScriptedModel([]),
+        confinement: scene.confinement,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.initialize();
     assert.equal(runtime.mcp.status[0]?.error, '');
@@ -334,13 +336,15 @@ test(
     );
     const offered = async (confined: boolean) => {
       const model = new ScriptedModel([{ message: assistant('done') }]);
-      const runtime = new AgentRuntime({
-        home: join(scene.root, confined ? 'home-confined' : 'home-own'),
-        workspace: scene.mine,
-        settings: trustFolder(defaultSettings(), scene.mine),
-        model,
-        ...(confined ? { confinement: scene.confinement } : {}),
-      });
+      const runtime = new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          home: join(scene.root, confined ? 'home-confined' : 'home-own'),
+          workspace: scene.mine,
+          settings: trustFolder(defaultSettings(), scene.mine),
+          model,
+          ...(confined ? { confinement: scene.confinement } : {}),
+        }),
+      );
       cleanup(t, () => runtime.close());
       await runtime.harness.run('hello');
       return model.requests[0]!.tools.some((tool) => tool.name === 'planted');

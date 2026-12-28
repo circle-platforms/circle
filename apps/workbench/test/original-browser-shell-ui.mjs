@@ -10,6 +10,25 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { crc32, deflateSync } from 'node:zlib';
 import { settledLayout } from './helpers/settled-layout.mjs';
+import { BROWSER_PARTS } from 'circle-design/components/browser';
+import { FILE_PARTS } from 'circle-design/components/file-chip';
+import { iconBtnClass } from 'circle-design/components/icon-button';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
+import { tooltipClass } from 'circle-design/components/tooltip';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbDrawer = sel(WB_PARTS.drawer);
+const wbMain = sel(WB_PARTS.main);
+const wbNav = sel(WB_PARTS.nav);
+const wbHome = sel(WB_PARTS.home);
+const wbTitle = sel(WB_PARTS.title);
+const splitRow = sel(SPLIT_PARTS.row);
+const browserPage = sel(BROWSER_PARTS.page);
+const iconBtn = sel(iconBtnClass());
+const tooltipSel = sel(tooltipClass());
+const fileName = sel(FILE_PARTS.name);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_BROWSER_SHELL_EVIDENCE ||
@@ -184,7 +203,7 @@ try {
         for (const height of [684, 970]) {
           await page.setViewportSize({ width, height });
           await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-          await page.locator('.ch-wb').waitFor();
+          await page.locator(wbSel).waitFor();
           await page.evaluate(
             () =>
               new Promise((resolve) =>
@@ -208,14 +227,14 @@ try {
           // reading or opening the drawer.
           const narrow = width < 1050;
           await page.waitForFunction(
-            (narrow) =>
-              getComputedStyle(document.querySelector('.ch-wb-drawer'))
-                .position === (narrow ? 'absolute' : 'static'),
-            narrow,
+            ({ narrow, drawerSel }) =>
+              getComputedStyle(document.querySelector(drawerSel)).position ===
+              (narrow ? 'absolute' : 'static'),
+            { narrow, drawerSel: wbDrawer },
           );
           if (narrow && previousWidth >= 1050)
             await page
-              .locator(".ch-wb[data-inspector-mode='closed']")
+              .locator(`${wbSel}[data-inspector-mode='closed']`)
               .waitFor({ state: 'attached' });
           previousWidth = width;
           const browserPanel = page.getByRole('button', {
@@ -233,13 +252,13 @@ try {
           // Beside the conversation in a wide window, over it in a narrow one
           await page
             .locator(
-              `.ch-wb[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
+              `${wbSel}[data-inspector-mode='${narrow ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
           // What a narrow mode lies over is inert: out of reach of the keyboard and of the
           // accessibility tree (#692).
           assert.equal(
-            await page.locator('.ch-wb-main').evaluate((node) => node.inert),
+            await page.locator(wbMain).evaluate((node) => node.inert),
             narrow,
           );
           // Circle does not dock its own developer tools under the page.
@@ -248,7 +267,7 @@ try {
             sawClosedTools = true;
           }
           const iconSizes = await page
-            .locator('.native-browser .ch-icon-btn')
+            .locator(`.native-browser ${iconBtn}`)
             .evaluateAll((buttons) =>
               buttons
                 .filter((button) => button.getClientRects().length)
@@ -303,12 +322,12 @@ try {
             });
             await page.mouse.move(0, 0);
             await settledLayout(page);
-            const geometry = await page.evaluate(() => {
+            const geometry = await page.evaluate((pageSel) => {
               const selectors = [
                 '.inspector',
                 '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
-                '.ch-browser-page',
+                pageSel,
                 '.native-browser-frame',
                 '.browser-diagnostics',
               ];
@@ -328,7 +347,7 @@ try {
                   flex: s.flex,
                 };
               });
-            });
+            }, browserPage);
             assert.equal(
               await page.locator('html').getAttribute('data-theme'),
               theme,
@@ -399,7 +418,7 @@ try {
   // A column that folds is hidden in the same frame: the keyboard does not stay in it.
   await page.setViewportSize({ width: 1400, height: 800 });
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.ch-wb').waitFor();
+  await page.locator(wbSel).waitFor();
   await page.evaluate(async () =>
     (await import('/src/i18n/index.ts')).setLanguage('en'),
   );
@@ -418,7 +437,7 @@ try {
     if ((await overviewButton.getAttribute('aria-pressed')) !== 'true')
       await overviewButton.click();
     await page
-      .locator(".ch-wb[data-inspector-mode='split']")
+      .locator(`${wbSel}[data-inspector-mode='split']`)
       .waitFor({ state: 'attached' });
     for (const [button, column] of [
       [
@@ -426,9 +445,9 @@ try {
           name: 'show or hide the sidebar',
           exact: true,
         }),
-        '.ch-wb-nav',
+        wbNav,
       ],
-      [overviewButton, '.ch-wb-drawer'],
+      [overviewButton, wbDrawer],
     ]) {
       const shown = (name) => ({
         column: name,
@@ -441,15 +460,15 @@ try {
       );
       await button.evaluate((node) => node.click());
       const folded = await page.evaluate(
-        (name) => ({
+        ({ name, rootSel }) => ({
           visibility: getComputedStyle(document.querySelector(name)).visibility,
-          frame: document.querySelector('.ch-wb').className,
+          frame: document.querySelector(rootSel).className,
         }),
-        column,
+        { name: column, rootSel: wbSel },
       );
       assert.ok(
         folded.frame.includes(
-          column === '.ch-wb-nav' ? 'is-nav-folded' : 'is-drawer-folded',
+          column === wbNav ? 'is-nav-folded' : 'is-drawer-folded',
         ),
         `${column} folds: ${folded.frame}`,
       );
@@ -469,15 +488,14 @@ try {
   for (const width of [760, 290]) {
     await page.setViewportSize({ width, height: 684 });
     await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-    await page.locator('.ch-wb').waitFor();
+    await page.locator(wbSel).waitFor();
     await page.evaluate(async () =>
       (await import('/src/i18n/index.ts')).setLanguage('en'),
     );
-    const covered = () =>
-      page.locator('.ch-wb-main').evaluate((node) => node.inert);
+    const covered = () => page.locator(wbMain).evaluate((node) => node.inert);
     const mode = (state) =>
       page
-        .locator(`.ch-wb[data-inspector-mode='${state}']`)
+        .locator(`${wbSel}[data-inspector-mode='${state}']`)
         .waitFor({ state: 'attached' });
     const browserButton = page.getByRole('button', {
       name: 'browser panel',
@@ -493,7 +511,7 @@ try {
     });
     // Nor does one from the pictures above: the pointer rests where nothing has a tip
     await page.mouse.move(width / 2, 300);
-    await page.locator('.ch-tooltip').waitFor({ state: 'detached' });
+    await page.locator(tooltipSel).waitFor({ state: 'detached' });
     const draft = `draft under the browser at ${width}px`;
     await composer.fill(draft);
     await composer.focus();
@@ -502,8 +520,9 @@ try {
     await mode('overlay');
     assert.equal(await covered(), true);
     assert.equal(
-      await page.evaluate(() =>
-        document.activeElement?.matches('.ch-wb-drawer > .ch-split-row'),
+      await page.evaluate(
+        (selector) => document.activeElement?.matches(selector),
+        `${wbDrawer} > ${splitRow}`,
       ),
       true,
       `the focus moves over to the mode at ${width}px`,
@@ -512,20 +531,20 @@ try {
     // conversation beside it, and no sidebar at the app's least width (760) or under it.
     // It is there at once, not sliding in, so a page or a measurement is never part way.
     assert.deepEqual(
-      await page.evaluate(() => {
-        const drawer = document.querySelector('.ch-wb-drawer');
+      await page.evaluate((drawerSel) => {
+        const drawer = document.querySelector(drawerSel);
         const { left, right } = drawer.getBoundingClientRect();
         return { left, right, moving: drawer.getAnimations().length };
-      }),
+      }, wbDrawer),
       { left: 0, right: width, moving: 0 },
       `the mode covers the conversation as it opens at ${width}px`,
     );
     assert.equal(
-      await page.evaluate(() => {
-        const nav = document.querySelector('.ch-wb-nav');
+      await page.evaluate((navSel) => {
+        const nav = document.querySelector(navSel);
         const box = nav.getBoundingClientRect();
         return getComputedStyle(nav).visibility === 'visible' && box.width > 0;
-      }),
+      }, wbNav),
       false,
       `no sidebar at ${width}px`,
     );
@@ -543,10 +562,15 @@ try {
     let round = false;
     for (let step = 0; step < 120 && !round; step++) {
       await page.keyboard.press('Tab');
-      const where = await page.evaluate(() => ({
-        covered: !!document.activeElement?.closest('.ch-wb-main'),
-        address: !!document.activeElement?.matches('.browser-url-field input'),
-      }));
+      const where = await page.evaluate(
+        (mainSel) => ({
+          covered: !!document.activeElement?.closest(mainSel),
+          address: !!document.activeElement?.matches(
+            '.browser-url-field input',
+          ),
+        }),
+        wbMain,
+      );
       assert.equal(
         where.covered,
         false,
@@ -568,14 +592,14 @@ try {
     await page.evaluate(() => {
       location.hash = '/home';
     });
-    await page.locator('.ch-wb-home').waitFor();
+    await page.locator(wbHome).waitFor();
     await mode('closed');
     assert.equal(
       await covered(),
       false,
       `the home page is in reach at ${width}px`,
     );
-    const homeBox = page.locator('.ch-wb-home').getByRole('textbox', {
+    const homeBox = page.locator(wbHome).getByRole('textbox', {
       name: 'message',
       exact: true,
     });
@@ -586,7 +610,7 @@ try {
     await page.evaluate(() => {
       location.hash = '/session/session1';
     });
-    await page.locator('.ch-wb-home').waitFor({ state: 'detached' });
+    await page.locator(wbHome).waitFor({ state: 'detached' });
     await mode('overlay');
     assert.equal(await browserButton.getAttribute('aria-pressed'), 'true');
     await browserButton.click();
@@ -602,7 +626,7 @@ try {
     for (const theme of ['dark', 'light']) {
       await page.setViewportSize({ width: 1400, height: 684 });
       await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-      await page.locator('.ch-wb').waitFor();
+      await page.locator(wbSel).waitFor();
       await page.evaluate(
         async ({ language, theme }) => {
           (await import('/src/i18n/index.ts')).setLanguage(language);
@@ -624,10 +648,8 @@ try {
         language === 'en' ? 'Circle is operating' : 'Circle 正在操作';
       assert.equal(await frame.getAttribute('aria-label'), expected);
       assert.equal(await frame.getAttribute('title'), expected);
-      const ring = await frame.evaluate((node) => {
-        const view = document
-          .querySelector('.ch-browser-page')
-          .getBoundingClientRect();
+      const ring = await frame.evaluate((node, pageSel) => {
+        const view = document.querySelector(pageSel).getBoundingClientRect();
         const box = node.getBoundingClientRect();
         // The accent the theme gives, as the ring would paint it
         const probe = document.createElement('i');
@@ -644,7 +666,7 @@ try {
           accent,
           inset: view.top - box.top,
         };
-      });
+      }, browserPage);
       assert.equal(ring.driving, true);
       assert.equal(ring.border, '1px');
       assert.equal(ring.padding, '3px');
@@ -741,7 +763,7 @@ try {
   // What the message box shows
   const chips = () =>
     page
-      .locator('.composer .attachment-strip .file-chip .ch-file-name')
+      .locator(`.composer .attachment-strip .file-chip ${fileName}`)
       .allTextContents();
   const address = page.getByRole('textbox', {
     name: 'browser address',
@@ -779,7 +801,7 @@ try {
     .click();
   // The top bar and the browser render the same conversation
   await page
-    .locator('.ch-wb-title', { hasText: 'Review the request lifecycle' })
+    .locator(wbTitle, { hasText: 'Review the request lifecycle' })
     .waitFor();
   await openBrowser();
   await page.evaluate(() => window.__browserCaptureFixture.resolve(2, 12, 2));
@@ -846,7 +868,7 @@ try {
   // screenshot's coordinates are taken before Circle clicks.
   await page.setViewportSize({ width: 1400, height: 684 });
   await page.goto(server.resolvedUrls.local[0] + '#/session/session1');
-  await page.locator('.ch-wb').waitFor();
+  await page.locator(wbSel).waitFor();
   await page.evaluate(async () => {
     await (await import('/src/i18n/index.ts')).setLanguage('en');
     window.__browserCaptureFixture.drive(false);
@@ -855,13 +877,11 @@ try {
   await page.getByTestId('browser-frame').waitFor();
   await settledLayout(page);
   const pageBox = () =>
-    page.evaluate(() => {
+    page.evaluate((pageSel) => {
       const frame = document
         .querySelector('.native-browser-frame')
         .getBoundingClientRect();
-      const view = document
-        .querySelector('.ch-browser-page')
-        .getBoundingClientRect();
+      const view = document.querySelector(pageSel).getBoundingClientRect();
       const round = (value) => Math.round(value);
       return {
         x: round(view.x),
@@ -870,7 +890,7 @@ try {
         h: round(view.height),
         inset: round(view.x - frame.x),
       };
-    });
+    }, browserPage);
   const idlePage = await pageBox();
   assert.ok(idlePage.w > 50 && idlePage.h > 50, 'the page has a box');
   await page.evaluate(() => window.__browserCaptureFixture.drive(true));

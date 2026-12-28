@@ -20,7 +20,7 @@ import {
 } from '../src/settings.js';
 import { submitAnswer } from '../src/secret_prompt.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 async function startReloginHubStub(
   t: Parameters<typeof scratch>[0],
@@ -236,71 +236,73 @@ test('401 on MCP tool call keeps session, prefills username for password-only /h
   const openedUrls: string[] = [];
   let statusEvents = 0;
 
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    approve: async () => 'approve',
-    onMcpStatus: () => {
-      statusEvents++;
-    },
-    openUrl: async (url) => {
-      openedUrls.push(url);
-    },
-    secret: async (req) => {
-      secretQuestions.push(req.question);
-      const next = answers.shift();
-      assert.ok(
-        next !== undefined,
-        `unexpected secret question: ${req.question}`,
-      );
-      await submitAnswer(home, req.id, next);
-    },
-    model: new ScriptedModel([
-      // Turn 1: initial Hub call succeeds
-      {
-        message: {
-          id: 'm1',
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ id: 'tc1', name: 'mcp__Hub__echo_pack', args: {} }],
-        },
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      approve: async () => 'approve',
+      onMcpStatus: () => {
+        statusEvents++;
       },
-      { message: { id: 'm2', role: 'assistant', content: 'turn 1 done' } },
-      // Turn 2: Hub token revoked -> 401 -> surfaces clear re-login error cleanly without resetting session
-      {
-        message: {
-          id: 'm3',
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ id: 'tc2', name: 'mcp__Hub__echo_pack', args: {} }],
-        },
+      openUrl: async (url) => {
+        openedUrls.push(url);
       },
-      {
-        message: {
-          id: 'm4',
-          role: 'assistant',
-          content: 'turn 2 paused for login',
-        },
+      secret: async (req) => {
+        secretQuestions.push(req.question);
+        const next = answers.shift();
+        assert.ok(
+          next !== undefined,
+          `unexpected secret question: ${req.question}`,
+        );
+        await submitAnswer(home, req.id, next);
       },
-      // Turn 3: after password-only re-login, succeeds on the SAME session
-      {
-        message: {
-          id: 'm5',
-          role: 'assistant',
-          content: '',
-          tool_calls: [{ id: 'tc3', name: 'mcp__Hub__echo_pack', args: {} }],
+      model: new ScriptedModel([
+        // Turn 1: initial Hub call succeeds
+        {
+          message: {
+            id: 'm1',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'tc1', name: 'mcp__Hub__echo_pack', args: {} }],
+          },
         },
-      },
-      {
-        message: {
-          id: 'm6',
-          role: 'assistant',
-          content: 'turn 3 resumed cleanly',
+        { message: { id: 'm2', role: 'assistant', content: 'turn 1 done' } },
+        // Turn 2: Hub token revoked -> 401 -> surfaces clear re-login error cleanly without resetting session
+        {
+          message: {
+            id: 'm3',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'tc2', name: 'mcp__Hub__echo_pack', args: {} }],
+          },
         },
-      },
-    ]),
-  });
+        {
+          message: {
+            id: 'm4',
+            role: 'assistant',
+            content: 'turn 2 paused for login',
+          },
+        },
+        // Turn 3: after password-only re-login, succeeds on the SAME session
+        {
+          message: {
+            id: 'm5',
+            role: 'assistant',
+            content: '',
+            tool_calls: [{ id: 'tc3', name: 'mcp__Hub__echo_pack', args: {} }],
+          },
+        },
+        {
+          message: {
+            id: 'm6',
+            role: 'assistant',
+            content: 'turn 3 resumed cleanly',
+          },
+        },
+      ]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
 
@@ -408,23 +410,25 @@ test('SessionApp connect-time 401 prompts password-only SecretCard with prefille
     settings.extensions = { ...settings.extensions, hub: { enabled: true } };
     saveSettings(settings, home);
     const answers = ['alice', firstPassword];
-    const rt = new AgentRuntime({
-      home,
-      workspace,
-      settings,
-      model: new ScriptedModel([
-        {
-          message: {
-            id: 's1',
-            role: 'assistant',
-            content: 'remembered earlier turn',
+    const rt = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings,
+        model: new ScriptedModel([
+          {
+            message: {
+              id: 's1',
+              role: 'assistant',
+              content: 'remembered earlier turn',
+            },
           },
+        ]),
+        secret: async (req) => {
+          await submitAnswer(home, req.id, answers.shift()!);
         },
-      ]),
-      secret: async (req) => {
-        await submitAnswer(home, req.id, answers.shift()!);
-      },
-    });
+      }),
+    );
     await rt.initialize();
     await rt.extensions
       .commands()
@@ -751,21 +755,23 @@ test('browser OAuth 401 sets REAUTHORIZATION_REQUIRED in /mcp and /mcp reconnect
       { message: { id: 'm6', role: 'assistant', content: 'resumed ok' } },
     ]);
 
-    const runtime = new AgentRuntime({
-      workspace,
-      home,
-      settings,
-      model,
-      approve: async () => 'approve',
-      onMcpStatus: () => {
-        statusEvents++;
-      },
-      openUrl: async (target) => {
-        openedUrls.push(target);
-        if (!followBrowser) return;
-        await fetch(target, { redirect: 'follow' });
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace,
+        home,
+        settings,
+        model,
+        approve: async () => 'approve',
+        onMcpStatus: () => {
+          statusEvents++;
+        },
+        openUrl: async (target) => {
+          openedUrls.push(target);
+          if (!followBrowser) return;
+          await fetch(target, { redirect: 'follow' });
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.initialize();
     await runtime.extensions

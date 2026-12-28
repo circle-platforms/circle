@@ -17,7 +17,7 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 
 const digest = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -762,15 +762,17 @@ test('a fresh owner durably retires abandoned compaction without requesting a mo
   });
   f.store.close();
   const model = new ScriptedModel();
-  const runtime = new AgentRuntime({
-    workspace: f.root,
-    home: f.root,
-    session: f.session.id,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: f.root,
+      home: f.root,
+      session: f.session.id,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const stored = runtime.store.compactions.operations(f.session.id).at(-1)!;
   assert.equal(stored.snapshot.status, 'interrupted');

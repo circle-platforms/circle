@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
@@ -162,8 +163,9 @@ try {
             assert.equal(
               await page
                 .locator('.native-terminal')
-                .evaluate((element) =>
-                  element.classList.contains('ch-drawer-mode'),
+                .evaluate(
+                  (element, modeClass) => element.classList.contains(modeClass),
+                  DRAWER_PARTS.mode,
                 ),
               true,
               'the terminal fills the drawer as every mode does',

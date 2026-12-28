@@ -7,6 +7,10 @@ import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -47,7 +51,10 @@ try {
           ),
       );
     const sidebarState = () =>
-      page.evaluate(() => document.querySelector('.ch-wb')?.className ?? '');
+      page.evaluate(
+        (selector) => document.querySelector(selector)?.className ?? '',
+        wbSel,
+      );
 
     await page
       .getByRole('button', { name: 'terminal panel', exact: true })

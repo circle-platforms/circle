@@ -18,7 +18,7 @@ import {
 } from '../src/middleware/job_notice.js';
 import { ContextManager } from '../src/context_middleware.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 const reply = (
   id: string,
   content: string,
@@ -195,12 +195,14 @@ test('an approved extension returns immediately and its result enters the next a
     reply('continue', 'watch is running'),
     reply('notice', 'result processed'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('submit');
   assert.match(
@@ -406,12 +408,14 @@ test('a foreground child watch belongs to the visible conversation and is cleane
           ]);
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('start');
   const watch = runtime.jobs.get('j1')!;
