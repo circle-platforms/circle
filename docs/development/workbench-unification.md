@@ -161,6 +161,7 @@ The core path is `read_file` in [tools.ts](../../src/tools.ts) and `FileMutation
 
 Scope remains exact and conservative:
 
+- In auto mode `read_file` reads an existing regular text file without a grant (`FileAccess` `text`): `authorizeExternal` looks at the conversation's mode for each read, and `assertExternalSelectionPath` closes the same paths as to a grant. Search, media, MCP file parameters, workflow scripts and writes ask for `read` or `write` and get nothing from the mode.
 - Only an existing regular text file may be granted. A parent directory, sibling file, new file, symbolic/hard link, credential file or protected application-data path is not covered.
 - Native external directory and media reads are unsupported. A shell command, MCP server, editor workspace or external service does not inherit this capability.
 - A patch or undo batch cannot mix workspace and external-file transaction domains. Split the work explicitly; rejection occurs before that mixed batch writes files.

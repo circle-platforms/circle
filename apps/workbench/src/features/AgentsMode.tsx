@@ -4,12 +4,12 @@ import { Bot } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { useRuntime } from '../app/context';
 import { PaneEmpty } from '../components/common';
+import { Elapsed } from '../components/Elapsed';
 import { t } from '../i18n';
 import { agentActivityText, agentDot, isAgentActive } from '../model/activity';
-import { elapsedText } from '../model/elapsed';
 import { agentLabel, pendingFor, waitingText } from '../model/overview';
 import { currentSession } from '../model/state';
-import type { AgentRecord, DialogId, Interaction } from '../model/types';
+import type { AgentRecord, DialogId, Interaction, Job } from '../model/types';
 import { agentGroups, runJobOf } from '../model/workflows';
 import { AgentDetail } from './AgentDetail';
 import { revealIn } from './Conversation';
@@ -18,13 +18,13 @@ import { ModeButtons } from './mode-chrome';
 function Row({
   agent,
   selected,
-  elapsed,
+  job,
   asked,
   onSelect,
 }: {
   agent: AgentRecord;
   selected: boolean;
-  elapsed?: string;
+  job?: Job;
   asked?: Interaction;
   onSelect: () => void;
 }) {
@@ -62,9 +62,9 @@ function Row({
         </span>
         {detail && <small className={AGENTS_PARTS.detail}>{detail}</small>}
       </span>
-      {elapsed && (
+      {job?.elapsed && (
         <small className={`${AGENTS_PARTS.time} agent-row-time`}>
-          {elapsedText(elapsed)}
+          <Elapsed of={job} />
         </small>
       )}
     </button>
@@ -147,7 +147,7 @@ export function AgentsMode({
                 key={agent.id}
                 agent={agent}
                 selected={agent.id === selected?.id}
-                elapsed={jobOf(agent)?.elapsed}
+                job={jobOf(agent)}
                 asked={pendingFor(agent.id, snapshot.interactions)}
                 onSelect={() => {
                   picked.current = agent.id;

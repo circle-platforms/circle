@@ -729,11 +729,11 @@ test('a limit that is reached stops the turn, and the screen says which one and 
   made.state.usage.weekly = {
     status: 'rate-limited',
     percent: 100,
-    resetsAt: new Date(2027, 0, 5, 9, 0).toISOString(),
+    resetsAt: new Date(2099, 0, 5, 9, 0).toISOString(),
   };
   await app.submit('ping');
   await shown(app, 'the weekly limit of your OpenCode Go plan');
-  assert.match(app.state.notices.at(-1)!, /resets 2027-01-05 09:00/);
+  assert.match(app.state.notices.at(-1)!, /resets 2099-01-05 09:00/);
   assert.equal(made.calls().length, 1);
   // Each other refusal in its own words too, not as a rejected key
   made.state.limited = false;

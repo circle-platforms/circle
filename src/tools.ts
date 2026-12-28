@@ -269,12 +269,6 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       (notice ? `\n${notice}` : '')
     );
   };
-  // See authorizeFileRead: the rules MCP file parameters read by too
-  const authorizeRead = (
-    path: string,
-    context: ToolContext,
-  ): Promise<FileMutationTools | undefined> =>
-    authorizeFileRead(sandbox, mutations, path, context);
   // What these write stays on disk: a %NAME% there is text, never a variable's value.
   const FILE_WRITERS = new Set(['write_file', 'edit_file', 'apply_patch']);
   // These expand %NAME% themselves from the same saved values, so the harness must not
@@ -353,7 +347,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       );
       sandbox.checkCredentialPath(path);
       sandbox.checkFolder(path);
-      const native = await authorizeRead(path, context);
+      const native = await authorizeFileRead(
+        sandbox,
+        mutations,
+        path,
+        context,
+        'text',
+      );
       if (statSync(path).isDirectory()) {
         await authorizeSearch(sandbox, mutations, path, context);
         return readdirSync(path, { withFileTypes: true })
@@ -1283,7 +1283,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         if (!type) throw new Error('not a picture file');
         if (type === 'application/pdf')
           throw new Error('the vision model reads pictures, not PDFs');
-        await authorizeRead(path, context);
+        await authorizeFileRead(sandbox, mutations, path, context);
         if (!statSync(path).isFile()) throw new Error(`no such file: ${path}`);
         const described = await hooks.vision!(
           [path],

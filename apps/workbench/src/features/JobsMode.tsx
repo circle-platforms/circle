@@ -17,6 +17,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { useRuntime } from '../app/context';
 import {
@@ -30,13 +31,13 @@ import {
   StateDot,
 } from '../components/common';
 import { useCommandTerminal } from '../components/CommandTerminalNavigation';
+import { Elapsed } from '../components/Elapsed';
 import { t, tn } from '../i18n';
 import { agentActivityText } from '../model/activity';
 import { formatTokens } from '../model/format';
 import { jobDot, sessionJobs } from '../model/jobs';
 import { pendingFor, waitingText } from '../model/overview';
 import { currentSession } from '../model/state';
-import { elapsedText } from '../model/elapsed';
 import type {
   AgentRecord,
   DialogId,
@@ -135,7 +136,7 @@ export function JobsMode({
       name: string;
       detail: string;
       title?: string;
-      meta?: string;
+      meta?: ReactNode;
     },
   ) => {
     const current =
@@ -245,12 +246,15 @@ export function JobsMode({
               : agent.state === 'cached'
                 ? t('saved result')
                 : (agent.result ?? t('done'));
-    const meta = [
-      agent.elapsed ? elapsedText(agent.elapsed) : '',
-      agent.tokens ? formatTokens(agent.tokens) : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
+    const tokens = agent.tokens ? formatTokens(agent.tokens) : '';
+    const meta = agent.elapsed ? (
+      <>
+        <Elapsed of={agent} />
+        {tokens && ` · ${tokens}`}
+      </>
+    ) : (
+      tokens
+    );
     return row(job, {
       key: agent.index,
       agent: record,
@@ -481,7 +485,7 @@ export function JobsMode({
             <span className={`${JOBS_PARTS.name} jobs-title`}>{job.title}</span>
             <span className={`${JOBS_PARTS.time} jobs-time`}>
               {run ? `${run.done}/${run.total} · ` : ''}
-              {elapsedText(job.elapsed)}
+              <Elapsed of={job} />
             </span>
           </button>
           <span className={JOBS_PARTS.actions}>

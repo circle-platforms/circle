@@ -37,6 +37,7 @@ import {
   type ReactNode,
 } from 'react';
 import { useRuntime } from '../app/context';
+import { useElapsed } from '../components/Elapsed';
 import { FileIcon } from '../components/FileIcon';
 import { ICON_BUTTON } from '../components/ui';
 import { PendingOperations } from './PendingOperations';
@@ -47,7 +48,6 @@ import { copyText, desktopHost } from '../host';
 import { locale, t, tn } from '../i18n';
 import { agentActivityText, agentDot } from '../model/activity';
 import { contextUsage } from '../model/context-usage';
-import { elapsedText } from '../model/elapsed';
 import { useOwnerState } from '../model/owner-state';
 import { usePlanUsage } from '../model/plan-usage';
 import {
@@ -243,22 +243,22 @@ function Dot({ state }: { state: 'run' | 'wait' | 'fail' | 'done' | 'idle' }) {
 }
 
 /** The words a background job's row ends with: its time while it runs, then how it ended. */
-function jobEnd(job: Job): { word: string; title?: string } {
+function jobEnd(job: Job, took: string): { word: string; title?: string } {
   switch (job.state) {
     case 'waiting':
       return { word: t('waiting for you') };
     case 'stopping':
       return { word: t('stopping') };
     case 'running':
-      return { word: elapsedText(job.elapsed) || t('running') };
+      return { word: took || t('running') };
     case 'completed':
-      return { word: t('done'), title: elapsedText(job.elapsed) };
+      return { word: t('done'), title: took };
     case 'failed':
-      return { word: t('failed'), title: elapsedText(job.elapsed) };
+      return { word: t('failed'), title: took };
     case 'cancelled':
-      return { word: t('stopped'), title: elapsedText(job.elapsed) };
+      return { word: t('stopped'), title: took };
     case 'interrupted':
-      return { word: t('interrupted'), title: elapsedText(job.elapsed) };
+      return { word: t('interrupted'), title: took };
   }
 }
 
@@ -279,6 +279,11 @@ function EndText({
       {children}
     </span>
   );
+}
+
+function JobEnd({ job }: { job: Job }) {
+  const { word, title } = jobEnd(job, useElapsed(job));
+  return <EndText title={title}>{word}</EndText>;
 }
 
 function checksText(checks: PullRequestSummary['checks']) {
@@ -849,7 +854,6 @@ export function Overview({
           summary={runningJobs.length || undefined}
         >
           {jobRows.map((job) => {
-            const end = jobEnd(job);
             // A workflow's run: how many of its agents are done, and the phase it is in
             const run = jobRun(job, snapshot.workflows);
             return (
@@ -862,7 +866,7 @@ export function Overview({
                 end={
                   <>
                     <Dot state={jobDot(job)} />
-                    <EndText title={end.title}>{end.word}</EndText>
+                    <JobEnd job={job} />
                   </>
                 }
               >

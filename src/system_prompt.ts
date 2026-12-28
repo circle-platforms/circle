@@ -241,7 +241,7 @@ function environmentSection(
   return `<env>\n  Working directory: ${workspace}\n  Platform: ${platform()}\n  Today's date: ${new Date().toISOString().slice(0, 10)}\n  Is directory a git repo: ${currentBranch(workspace) ? 'yes' : 'no'}\n  Model: ${model}\n  Protocol: ${protocol}\n</env>`;
 }
 function outputFolderSection(folder: string): string {
-  return `Your file tools read only the working directory, Circle's own folders and files the user granted. Have a command write output you will read into ${folder}, not /tmp, and quote that path.`;
+  return `Your file tools read only the working directory, Circle's own folders and files the user granted; in auto mode read_file also reads text files elsewhere. Have a command write output you will read into ${folder}, not /tmp, and quote that path.`;
 }
 function variablesSection(
   given: Record<string, string> | undefined,

@@ -23,6 +23,7 @@ import {
 } from '../../../src/session_automation.js';
 import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
 import { goalAndLoops, meansGoal } from './goal-state.js';
+import { circleDataFolders } from './data-folders';
 import { DesktopKnowledge } from './knowledge-service';
 import { FileRewindJournal } from '../../../src/file_rewind.js';
 import { ExternalFileGrants } from './workspace/external-file-grants';
@@ -295,7 +296,7 @@ import {
 import { TASK_RESOURCES } from './workspace/task-store';
 import { createCollaborationTools } from './workspace/collaboration-tools';
 import type { TaskRecord } from './workspace/task-store';
-import type { FileMutations } from '../../../src/file_mutations.js';
+import type { FileAccess, FileMutations } from '../../../src/file_mutations.js';
 import { wrapModelCompletion } from '../../../src/model_wrapper.js';
 import type { RuntimeCredentialStore } from './runtime-private-channel';
 import {
@@ -2108,9 +2109,7 @@ export class RuntimeController {
       protectedRoots: [
         this.home,
         this.options.dataFolder ?? this.home,
-        join(homedir(), '.circle'),
-        join(homedir(), 'Library', 'Application Support', 'Circle'),
-        join(homedir(), 'Library', 'Application Support', 'Circle Beta'),
+        ...circleDataFolders(),
       ],
     }));
     // Project credential patterns can change while an approval is pending.
@@ -2199,11 +2198,24 @@ export class RuntimeController {
   private authorizeExternal(
     owner: AgentRuntime,
     path: string,
-    access: 'read' | 'write',
+    access: FileAccess,
   ) {
     const sessionId = owner.session.id;
-    if (this.externalOwner(sessionId, access) !== owner)
+    // Auto mode asks before no command, so read_file reads there what a command would
+    const open = access === 'text' && owner.mode === 'auto';
+    // A task of the task list is no conversation, and holds no grant
+    const task = open && [...this.taskRuntimes.values()].includes(owner);
+    if (
+      !task &&
+      this.externalOwner(sessionId, access === 'write' ? 'write' : 'read') !==
+        owner
+    )
       throw Error('external file belongs to another session runtime');
+    if (open) {
+      owner.sandbox.checkCredentialPath(path);
+      this.externalRegistry().checkPath(path);
+      return;
+    }
     const grantOwner = this.externalGrantOwners.get(sessionId);
     if (grantOwner && grantOwner !== owner)
       throw Error(
@@ -2212,10 +2224,14 @@ export class RuntimeController {
     owner.sandbox.checkCredentialPath(path);
     if (
       !grantOwner ||
-      !this.externalRegistry().allows(sessionId, path, access)
+      !this.externalRegistry().allows(
+        sessionId,
+        path,
+        access === 'write' ? 'write' : 'read',
+      )
     ) {
       // The model reads this too: it learns where a command's output can be read back
-      const folder = access === 'read' ? owner.commandOutputFolder() : '';
+      const folder = access === 'write' ? '' : owner.commandOutputFolder();
       throw Error(
         'file is outside this session workspace or lacks an exact-file grant; open a project folder as a workspace and start a session there, or grant one existing text file in settings → file access for this session' +
           (folder
@@ -2290,12 +2306,30 @@ export class RuntimeController {
           { signal },
         );
       },
-      read: async (path, signal) => {
+      read: async (path, signal, access) => {
         const where = place(path);
         if (where === 'external') {
           const owner = runtime();
-          this.authorizeExternal(owner, path, 'read');
-          return this.externalRegistry().read(owner.session.id, path, signal);
+          const registry = this.externalRegistry();
+          this.authorizeExternal(owner, path, access ?? 'read');
+          if (access !== 'text' || owner.mode !== 'auto')
+            return registry.read(owner.session.id, path, signal);
+          // An edit needs the version its grant gives. A file that was replaced since is read without the grant
+          if (registry.allows(owner.session.id, path))
+            try {
+              return await registry.read(owner.session.id, path, signal);
+            } catch {
+              signal.throwIfAborted();
+            }
+          const document = await registry
+            .ungranted(path)
+            .snapshot(basename(path), { signal });
+          return {
+            path,
+            content: document?.content ?? null,
+            revision: document?.revision ?? null,
+            mode: document?.mode,
+          };
         }
         // Nothing is in a deleted folder: a write there finds no file and makes the folder
         if (where === 'workspace' && this.canMakeFolder(workspace))
@@ -2312,13 +2346,19 @@ export class RuntimeController {
           mode: document?.mode,
         };
       },
-      // A file is granted within the limit of an edit, so one outside is read whole
       readLarge: async (path, signal, use) => {
         const where = place(path);
-        if (
-          where === 'external' ||
-          (where === 'workspace' && this.canMakeFolder(workspace))
-        )
+        if (where === 'external') {
+          const owner = runtime();
+          this.authorizeExternal(owner, path, 'text');
+          // A file is granted within the limit of an edit, so elsewhere than in auto mode one outside is read whole
+          return owner.mode === 'auto'
+            ? this.externalRegistry()
+                .ungranted(path)
+                .readLarge(basename(path), use, { signal })
+            : undefined;
+        }
+        if (where === 'workspace' && this.canMakeFolder(workspace))
           return undefined;
         const documents = documentsAt(where);
         return documents.readLarge(inDocuments(documents, path), use, {
@@ -3460,6 +3500,7 @@ export class RuntimeController {
                 ? ('cancelled' as const)
                 : ('failed' as const),
         elapsed: elapsed(job),
+        ...(job.status === 'running' ? { since: job.started } : {}),
         ...(job.ended ? { endedAt: job.ended } : {}),
         output: this.jobOutput(job, outputs, owner),
         outputPath: job.virtualPath,
@@ -3535,6 +3576,9 @@ export class RuntimeController {
                         ? undefined
                         : (agent.ended ?? agent.started),
                   } as BackgroundJob),
+                  ...(agent.state === 'running'
+                    ? { since: agent.started }
+                    : {}),
                 }
               : {}),
             ...(agent.ended ? { endedAt: agent.ended } : {}),

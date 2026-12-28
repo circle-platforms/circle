@@ -503,12 +503,12 @@ test('a limit that is reached names itself and its end and is not asked again; a
   service.state.busy = 2;
   assert.equal((await model().complete(request())).message.content, 'done');
   assert.equal(service.calls().length, 3);
-  const resetsAt = '2026-12-28T00:00:00.000Z';
+  const resetsAt = '2099-12-28T00:00:00.000Z';
   service.state.limited = true;
   service.state.usage.rolling = {
     status: 'rate-limited',
     percent: 100,
-    resetsAt: '2026-12-27T00:00:00.000Z',
+    resetsAt: '2099-12-27T00:00:00.000Z',
   };
   service.state.usage.weekly = {
     status: 'rate-limited',

@@ -29,7 +29,7 @@ test('what Circle says of OpenCode is not cut before the way out it names', () =
           status: 'rate-limited',
           percent: 100,
           reached: true,
-          resetsAt: '2027-01-20T10:00:00.000Z',
+          resetsAt: '2099-01-20T10:00:00.000Z',
         },
       ],
       plan,

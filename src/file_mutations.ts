@@ -24,6 +24,9 @@ export interface FileMutationRestore extends FileMutationChange {
   mode?: number;
 }
 
+/** What a call does with a file: `text` is read_file giving the model the text of one file, `read` any other read. */
+export type FileAccess = 'text' | 'read' | 'write';
+
 /** Optional native workspace backend. CLI file semantics stay unchanged without it. */
 export interface FileMutations {
   /** Host-owned exact-file authority. A tool approval must never create a grant.
@@ -33,10 +36,14 @@ export interface FileMutations {
   authorize?(
     path: string,
     sessionId: string,
-    access: 'read' | 'write',
+    access: FileAccess,
   ): void | Promise<void>;
-  /** A missing file returns null content and revision; denied paths must reject. */
-  read(path: string, signal: AbortSignal): Promise<FileMutationSnapshot>;
+  /** A missing file returns null content and revision; denied paths must reject. `text` is said by read_file alone. */
+  read(
+    path: string,
+    signal: AbortSignal,
+    access?: 'text',
+  ): Promise<FileMutationSnapshot>;
   /** Gives the text of a file that is too large for `read` piece by piece, under the same checks, and
    * what `use` made of it. Undefined, with `use` not called, for a file that `read` takes. A backend
    * without it refuses such a file. */
@@ -84,7 +91,7 @@ export class FileMutationTools {
   async authorize(
     path: string,
     context: ToolContext,
-    access: 'read' | 'write',
+    access: FileAccess,
   ): Promise<void> {
     context.signal.throwIfAborted();
     this.sandbox.checkCredentialPath(path);
@@ -104,8 +111,8 @@ export class FileMutationTools {
     context: ToolContext,
   ): Promise<FileMutationSnapshot> {
     context.signal.throwIfAborted();
-    await this.authorize(path, context, 'read');
-    const value = await this.backend.read(path, context.signal);
+    await this.authorize(path, context, 'text');
+    const value = await this.backend.read(path, context.signal, 'text');
     context.signal.throwIfAborted();
     if (value.content === null || value.revision === null)
       throw Error(`file does not exist: ${path}`);
@@ -123,7 +130,7 @@ export class FileMutationTools {
     use: (pieces: AsyncIterable<string>) => Promise<T>,
   ): Promise<{ value: T } | undefined> {
     context.signal.throwIfAborted();
-    await this.authorize(path, context, 'read');
+    await this.authorize(path, context, 'text');
     const large = await this.backend.readLarge?.(path, context.signal, use);
     context.signal.throwIfAborted();
     if (large) this.session(context).delete(path);

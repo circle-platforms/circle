@@ -235,6 +235,7 @@ test("a command's output written into the folder the prompt names is read back, 
     },
     async () =>
       assistant('read', 'read_file', { file_path: join(folder, 'run.log') }),
+    assistant('read-end'),
     async () => assistant('outside', 'read_file', { file_path: outside }),
     assistant('end'),
   ]);
@@ -246,19 +247,28 @@ test("a command's output written into the folder the prompt names is read back, 
     (await f.call('prompt', { text: 'run it and read the log' })).ok,
     true,
   );
-  await f.until(
-    () =>
-      f.model.requests.length >= 4 &&
-      f.controller.snapshot().sessions.find((s) => s.id === owner)?.state !==
-        'waiting',
+  const turn = (requests: number) =>
+    f.until(
+      () =>
+        f.model.requests.length >= requests &&
+        f.controller.snapshot().sessions.find((s) => s.id === owner)?.state ===
+          'idle',
+    );
+  await turn(3);
+  // In auto mode read_file reads there, so the refusal is seen in manual mode
+  assert.equal((await f.call('set-mode', { mode: 'manual' })).ok, true);
+  assert.equal(
+    (await f.call('prompt', { text: 'read the file outside' })).ok,
+    true,
   );
+  await turn(5);
   assert.ok(folder, f.model.requests[0]!.system);
   assert.match(
     await readFile(join(folder, 'run.log'), 'utf8'),
     /command output/,
   );
   // What the model got back: the log's text, then a refusal that says where output goes
-  const results = f.model.requests[3]!.messages.filter(
+  const results = f.model.requests[4]!.messages.filter(
     (m) => m.role === 'tool',
   );
   const read = results.find((m) => m.tool_call_id === 'read-call');
@@ -680,7 +690,7 @@ test('revoke and regrant cannot reuse a prior file-undo preview', async (t) => {
   assert.equal(await readFile(path, 'utf8'), 'after\n');
 });
 
-test('a conversation and its subagents read the files of an installed skill and write into the scratch folder of the run; what the person granted holds for both, and nothing else outside opens', async (t) => {
+test('a conversation and its subagents read the files of an installed skill and write into the scratch folder of the run; what the person granted and what auto mode opens holds for both, and nothing else outside opens', async (t) => {
   const places = { notes: '', script: '', granted: '', sibling: '', skill: '' };
   const f = await fixture(t, [
     async () => assistant('m1', 'read_file', { file_path: places.notes }),
@@ -730,10 +740,10 @@ test('a conversation and its subagents read the files of an installed skill and 
   await writeFile(places.notes, 'first line\nsecond line\n');
   await writeFile(places.granted, 'granted text\n');
   await writeFile(places.sibling, 'sibling text\n');
-  await mkdir(join(root, 'private'));
-  await writeFile(join(root, 'private', 'sibling.txt'), 'sibling text\n');
+  await mkdir(join(root, '.aws'));
+  await writeFile(join(root, '.aws', 'sibling.txt'), 'key text\n');
   await symlink(
-    join(root, 'private'),
+    join(root, '.aws'),
     join(places.skill, 'linked'),
     process.platform === 'win32' ? 'junction' : 'dir',
   );
@@ -772,15 +782,96 @@ test('a conversation and its subagents read the files of an installed skill and 
   assert.match(said('c3'), /1\tprint\(1\)/);
   assert.match(said('c5'), /notes\.md/);
   assert.match(said('c6'), /granted text/);
-  // The subagent is told what the conversation is told: where a command's output can be read back
-  assert.match(said('c7'), /lacks an exact-file grant.*scratch/s);
-  assert.doesNotMatch(said('c7'), /sibling text/);
+  assert.match(said('c7'), /sibling text/);
   assert.match(said('c8'), /lacks an exact-file grant/);
   assert.equal(
     await readFile(places.notes, 'utf8'),
     'first line\nsecond line\n',
   );
-  assert.match(said('c9'), /lacks an exact-file grant/);
+  // A link out of the skill leads where the mode does not reach either
+  assert.match(said('c9'), /private application files cannot be granted/);
+});
+
+test('auto mode opens plain text files outside the workspace to read_file, and nothing else', async (t) => {
+  const at: Record<string, string> = {};
+  const reads = ['plain', 'large', 'keys', 'own', 'alias', 'picture', 'folder'];
+  const f = await fixture(t, [
+    async () => ({
+      usage: emptyUsage(),
+      message: {
+        id: 'auto',
+        role: 'assistant' as const,
+        content: '',
+        tool_calls: [
+          ...reads.map((id) => ({
+            id,
+            name: 'read_file',
+            args: { file_path: at[id], limit: 1 },
+          })),
+          { id: 'ls', name: 'ls', args: { path: at.folder } },
+          {
+            id: 'edit',
+            name: 'edit_file',
+            args: {
+              file_path: at.plain,
+              old_string: 'plain text',
+              new_string: 'changed',
+            },
+          },
+        ],
+      },
+    }),
+    assistant('auto-end'),
+    async () => assistant('manual', 'read_file', { file_path: at.plain }),
+    assistant('end'),
+  ]);
+  const root = await realpath(f.root);
+  at.folder = join(root, 'notes');
+  at.plain = join(at.folder, 'AGENTS.md');
+  at.large = join(at.folder, 'manual.txt');
+  at.picture = join(at.folder, 'picture.png');
+  at.keys = join(root, '.aws', 'config');
+  at.own = join(root, 'home', 'private.txt');
+  // On macOS the same file has a second path, which no link gives away
+  at.alias =
+    process.platform === 'darwin'
+      ? join('/System/Volumes/Data', at.own)
+      : at.own;
+  await mkdir(at.folder);
+  await mkdir(join(root, '.aws'));
+  await writeFile(at.plain, 'plain text\n');
+  await writeFile(at.large, 'a line of the manual\n'.repeat(250_000));
+  await writeFile(at.picture, 'not an actual picture');
+  await writeFile(at.keys, 'private text\n');
+  await writeFile(at.own, 'private text\n');
+  const owner = f.controller.snapshot().activeSessionId;
+  const turn = async (mode: string, requests: number) => {
+    assert.equal((await f.call('set-mode', { mode })).ok, true);
+    assert.equal((await f.call('prompt', { text: 'read them' })).ok, true);
+    await f.until(
+      () =>
+        f.model.requests.length >= requests &&
+        f.controller.snapshot().sessions.find((s) => s.id === owner)?.state ===
+          'idle',
+    );
+  };
+  await turn('auto', 2);
+  await turn('manual', 4);
+  const said = new Map(
+    f.model.requests
+      .at(-1)!
+      .messages.filter((message) => message.role === 'tool')
+      .map((message) => [message.tool_call_id, String(message.content)]),
+  );
+  assert.match(said.get('plain')!, /1\tplain text/);
+  assert.match(said.get('large')!, /1\ta line of the manual/);
+  for (const id of ['keys', 'own', 'alias'])
+    assert.match(said.get(id)!, /private application .*cannot be granted/, id);
+  for (const id of ['picture', 'folder'])
+    assert.match(said.get(id)!, /existing text files only/, id);
+  for (const id of ['ls', 'edit', 'manual-call'])
+    assert.match(said.get(id)!, /lacks an exact-file grant/, id);
+  assert.equal(await readFile(at.plain, 'utf8'), 'plain text\n');
 });
 
 test('a file over the limit of an edit is read by its lines, and an edit of it names the limit', async (t) => {

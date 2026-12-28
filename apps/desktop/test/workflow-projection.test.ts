@@ -144,6 +144,7 @@ return both
     [job.id],
   );
   assert.equal(jobRun(job, snapshot.workflows), record);
+  assert.equal(typeof job.since, 'number');
   assert.deepEqual(
     [record!.name, record!.status, record!.phase, record!.done, record!.total],
     ['pair', 'running', 'Work', 1, 3],
@@ -181,6 +182,8 @@ return both
       attempt: 1,
     });
     assert.match(agent.elapsed ?? '', /^\d+s$/);
+    // The window counts the time of what is at work from its start
+    assert.equal(agent.since !== undefined, agent.state === 'running');
   }
   assert.equal(
     record!.agents.find((agent) => agent.label === 'quick one')!.result,

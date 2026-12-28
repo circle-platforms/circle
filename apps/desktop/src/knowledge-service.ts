@@ -2,8 +2,8 @@ import { loadCredentials } from '../../../src/settings.js';
 import { loadSecrets } from '../../../src/secrets.js';
 import { keptFor } from '../../../src/mcp_auth.js';
 import { resolveHeaders } from '../../../src/mcp_loader.js';
-import { homedir } from 'node:os';
 import { canonicalPath } from '../../../src/paths.js';
+import { circleDataFolders } from './data-folders';
 import { assertExternalSelectionPath } from './workspace/external-file-grants';
 import {
   prepareKnowledgeShare,
@@ -123,9 +123,7 @@ export class DesktopKnowledge {
       protectedRoots: [
         runtime.options.home,
         ...this.protectedRoots(),
-        join(homedir(), '.circle'),
-        join(homedir(), 'Library', 'Application Support', 'Circle'),
-        join(homedir(), 'Library', 'Application Support', 'Circle Beta'),
+        ...circleDataFolders(),
       ],
     });
   }
