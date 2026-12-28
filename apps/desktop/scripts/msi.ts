@@ -82,7 +82,10 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
 
     <StandardDirectory Id="ProgramMenuFolder">
       <Directory Id="ApplicationProgramsFolder" Name="Circle">
-        <Component Id="StartMenuShortcut">
+        <!-- The registry name below is the component's identity. Up to 1.28.2 the shortcut lay
+             beside this folder, in a component named StartMenuShortcut: with the same name an
+             upgrade would take it for that one, and leave the old shortcut. -->
+        <Component Id="StartMenuFolderShortcut">
           <Shortcut
             Id="CircleShortcut"
             Name="Circle"
@@ -99,7 +102,7 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
           <RegistryValue
             Root="HKCU"
             Key="Software\qingshanfeihu\Circle"
-            Name="StartMenuShortcut"
+            Name="StartMenuFolderShortcut"
             Type="integer"
             Value="1"
             KeyPath="yes" />
@@ -130,7 +133,7 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
 
     <Feature Id="Main" Title="Circle">
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**" />
-      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="StartMenuFolderShortcut" />
       <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Package>

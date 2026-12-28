@@ -6,9 +6,9 @@ export function processExists(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    // Also one of another user, which may not be signalled
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === 'EPERM' || code === 'EACCES';
+    // Only this one says that there is none. One of another user may not be signalled, and where
+    // it cannot be told, what the process may still use is left alone
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }
 

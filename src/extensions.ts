@@ -1011,9 +1011,14 @@ export class ExtensionHost {
         bundledEntry(item.path, root, name)
       );
     });
-    if (!ext || !ext.enabled) return;
-    ext.enabled = false;
+    if (!ext) return;
     const scope = this.scopes.get(ext);
+    if (!ext.enabled) {
+      // Asked again meanwhile: over when the first is
+      while (scope?.pending.size) await Promise.allSettled([...scope.pending]);
+      return;
+    }
+    ext.enabled = false;
     if (!scope) {
       this.options.onStatus?.();
       return;

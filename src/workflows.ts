@@ -330,7 +330,7 @@ export type JournalEvent =
     };
 const SHARE_VIOLATIONS = new Set(['EPERM', 'EACCES', 'EBUSY']);
 const WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
-/** Reads a UTF-8 file, retrying briefly when Windows reports a transient share violation. */
+/** Reads a UTF-8 file, retrying briefly when Windows reports a transient share violation. It holds up everything else meanwhile. */
 function readTextRetry(path: string): string {
   for (let attempt = 1; ; attempt++) {
     try {
@@ -379,10 +379,15 @@ export interface RunRecord extends WorkflowRunView {
   args?: unknown;
   scriptFile: string;
 }
-export function readRunRecord(folder: string): RunRecord | undefined {
+/** `wait`: for one that another program holds, as a relaunch needs it. A list looks again later. */
+export function readRunRecord(
+  folder: string,
+  wait = false,
+): RunRecord | undefined {
   try {
+    const file = join(folder, 'run.json');
     const record = JSON.parse(
-      readTextRetry(join(folder, 'run.json')),
+      wait ? readTextRetry(file) : readFileSync(file, 'utf8'),
     ) as RunRecord;
     return typeof record.id === 'string' && typeof record.sessionId === 'string'
       ? record

@@ -2939,7 +2939,7 @@ export class AgentRuntime {
       const live = this.workflowRuns.get(resume)?.run.view;
       // The live view is authoritative while this runtime owns the run; on disk the record may be stale or replacing
       const record = RUN_ID.test(resume)
-        ? (live ?? readRunRecord(join(this.workflowRunsFolder, resume)))
+        ? (live ?? readRunRecord(join(this.workflowRunsFolder, resume), true))
         : undefined;
       if (!record || record.sessionId !== context.sessionId)
         throw new Error(

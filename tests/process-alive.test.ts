@@ -44,6 +44,20 @@ test('processExists and mayStillRun reject zero, negative, non-integer and exite
   assert.equal(mayStillRun(exited, now), false);
 });
 
+test('a process of which it cannot be told whether it runs is not taken for gone', (t) => {
+  for (const [code, runs] of [
+    ['ESRCH', false],
+    ['EPERM', true],
+    ['EIO', true],
+  ] as const) {
+    const kill = t.mock.method(process, 'kill', () => {
+      throw Object.assign(new Error(code), { code });
+    });
+    assert.equal(processExists(4711), runs, code);
+    kill.mock.restore();
+  }
+});
+
 test('processGone and processEnded treat zero, negative, non-integer and exited pids as ended', () => {
   assert.equal(processGone(process.pid), false);
   assert.equal(processEnded(process.pid), false);

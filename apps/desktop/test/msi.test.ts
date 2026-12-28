@@ -194,7 +194,13 @@ test('the Start menu entry lives in a Circle folder and starts Circle.exe with i
     Name: 'Circle',
   });
   const component = only(folder, 'Component');
-  assert.equal(component.attributes.Id, 'StartMenuShortcut');
+  assert.equal(component.attributes.Id, 'StartMenuFolderShortcut');
+  // Its identity is made of its registry name: another than the shortcut beside the folder had
+  // up to 1.28.2, so that an upgrade removes that one
+  assert.equal(
+    only(component, 'RegistryValue').attributes.Name,
+    'StartMenuFolderShortcut',
+  );
   const shortcut = only(component, 'Shortcut');
   assert.deepEqual(shortcut.attributes, {
     Id: 'CircleShortcut',
