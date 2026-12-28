@@ -20,7 +20,6 @@ import {
 import { basename, join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
-import { classifyCommand } from './approvals.js';
 import {
   identityEnvironment,
   shellEnvironment,
@@ -36,6 +35,7 @@ import {
 } from './workflow_command.js';
 import { decodeOutput } from './output_encoding.js';
 import {
+  KEY_FOLDER,
   OUTPUT_FOLDER,
   SCRATCH_FOLDER,
   closeRun,
@@ -456,6 +456,8 @@ export class JobRegistry {
    * Circle's own data folder but not /tmp; the folder is made when the model is told of it.
    */
   readonly scratchFolder: string;
+  /** Where this run's commands may name a certificate or key. */
+  private readonly keyFolder: string;
   readonly runName = `${process.pid}-${Date.now()}-${randomUUID().slice(0, 8)}`;
   constructor(
     readonly sandbox: Sandbox,
@@ -483,9 +485,20 @@ export class JobRegistry {
       SCRATCH_FOLDER,
       this.runName,
     );
+    this.keyFolder = join(sandbox.offloadRoot, KEY_FOLDER, this.runName);
     mkdirSync(this.folder, { mode: 0o700 });
     this.monitor = setInterval(() => this.tick(), 100);
     this.monitor.unref();
+  }
+  /** The folder for certificates and keys, made empty when it is first asked for. */
+  keys(): string | undefined {
+    if (this.closed) return undefined;
+    try {
+      mkdirSync(this.keyFolder, { recursive: true, mode: 0o700 });
+      return this.keyFolder;
+    } catch {
+      return undefined;
+    }
   }
   static outputLimit(): number {
     const value = Number(process.env.CIRCLE_JOB_OUTPUT_LIMIT_MB);
@@ -960,9 +973,7 @@ export class JobRegistry {
   ): Entry {
     if (owner.origin?.toolCallId && owner.origin.userShellId)
       throw new Error('a command cannot have both tool and human origins');
-    const verdict = classifyCommand(command, this.sandbox.credentialFiles);
-    if (verdict.verdict === 'DENY')
-      throw new Error(verdict.message || verdict.reason);
+    this.sandbox.checkCommand(command);
     // Where the system offers no confinement nothing is started, and no entry is left behind
     const confinement = this.sandbox.confinement;
     if (confinement) {
@@ -1664,6 +1675,11 @@ export class JobRegistry {
       );
     clearInterval(this.monitor);
     closeRun(this.runName);
+    try {
+      rmSync(this.keyFolder, { recursive: true, force: true });
+    } catch {
+      /* It goes with the folders of the runs that ended. */
+    }
     return running;
   }
 }

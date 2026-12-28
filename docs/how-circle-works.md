@@ -80,7 +80,7 @@ Circle protects a turn from the things that go wrong around a model:
 - A timeout or a dropped connection is retried even when part of the answer had come; that part is dropped, and the answer starts again.
 - A parameter your endpoint rejects is dropped for the rest of the session.
 - A model stuck repeating itself while thinking is cut and sent again with a reminder; one repeating itself in its answer is stopped, and the turn goes on once more with a note. Later requests read that response without its repeats.
-- A response that ends without a complete finish signal, at its output limit, filtered or empty is kept in history and reported as incomplete, not sent again. Its tool calls are not run.
+- A response that ends without a complete finish signal, at its output limit, filtered or empty is kept in history and reported as incomplete, not sent again. Its tool calls are not run. A subagent cut off at the output limit goes on by itself, up to three times in a row: nobody is there to send it on.
 - A model that keeps repeating the same tool call, or keeps finding nothing, is reminded to change course.
 - A tool that crashes returns an error to the model instead of ending the turn.
 - A tool call with the wrong name case, argument names or argument shape is repaired when the meaning is clear, and checked against the tool's schema before it runs.

@@ -35,6 +35,7 @@ import {
   type RuleEffect,
   type RuleSource,
 } from './approval_rules.js';
+import type { KeyFolder } from './key_folder.js';
 
 export type Verdict = 'DENY' | 'ASK' | 'ASK_FORCED';
 export interface Review {
@@ -359,6 +360,8 @@ export function classifyCommand(
   patterns = DEFAULT_CREDENTIAL_FILES,
   depth = 0,
   platform: string = process.platform,
+  /** Where this run's commands may name a certificate or key. Unset, nowhere. */
+  keys?: KeyFolder,
 ): Review {
   if (depth > 3) return review('ASK_FORCED', 'nested too deep to read');
   const tokens = commandTokens(command, platform);
@@ -366,7 +369,24 @@ export function classifyCommand(
   let forced: Review | undefined;
   let readOnly = tokens.length > 0 && !/\$\(|`|[<>]/.test(command);
   for (const raw of segments(tokens)) {
+    const words = unwrap(raw, platform);
+    const head = program(words[0] ?? '', platform);
+    const args = words.slice(1);
+    const codeAt = args.findIndex((word) => /^-[^-]*c/.test(word));
+    const shellCode =
+      ['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'].includes(head) && codeAt >= 0
+        ? args[codeAt + 1]
+        : undefined;
     for (const [index, token] of raw.entries()) {
+      // A command of its own, whose names are read below
+      if (
+        shellCode !== undefined &&
+        token === shellCode &&
+        keys?.covers(basename(token)) &&
+        depth < 3 &&
+        commandTokens(token, platform)
+      )
+        continue;
       // A word that leaves files out of what git or ripgrep goes through names none it
       // reads: git's `:(exclude)` pathspec, and a `!` glob given to ripgrep.
       if (
@@ -384,31 +404,25 @@ export function classifyCommand(
         if (
           patterns.some((pattern) =>
             wildcard(pattern, name, platform === 'win32'),
-          )
+          ) &&
+          !keys?.allows(token, command)
         )
           return review('DENY', `credential file ${name}`, {
-            message: `Denied by approval policy: '${name}' is a credential file; commands may not read, copy or change it.`,
+            message: `Denied by approval policy: '${name}' is a credential file; commands may not read, copy or change it.${keys?.advice(name) ?? ''}`,
           });
       }
     }
-    const words = unwrap(raw, platform);
-    const head = program(words[0] ?? '', platform);
-    const args = words.slice(1);
     if (PRIVILEGED.has(head))
       return review('DENY', 'privilege escalation', {
         message: `Denied by approval policy: '${head}' is not allowed.`,
       });
-    const codeAt = args.findIndex((word) => /^-[^-]*c/.test(word));
-    if (
-      ['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish'].includes(head) &&
-      codeAt >= 0 &&
-      args[codeAt + 1]
-    ) {
+    if (shellCode) {
       const nested = classifyCommand(
-        args[codeAt + 1]!,
+        shellCode,
         patterns,
         depth + 1,
         platform,
+        keys,
       );
       if (nested.verdict === 'DENY') return nested;
       if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -419,9 +433,16 @@ export function classifyCommand(
         if (
           patterns.some((pattern) =>
             wildcard(pattern, basename(match[1]!), platform === 'win32'),
-          )
-        )
-          return review('DENY', 'credential file in Python code');
+          ) &&
+          !keys?.allows(match[1]!, code)
+        ) {
+          const advice = keys?.advice(basename(match[1]!));
+          return review('DENY', 'credential file in Python code', {
+            message: advice
+              ? `Denied by approval policy: credential file in Python code.${advice}`
+              : '',
+          });
+        }
       if (
         /\b(?:shutil\.rmtree|os\.(?:remove|unlink|rmdir|removedirs))\s*\(|\.(?:unlink|rmdir)\s*\(/.test(
           code,
@@ -454,6 +475,7 @@ export function classifyCommand(
             patterns,
             depth + 1,
             platform,
+            keys,
           );
           if (nested.verdict === 'DENY') return nested;
           if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -467,6 +489,7 @@ export function classifyCommand(
           patterns,
           depth + 1,
           platform,
+          keys,
         );
         if (nested.verdict === 'DENY') return nested;
         if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -484,6 +507,7 @@ export function classifyCommand(
           patterns,
           depth + 1,
           platform,
+          keys,
         );
         if (nested.verdict === 'DENY') return nested;
         if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -537,7 +561,13 @@ export function classifyCommand(
       readOnly = false;
   }
   for (const match of command.matchAll(/\$\(([^()]*)\)/g)) {
-    const nested = classifyCommand(match[1]!, patterns, depth + 1, platform);
+    const nested = classifyCommand(
+      match[1]!,
+      patterns,
+      depth + 1,
+      platform,
+      keys,
+    );
     if (nested.verdict === 'DENY') return nested;
     if (nested.verdict === 'ASK_FORCED') forced = nested;
   }
@@ -1006,6 +1036,8 @@ export class ApprovalPolicy {
    * as the workspace (the desktop's): a change there is a change in the workspace.
    */
   worktree?: (path: string) => boolean;
+  /** Set by a runtime: where its commands may name a certificate or key, as its sandbox has it. */
+  keys?: KeyFolder;
   constructor(
     readonly store: ApprovalStore,
     readonly workspace: string,
@@ -1288,7 +1320,13 @@ export class ApprovalPolicy {
     }
     if (tool === 'execute') {
       let command = String(args.command || '');
-      const found = classifyCommand(command, this.credentialFiles);
+      const found = classifyCommand(
+        command,
+        this.credentialFiles,
+        0,
+        process.platform,
+        this.keys,
+      );
       if (found.verdict === 'DENY') return found;
       // A delete of the root, your home or the workspace asks in every mode, auto included
       const target = criticalRemoval(command, this.workspace);

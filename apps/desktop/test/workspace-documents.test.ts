@@ -560,6 +560,51 @@ test('symbolic links to files or parent folders do not extend workspace grants',
   );
 });
 
+test('a folder changed for a link at the moment a file is opened gives nothing from outside', async (t) => {
+  const { scratch, root, documents } = await fixture(t);
+  const external = join(scratch, 'external');
+  const folder = join(root, 'folder');
+  const aside = join(scratch, 'aside');
+  await mkdir(external);
+  await mkdir(folder);
+  const picture = (last: number) =>
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, last]);
+  await writeFile(join(external, 'a.txt'), 'outside');
+  await writeFile(join(folder, 'a.txt'), 'inside');
+  await writeFile(join(external, 'a.png'), picture(1));
+  await writeFile(join(folder, 'a.png'), picture(2));
+  const link = process.platform === 'win32' ? 'junction' : 'dir';
+  const original = fsPromises.open;
+  let back = true;
+  const mock = t.mock.method(
+    fsPromises,
+    'open',
+    async (...args: Parameters<typeof original>) => {
+      await rename(folder, aside);
+      await symlink(external, folder, link);
+      try {
+        return await original(...args);
+      } finally {
+        if (back) {
+          await unlink(folder);
+          await rename(aside, folder);
+        }
+      }
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    // Put back before anything else looks, and left as it is
+    await assert.rejects(documents.read('folder/a.txt'), /changed while/);
+    await assert.rejects(documents.readImage('folder/a.png'), /changed while/);
+    back = false;
+    await assert.rejects(documents.read('folder/a.txt'), DocumentPathError);
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 test('hard links cannot alias credential contents into an allowed file name', async (t) => {
   const { scratch, root, documents } = await fixture(t);
   await writeFile(join(scratch, 'credentials.json'), 'private');

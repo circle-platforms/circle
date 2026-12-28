@@ -1,5 +1,6 @@
 import { discoverWorkspace } from './workspace-discovery.ts';
-import { readFile, stat, lstat, realpath } from 'node:fs/promises';
+import { open, stat, lstat, realpath } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { basename, extname, join, relative, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { NativeFile, NativeWorkspace } from './contracts';
@@ -11,9 +12,11 @@ const imageTypes: Record<string, string> = {
   '.gif': 'image/gif',
   '.webp': 'image/webp',
 };
+/** `opened` looks at the open file before anything of it is read, and throws to refuse it. */
 export async function nativeFile(
   path: string,
   maxTextBytes = MAX_TEXT_PREVIEW,
+  opened?: (handle: FileHandle) => Promise<void>,
 ): Promise<NativeFile> {
   const info = await stat(path);
   const extension = extname(path).toLowerCase();
@@ -25,7 +28,14 @@ export async function nativeFile(
         ? `${basename(path)} is over 20 MB`
         : `${basename(path)} is over 4 MB`,
     );
-  const bytes = await readFile(path);
+  const handle = await open(path);
+  let bytes: Buffer;
+  try {
+    await opened?.(handle);
+    bytes = await handle.readFile();
+  } finally {
+    await handle.close();
+  }
   const mime =
     imageTypes[extension] ??
     (extension === '.pdf' ? 'application/pdf' : 'text/plain');
@@ -200,11 +210,22 @@ export class WorkspaceGrants {
       throw Error('workspace root changed; reopen the folder');
     if ((await lstat(grant.path)).isSymbolicLink())
       throw Error('symbolic link was not granted');
-    const path = await realpath(grant.path);
-    const local = relative(root, path);
-    if (local.startsWith('..') || isAbsolute(local))
-      throw Error('file moved outside the selected workspace');
-    const value = await nativeFile(path);
+    const inside = async () => {
+      const path = await realpath(grant.path);
+      const local = relative(root, path);
+      if (local.startsWith('..') || isAbsolute(local))
+        throw Error('file moved outside the selected workspace');
+      return { path, local };
+    };
+    const { path, local } = await inside();
+    // A folder on the way can have been changed for a link after the path was checked: what
+    // was opened has to be the file that the path names in the workspace now
+    const value = await nativeFile(path, undefined, async (handle) => {
+      const info = await handle.stat({ bigint: true });
+      const named = await lstat((await inside()).path, { bigint: true });
+      if (named.dev !== info.dev || named.ino !== info.ino)
+        throw Error('file changed while it was opened; open it again');
+    });
     return { ...value, id: fileId, name: local.split('\\').join('/') };
   }
 }

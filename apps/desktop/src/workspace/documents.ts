@@ -389,12 +389,18 @@ export class WorkspaceDocuments {
         if (index === parts.length - 1) this.access?.checkFile(raw, null);
       }
     }
-    const parent = await realpath(existingParent);
-    const local = relative(this.root, parent);
-    if (local === '..' || local.startsWith('..' + sep) || isAbsolute(local))
-      throw new DocumentPathError('file moved outside the selected workspace');
+    await this.realInside(existingParent);
     this.access?.check(raw);
     return { full: current, path: parts.join('/') };
+  }
+
+  /** Where a path leads, which has to be in the workspace. */
+  private async realInside(path: string): Promise<string> {
+    const real = await realpath(path);
+    const local = relative(this.root, real);
+    if (local === '..' || local.startsWith('..' + sep) || isAbsolute(local))
+      throw new DocumentPathError('file moved outside the selected workspace');
+    return real;
   }
 
   /** Whether a path may be named at all. It reads nothing from the disk. */
@@ -511,7 +517,8 @@ export class WorkspaceDocuments {
   }
 
   // What a read of one regular file makes of its open handle, when the file is the granted one
-  // before and after it
+  // before and after it. A folder on the way can have been changed for a link after the path was
+  // checked: what was opened has to be the file that the path names in the workspace now.
   private async readOpen<T>(
     full: string,
     path: string,
@@ -530,6 +537,11 @@ export class WorkspaceDocuments {
       if (!before.isFile()) throw new DocumentPathError('not a regular file');
       if (before.nlink > 1n)
         throw new DocumentPathError('hard-linked files were not granted');
+      const named = await lstat(await this.realInside(full), { bigint: true });
+      if (named.dev !== before.dev || named.ino !== before.ino)
+        throw new TornReadError(
+          `file changed while reading: ${path}; read it again`,
+        );
       const value = await read(handle, before);
       const after = await handle.stat({ bigint: true });
       this.access?.check(path);
@@ -646,33 +658,27 @@ export class WorkspaceDocuments {
       const target = await this.target(path);
       const picture = PICTURES[target.path.split('.').pop()!.toLowerCase()];
       if (!picture) throw Error('not a picture the window shows');
-      const handle = await open(
+      const { value: bytes } = await this.readOpen(
         target.full,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+        target.path,
+        options.signal,
+        async (handle, info) => {
+          if (info.size > BigInt(this.options.maxPictureBytes))
+            throw Error('picture is too large to show');
+          const bytes = await handle.readFile({ signal: options.signal });
+          if (bytes.length > this.options.maxPictureBytes)
+            throw Error('picture is too large to show');
+          return bytes;
+        },
       );
-      try {
-        const info = await handle.stat({ bigint: true });
-        this.access?.check(path);
-        this.access?.checkFile(path, `${info.dev}:${info.ino}`);
-        if (!info.isFile()) throw new DocumentPathError('not a regular file');
-        if (info.nlink > 1n)
-          throw new DocumentPathError('hard-linked files were not granted');
-        if (info.size > BigInt(this.options.maxPictureBytes))
-          throw Error('picture is too large to show');
-        const bytes = await handle.readFile({ signal: options.signal });
-        if (bytes.length > this.options.maxPictureBytes)
-          throw Error('picture is too large to show');
-        if (!picture.is(bytes))
-          throw Error('file is not the picture its name says');
-        return {
-          path: target.path,
-          mime: picture.mime,
-          data: bytes.toString('base64'),
-          size: bytes.length,
-        };
-      } finally {
-        await handle.close();
-      }
+      if (!picture.is(bytes))
+        throw Error('file is not the picture its name says');
+      return {
+        path: target.path,
+        mime: picture.mime,
+        data: bytes.toString('base64'),
+        size: bytes.length,
+      };
     }, options.signal);
   }
 

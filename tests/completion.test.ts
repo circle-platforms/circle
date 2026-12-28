@@ -378,7 +378,86 @@ test('a tool-call finish without any call cannot become a successful text answer
   assert.equal(state.model.requests.length, 1);
 });
 
-test('child incomplete responses propagate as task errors without child effects or repeated requests', async (t) => {
+test('a subagent whose response is cut at its output limit goes on and hands back its report', async (t) => {
+  const { AgentRuntime } = await import('../src/runtime.js');
+  const { defaultSettings } = await import('../src/settings.js');
+  const root = scratch(t);
+  const model = new ScriptedModel([
+    {
+      message: {
+        ...assistant({ reason: 'tool_calls' }),
+        tool_calls: [
+          {
+            id: 'child-task',
+            name: 'task',
+            args: {
+              description: 'write it',
+              subagent_type: 'general-purpose',
+            },
+          },
+        ],
+      },
+    },
+    ...[1, 2, 3].map((part) => ({
+      message: {
+        ...assistant(
+          { reason: 'length', provider_reason: 'length', output_limit: 32000 },
+          'Writing the script.',
+        ),
+        // The arguments broke off, as an endpoint sends them
+        tool_calls: [
+          {
+            id: `child-write-${part}`,
+            name: 'write_file',
+            args: {},
+            raw_args: `{"file_path":"script-${part}.txt","content":"line 1`,
+            argument_error:
+              'tool arguments must be a JSON object; repair the call before retrying',
+          },
+        ],
+      },
+    })),
+    {
+      message: {
+        ...assistant({ reason: 'tool_calls' }),
+        tool_calls: [{ id: 'child-look', name: 'ls', args: { path: '.' } }],
+      },
+    },
+    { message: assistant({ reason: 'stop' }, 'the report') },
+    { message: assistant({ reason: 'stop' }, 'done') },
+  ]);
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      bundledExtensions: false,
+      screenshot: false,
+    }),
+  );
+  cleanup(t, () => runtime.close());
+  await runtime.initialize();
+  assert.equal((await runtime.harness.run('parent work')).answer, 'done');
+  const report = runtime.harness.messages.find(
+    (m) => m.tool_call_id === 'child-task',
+  )!;
+  assert.notEqual(report.status, 'error');
+  assert.match(report.content, /the report/);
+  // It goes on in its own conversation, with the call that did not run
+  const next = model.requests[2]!.messages;
+  assert.equal(next.at(-1)?.internal, 'output-limit');
+  assert.equal(next.at(-2)?.tool_call_id, 'child-write-1');
+  assert.equal(next.at(-2)?.status, 'error');
+  // Three different files that were cut are not the same call made three times
+  assert.equal(
+    model.requests[5]!.messages.some((m) => m.internal === 'loop-guard'),
+    false,
+  );
+});
+
+test('child incomplete responses propagate as task errors without child effects', async (t) => {
   const { AgentRuntime } = await import('../src/runtime.js');
   const { defaultSettings } = await import('../src/settings.js');
   const root = scratch(t);
@@ -409,10 +488,15 @@ test('child incomplete responses propagate as task errors without child effects 
       message: parent,
       usage: { input_tokens: 1, output_tokens: 2, cache_read_tokens: 0 },
     },
-    {
-      message: child,
+    // It goes on after three in a row, and the fourth ends it
+    ...[1, 2, 3, 4].map((time) => ({
+      message: {
+        ...child,
+        id: crypto.randomUUID(),
+        tool_calls: [{ ...child.tool_calls[0]!, id: `child-write-${time}` }],
+      },
       usage: { input_tokens: 3, output_tokens: 4, cache_read_tokens: 0 },
-    },
+    })),
     {
       message: assistant({ reason: 'stop' }, 'child failed safely'),
       usage: { input_tokens: 5, output_tokens: 6, cache_read_tokens: 0 },
@@ -435,7 +519,7 @@ test('child incomplete responses propagate as task errors without child effects 
   await runtime.initialize();
   const result = await runtime.harness.run('parent work');
   assert.equal(result.answer, 'child failed safely');
-  assert.equal(model.requests.length, 3);
+  assert.equal(model.requests.length, 6);
   assert.equal(existsSync(join(root, 'child-effect')), false);
   const childFailure = events.find(
     (e) => e.kind === 'run_error' && e.tags.subagent,
@@ -451,7 +535,7 @@ test('child incomplete responses propagate as task errors without child effects 
   assert.equal(taskResult.status, 'error');
   assert.match(taskResult.content, /output limit/);
   assert.equal(
-    model.requests[2]!.messages.find((m) => m.id === taskResult.id)?.content,
+    model.requests[5]!.messages.find((m) => m.id === taskResult.id)?.content,
     taskResult.content,
   );
   const childSession = runtime.store.children(runtime.session.id)[0]!;
@@ -462,8 +546,8 @@ test('child incomplete responses propagate as task errors without child effects 
   );
   assert.equal(childMessages.at(-1)?.status, 'error');
   assert.deepEqual(runtime.stats().usage, {
-    input_tokens: 9,
-    output_tokens: 12,
+    input_tokens: 18,
+    output_tokens: 24,
     cache_read_tokens: 0,
   });
 });

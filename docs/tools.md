@@ -65,7 +65,7 @@ DuckDuckGo limits a machine that searches often: after some twenty searches in a
 
 When the workspace folder itself is gone, `execute` runs nothing and the reading tools say so; `write_file` and `apply_patch` make it again. See [When the folder is gone](sessions.md#when-the-folder-is-gone).
 
-The file tools refuse a credential file and a background job's output; `execute` refuses a command that names a credential file. See [Security](security.md#credential-files).
+The file tools refuse a credential file and a background job's output; `execute` refuses a command that names a credential file, but for a certificate or key in the run's own folder. See [Security](security.md#credential-files).
 
 ## The browser
 

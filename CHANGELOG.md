@@ -2,6 +2,15 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
+## Unreleased
+
+### Changed
+- **Commands may name a certificate or key in a folder of the run's own.** `openssl req … -keyout key.pem -out cert.pem` was refused everywhere for the names alone, and a script for a TLS server could not be tried. The refusal says now where that folder is; it is made empty, only you can read it, and it goes when the run ends. Everywhere else, `/tmp` included, these names stay refused, and so does every other credential name. macOS and Linux only. See [Credential files](docs/security.md#credential-files).
+
+### Fixed
+- **A subagent whose response is cut at the output limit goes on.** The cut ended it, and a file it was writing at that moment was lost with its work so far. It is told now that the response was cut, and goes on in its own conversation; the fourth cut response in a row still ends it. In a conversation of yours nothing changes: you send a message to go on.
+- **The desktop application checks a file of the workspace again once it is open**, before it reads it: a folder that is changed for a link at that moment gives nothing from outside.
+
 ## 1.28.2 - 2026-12-28
 
 ### Changed
