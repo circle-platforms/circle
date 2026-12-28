@@ -7,10 +7,10 @@ import { btnClass } from 'circle-design/components/button';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
 import { TECH_PARTS } from 'circle-design/components/tech-details';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
-import { sel } from './helpers/design.mjs';
+import { added, sel } from './helpers/design.mjs';
 
 const wbPage = sel(WB_PARTS.page);
-const primaryBtn = sel(btnClass({ variant: 'primary' }));
+const primaryBtn = added(btnClass({ variant: 'primary' }), btnClass());
 const dangerBtn = sel(btnClass({ variant: 'danger' }));
 const dialogIndex = sel(DIALOG_PARTS.index);
 const dialogIndexList = sel(DIALOG_PARTS.indexList);

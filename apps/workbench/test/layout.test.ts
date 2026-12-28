@@ -31,16 +31,14 @@ const app = readFileSync(
   fileURLToPath(new URL('../src/app/App.tsx', import.meta.url)),
   'utf8',
 );
+const text = (selector: string) =>
+  `${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{[^}]*\\}`;
 // Every top-level rule of the library's for a selector, as one text.
 const rule = (selector: string) =>
-  (
-    library.match(
-      new RegExp(
-        `^${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{[^}]*\\}`,
-        'gm',
-      ),
-    ) ?? []
-  ).join('\n');
+  (library.match(new RegExp(`^${text(selector)}`, 'gm')) ?? []).join('\n');
+// The first of them alone, where a later one must not stand in for it.
+const firstRule = (selector: string) =>
+  library.match(new RegExp(text(selector)))?.[0] ?? '';
 
 test('hiding the sidebar does not leave the conversation in a zero-width track', () => {
   // The folded sidebar keeps a zero track of its own: the conversation and the drawer are
@@ -141,17 +139,17 @@ test('a session column keeps the composer inside the window', () => {
     /className=\{`\$\{WB_PARTS\.compose\} composer-area`\}/,
   );
   assert.doesNotMatch(css, /^\.conversation \{/m);
-  const convo = rule(sel(WB_PARTS.convo));
+  const convo = firstRule(sel(WB_PARTS.convo));
   assert.match(convo, /min-height:\s*0/);
   assert.match(convo, /overflow-y:\s*auto/);
-  const compose = rule(sel(WB_PARTS.compose));
+  const compose = firstRule(sel(WB_PARTS.compose));
   assert.match(compose, /flex:\s*none/);
   // A message box dragged taller still leaves the transcript most of the window: the area's
   // share of it is the library's too, and no rule here hides that.
   const homeModifier = wbComposeClass({ home: true })
     .split(/\s+/)
     .find((name) => name !== WB_PARTS.compose)!;
-  const share = rule(`${sel(WB_PARTS.compose)}:not(${sel(homeModifier)})`);
+  const share = firstRule(`${sel(WB_PARTS.compose)}:not(${sel(homeModifier)})`);
   assert.match(share, /display:\s*flex/);
   assert.match(share, /max-height:\s*58%/);
   assert.doesNotMatch(css, /\.composer-area|\.queue\b/);

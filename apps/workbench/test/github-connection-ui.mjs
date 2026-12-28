@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import { btnClass } from 'circle-design/components/button';
-import { sel } from './helpers/design.mjs';
+import { added, sel } from './helpers/design.mjs';
 
-const primaryBtn = sel(btnClass({ variant: 'primary' }));
+const primaryBtn = added(btnClass({ variant: 'primary' }), btnClass());
 const dangerBtn = sel(btnClass({ variant: 'danger' }));
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),

@@ -279,7 +279,12 @@ export function writtenPids(path: string): number[] | undefined {
   } catch {
     return undefined;
   }
-  return text.endsWith('\n') ? text.trim().split(' ').map(Number) : undefined;
+  const pids = text.trim().split(' ').map(Number);
+  // One that is no id would count as ready here and as gone in processGone
+  return text.endsWith('\n') &&
+    pids.every((pid) => Number.isInteger(pid) && pid > 0)
+    ? pids
+    : undefined;
 }
 /** Whether no process has this id any more (signal 0 checks, on Windows too). */
 export function processGone(pid: number): boolean {
