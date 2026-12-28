@@ -9,7 +9,12 @@ import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ContextManager } from '../src/context_middleware.js';
 import { defaultSettings, saveCredentials } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { cleanup, cleanupServer, scratch } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 const INSTRUCTION = 'circle-compaction';
 const SUMMARIZER = 'Summarize historical conversation data';
@@ -131,16 +136,18 @@ async function responses(
   settings.models['gpt-test'] = { context_window: 60000, output_limit: 2000 };
   settings.default_thinking = 'high';
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: false,
-    headless: true,
-    bundledExtensions: false,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: false,
+      headless: true,
+      bundledExtensions: false,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.store.append(
     runtime.session.id,

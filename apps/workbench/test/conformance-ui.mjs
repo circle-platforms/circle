@@ -6,20 +6,23 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { btnClass } from 'circle-design/components/button';
+import { cardClass } from 'circle-design/components/card';
+import { baseClass } from './helpers/design.mjs';
+
+const cardCls = baseClass(cardClass());
+const btnCls = baseClass(btnClass());
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // The check must fail here even in a run that records findings instead of failing
 delete process.env.CIRCLE_CONFORMANCE_RECORD;
 const { launchTestBrowser } = await import('./helpers/browser.mjs');
 
 const pages = {
-  '/clean':
-    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div>',
-  '/scaffold':
-    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div><div data-check-scaffold><button>show drawer</button><textarea aria-label="draft"></textarea></div>',
-  '/bare':
-    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn">save</button></div><div><button>show drawer</button></div>',
-  '/overflow':
-    '<div class="ch-card" style="width:300px;padding:12px"><button class="ch-btn" style="width:60px;white-space:nowrap;overflow:visible">a label far too long for its button</button></div>',
+  '/clean': `<div class="${cardCls}" style="width:300px;padding:12px"><button class="${btnCls}">save</button></div>`,
+  '/scaffold': `<div class="${cardCls}" style="width:300px;padding:12px"><button class="${btnCls}">save</button></div><div data-check-scaffold><button>show drawer</button><textarea aria-label="draft"></textarea></div>`,
+  '/bare': `<div class="${cardCls}" style="width:300px;padding:12px"><button class="${btnCls}">save</button></div><div><button>show drawer</button></div>`,
+  '/overflow': `<div class="${cardCls}" style="width:300px;padding:12px"><button class="${btnCls}" style="width:60px;white-space:nowrap;overflow:visible">a label far too long for its button</button></div>`,
 };
 // The library's own sheet: without it every colour and font here would be the browser's, not a token
 const sheet = await readFile(
@@ -65,7 +68,9 @@ try {
   const picture = join(out, 'overflow.png');
   await assert.rejects(
     page.screenshot({ path: picture }),
-    /breaks the design library's rules[\s\S]*text-overflow div\.ch-card > button\.ch-btn/,
+    new RegExp(
+      `breaks the design library's rules[\\s\\S]*text-overflow div\\.${escapeRegex(cardCls)} > button\\.${escapeRegex(btnCls)}`,
+    ),
   );
   assert.ok(
     (await stat(picture)).size > 0,

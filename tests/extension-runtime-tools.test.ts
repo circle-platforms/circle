@@ -1,4 +1,4 @@
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -51,14 +51,16 @@ test('a tool an extension adds or removes after loading reaches the model from t
     say('done'),
     say('after'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model,
-    headless: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model,
+      headless: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const offered = (index: number) =>

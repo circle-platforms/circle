@@ -18,7 +18,12 @@ import {
   AuthorizedServer,
   unsignedUploadRefusal,
 } from './fixtures/knowledge-sync/authorized-server.js';
-import { scratch, cleanup, serversOf } from './helpers.js';
+import {
+  scratch,
+  cleanup,
+  serversOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 const signal = new AbortController().signal;
 async function world(
   t: Parameters<typeof scratch>[0],
@@ -53,20 +58,22 @@ async function world(
   const replies: ConstructorParameters<typeof ScriptedModel>[0] = [],
     model = new ScriptedModel(replies);
   let asked = 0;
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model,
-    headless: true,
-    integrations: true,
-    bundledExtensions: false,
-    approve: async () => {
-      asked++;
-      return decision;
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model,
+      headless: true,
+      integrations: true,
+      bundledExtensions: false,
+      approve: async () => {
+        asked++;
+        return decision;
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const service = new KnowledgeService(home),

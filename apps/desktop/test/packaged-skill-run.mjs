@@ -34,14 +34,18 @@ const data = join(temp, 'data');
 const home = join(data, 'runtime-home');
 const workspace = join(temp, '工作区 with spaces');
 const skills = join(home, '.agents', 'skills', 'recompose');
-const output = resolve(root, '../../outputs/packaged-skill-run');
+const output = join(root, 'artifacts', 'packaged-skill-run');
 const journal = join(temp, 'requests.jsonl');
 const fixturePath = join(temp, 'fixture.json');
 const secret = 'synthetic-token-575';
 const checks = [];
 let app;
 let page;
+let nativeStdout = '';
 let nativeErrors = '';
+let childPid = null;
+let processExit = null;
+let processClose = null;
 let jobObservation;
 
 const files = {
@@ -228,10 +232,24 @@ try {
     env,
     timeout: patience(45_000),
   });
-  page = await app.firstWindow();
-  app.process().stderr?.on('data', (chunk) => {
+  const child = app.process();
+  childPid = child?.pid ?? null;
+  if (child?.exitCode !== null && child?.exitCode !== undefined)
+    processExit = { code: child.exitCode, signal: child.signalCode ?? null };
+  child?.stdout?.on('data', (chunk) => {
+    nativeStdout += String(chunk);
+  });
+  child?.stderr?.on('data', (chunk) => {
     nativeErrors += String(chunk);
   });
+  child?.once('exit', (code, signal) => {
+    processExit = { code, signal };
+  });
+  child?.once('close', (code, signal) => {
+    processClose = { code, signal };
+  });
+  page =
+    app.windows()[0] ?? (await app.firstWindow({ timeout: patience(45_000) }));
   await page.getByRole('textbox', { name: 'message', exact: true }).waitFor();
   const initialId = (await state()).activeSessionId;
   const grant = await page.evaluate(() =>
@@ -338,6 +356,8 @@ try {
   assert.ok(receipt.heap >= 6144 * 1024 * 1024, String(receipt.heap));
   checks.push('the selected heap limit reaches the actual packaged child');
   const info = await page.evaluate(() => window.circleDesktop.info());
+  await writeFile(join(output, 'stdout.log'), nativeStdout);
+  await writeFile(join(output, 'stderr.log'), nativeErrors);
   await writeFile(
     join(output, 'receipt.json'),
     JSON.stringify(
@@ -346,6 +366,8 @@ try {
         packaged: info.packaged,
         expectedNode,
         requests: recorded.length,
+        pid: childPid,
+        stdout: nativeStdout,
         nativeErrors,
       },
       null,
@@ -356,11 +378,25 @@ try {
     JSON.stringify({ checks: checks.length, packaged: info.packaged, output }),
   );
 } catch (error) {
+  let windowCount = null;
+  try {
+    windowCount = app?.windows().length ?? 0;
+  } catch {
+    windowCount = null;
+  }
+  await mkdir(output, { recursive: true }).catch(() => {});
+  await writeFile(join(output, 'stdout.log'), nativeStdout).catch(() => {});
+  await writeFile(join(output, 'stderr.log'), nativeErrors).catch(() => {});
   await writeFile(
     join(output, 'failure.json'),
     JSON.stringify(
       {
-        error: String(error),
+        error: String(error?.stack ?? error),
+        pid: childPid,
+        windowCount,
+        exit: processExit,
+        close: processClose,
+        stdout: nativeStdout,
         nativeErrors,
         jobs: jobObservation,
         requests: await requests().catch(() => []),

@@ -8,7 +8,7 @@ import { AgentRuntime, type RuntimeOptions } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const cost = (amount: number): PriceReceipt => ({
   model: 'priced',
@@ -125,17 +125,19 @@ function open(
   session: string,
   options: Partial<RuntimeOptions> = {},
 ): AgentRuntime {
-  const runtime = new AgentRuntime({
-    home,
-    userHome: home,
-    workspace: home,
-    session,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-    bundledExtensions: false,
-    ...options,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: home,
+      workspace: home,
+      session,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+      bundledExtensions: false,
+      ...options,
+    }),
+  );
   cleanup(t, () => runtime.close());
   return runtime;
 }

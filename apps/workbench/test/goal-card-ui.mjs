@@ -2,6 +2,10 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbModes = sel(WB_PARTS.modes);
 
 // The keys beside a goal in the window: Shift+Tab on its buttons, and Esc, which stops the work of
 // the goal only where it closes nothing and belongs to no input method.
@@ -52,7 +56,7 @@ try {
     const button = (place, en, cn) =>
       place.getByRole('button', { name: w(en, cn), exact: true });
     const toggleOverview = page
-      .locator('.ch-wb-modes > [data-mode="overview"]')
+      .locator(`${wbModes} > [data-mode="overview"]`)
       .first();
     const focused = (locator) =>
       locator.evaluate((node) => node === document.activeElement);
@@ -102,7 +106,7 @@ try {
     // Esc stops the goal's work. An Esc that closes something does that alone, also while a turn
     // runs, and while the goal waits for a background job there is nothing to stop
     await fixture('set', { objective: OBJECTIVE });
-    const jobs = page.locator('.ch-wb-modes > [data-mode="jobs"]').first();
+    const jobs = page.locator(`${wbModes} > [data-mode="jobs"]`).first();
     const pressed = (on) =>
       jobs.getAttribute('aria-pressed').then((v) => v === String(on));
     const stopsBefore = await fixture('stops');

@@ -9,7 +9,7 @@ import {
   saveSettings,
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 test('one MCP server connects again and lists its tools again, and the others are left as they are', async (t) => {
@@ -31,13 +31,15 @@ test('one MCP server connects again and lists its tools again, and the others ar
     other: { url: other.url, type: 'http' },
   };
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const names = () => runtime.harness.tools.map((tool) => tool.name);
@@ -80,13 +82,15 @@ async function runtimeWith(
   const settings = defaultSettings();
   settings.mcpServers = servers;
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   return { runtime, home };
@@ -276,13 +280,15 @@ test('AgentRuntime.reauthorizeMcpServer forwards dynamic scope while keeping sto
   const settings = defaultSettings();
   settings.mcpServers = { remote: { type: 'http', url: serverKey } };
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.reauthorizeMcpServer('remote', 'custom-bot');

@@ -11,10 +11,10 @@ import { createServer, type Socket } from 'node:net';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { syncBuiltinESMExports } from 'node:module';
-import { join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import os, { tmpdir } from 'node:os';
 import { loopbackEvidence } from './browser-port.mjs';
-import type { AgentRuntime } from '../src/runtime.js';
+import type { AgentRuntime, RuntimeOptions } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelRequest, ModelResponse } from '../src/types.js';
 import { Watch } from '../src/watch.js';
@@ -27,6 +27,7 @@ interface TestContext {
 interface Resources {
   roots: string[];
   cleanup: (() => void | Promise<void>)[];
+  userHome?: string;
 }
 const resources = new WeakMap<TestContext, Resources>();
 function owned(t: TestContext): Resources {
@@ -73,6 +74,70 @@ export function scratch(
   const root = realpathSync.native(mkdtempSync(join(parent, prefix)));
   owned(t).roots.push(root);
   return root;
+}
+function canonicalOrResolved(path: string): string {
+  const absolute = resolve(path);
+  const missing: string[] = [];
+  let current = absolute;
+  while (true) {
+    try {
+      return missing.length
+        ? join(realpathSync.native(current), ...missing.reverse())
+        : realpathSync.native(current);
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return absolute;
+      missing.push(relative(parent, current));
+      current = parent;
+    }
+  }
+}
+/**
+ * Outermost folder whose instruction files a test runtime may read for `workspace`.
+ * When `workspace` sits inside the system temporary folder (or `CIRCLE_TEST_SHORT_NAME_TEMP`),
+ * returns the top-most directory strictly inside that temporary folder that contains `workspace`,
+ * keeping ancestor instruction files inside the test's scratch root while blocking `%TEMP%`, the
+ * user profile, and `/`.
+ */
+export function instructionCeilingFor(workspace: string): string {
+  const target = canonicalOrResolved(workspace);
+  const tempRoots = [tmpdir(), process.env.CIRCLE_TEST_SHORT_NAME_TEMP].filter(
+    (value): value is string => Boolean(value),
+  );
+  for (const temp of tempRoots) {
+    const root = canonicalOrResolved(temp);
+    const rel = relative(root, target);
+    if (
+      rel !== '' &&
+      rel !== '..' &&
+      !rel.startsWith(`..${sep}`) &&
+      !isAbsolute(rel)
+    ) {
+      const first = rel.split(sep)[0];
+      if (first && first !== '..') return join(root, first);
+    }
+  }
+  return target;
+}
+/** An empty user home folder owned by this test, cached so every runtime in it shares one. */
+export function isolatedUserHome(t: TestContext): string {
+  const state = owned(t);
+  return (state.userHome ??= scratch(t, 'circle-user-home-'));
+}
+/**
+ * Fills in `userHome` and `instructionCeiling` unless the caller supplied them explicitly,
+ * isolating the runtime from the developer's real home directory and outer instruction files.
+ */
+export function isolatedRuntimeOptions<T extends RuntimeOptions>(
+  t: TestContext,
+  options: T,
+): T {
+  return {
+    ...options,
+    userHome: options.userHome ?? isolatedUserHome(t),
+    instructionCeiling:
+      options.instructionCeiling ?? instructionCeilingFor(options.workspace),
+  };
 }
 export function gate() {
   let resolve!: () => void;
@@ -214,17 +279,23 @@ export function writtenPids(path: string): number[] | undefined {
   } catch {
     return undefined;
   }
-  return text.endsWith('\n') ? text.trim().split(' ').map(Number) : undefined;
+  const pids = text.trim().split(' ').map(Number);
+  // One that is no id would count as ready here and as gone in processGone
+  return text.endsWith('\n') &&
+    pids.every((pid) => Number.isInteger(pid) && pid > 0)
+    ? pids
+    : undefined;
 }
 /** Whether no process has this id any more (signal 0 checks, on Windows too). */
 export function processGone(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return true;
   try {
     process.kill(pid, 0);
     return false;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code === 'ESRCH') return true;
-    if (code === 'EPERM') return false;
+    if (code === 'EPERM' || code === 'EACCES') return false;
     throw error;
   }
 }

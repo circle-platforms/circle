@@ -17,7 +17,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message, ModelResponse } from '../src/types.js';
 import { emptyUsage } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 
 // What `ver` and `echo 中文测试` write on a Simplified Chinese Windows (code page 936).
 const VER_936 = Buffer.from(
@@ -292,13 +292,15 @@ test('in code page 936 the model reads command output, job notices, tails and jo
     },
     response('end', 'done'),
   ]);
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('run them');

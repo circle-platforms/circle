@@ -12,21 +12,25 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('circle -c on a session open elsewhere watches it, and print mode still exits', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);
   const settings = defaultSettings();
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model: new ScriptedModel([
-      { message: { id: 'stored', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel([
+        {
+          message: { id: 'stored', role: 'assistant', content: 'stored reply' },
+        },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
   const app = new SessionApp(workspace, home, settings);
@@ -60,37 +64,43 @@ test('circle -c on a session open elsewhere watches it, and print mode still exi
 
   assert.throws(
     () =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session: owner.session.id,
-        settings,
-        model: new ScriptedModel(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session: owner.session.id,
+          settings,
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+      ),
     SessionOccupiedError,
   );
   // A runtime with a screen of its own (the desktop) is told it is taken too:
   // only the terminal's `circle -c` asks to watch.
   assert.throws(
     () =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session: owner.session.id,
-        settings,
-        model: new ScriptedModel(),
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session: owner.session.id,
+          settings,
+          model: new ScriptedModel(),
+        }),
+      ),
     SessionOccupiedError,
   );
   owner.yieldLease();
-  const again = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const again = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => again.close());
   // A Chinese system leaves the terminal's words English
   const saved = {
@@ -104,14 +114,16 @@ test('circle -c on a session open elsewhere watches it, and print mode still exi
   try {
     assert.throws(
       () =>
-        new AgentRuntime({
-          workspace,
-          home,
-          session: again.session.id,
-          settings,
-          model: new ScriptedModel(),
-          headless: true,
-        }),
+        new AgentRuntime(
+          isolatedRuntimeOptions(t, {
+            workspace,
+            home,
+            session: again.session.id,
+            settings,
+            model: new ScriptedModel(),
+            headless: true,
+          }),
+        ),
       (error: Error) => {
         assert.match(error.message, /open in another terminal/);
         assert.match(
@@ -196,15 +208,19 @@ test('enter while view-only keeps the draft and sends it only on the next enter'
   const home = scratch(t);
   const workspace = scratch(t);
   const settings = defaultSettings();
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model: new ScriptedModel([
-      { message: { id: 'stored', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel([
+        {
+          message: { id: 'stored', role: 'assistant', content: 'stored reply' },
+        },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
   const app = new SessionApp(workspace, home, settings);

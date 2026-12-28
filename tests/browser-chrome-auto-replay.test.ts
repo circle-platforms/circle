@@ -12,7 +12,12 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, cleanupServer, scratch as made } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch as made,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { executable, skip, listen } from './browser-chrome-helpers.js';
 
 test(
@@ -167,29 +172,32 @@ test(
     const forced: string[] = [];
     const conversation = (model: ScriptedModel) => {
       const chrome = browser();
-      const runtime: AgentRuntime = new AgentRuntime({
-        workspace: temp,
-        home: temp,
-        settings,
-        model,
-        extraTools: browserTools(chrome, {
-          ...runtimeBrowserOptions(() => runtime),
-          confirm: async (_session, approval) => {
-            asked.push(approval.kind);
-            return 'once';
+      const runtime: AgentRuntime = new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace: temp,
+          home: temp,
+          settings,
+          model,
+          extraTools: browserTools(chrome, {
+            ...runtimeBrowserOptions(() => runtime),
+            confirm: async (_session, approval) => {
+              asked.push(approval.kind);
+              return 'once';
+            },
+          }),
+          // The person allows the site for the session, and a delete once: its card offers
+          // no "for this session"
+          approve: async (call) => {
+            if (
+              runtime.policy.review(call.name, call.args).verdict !==
+              'ASK_FORCED'
+            )
+              return 'always';
+            forced.push(call.name);
+            return 'approve';
           },
         }),
-        // The person allows the site for the session, and a delete once: its card offers
-        // no "for this session"
-        approve: async (call) => {
-          if (
-            runtime.policy.review(call.name, call.args).verdict !== 'ASK_FORCED'
-          )
-            return 'always';
-          forced.push(call.name);
-          return 'approve';
-        },
-      });
+      );
       cleanup(t, () => runtime.close());
       return runtime;
     };

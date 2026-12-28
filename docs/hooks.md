@@ -258,7 +258,7 @@ A hook that still answers with Circle's earlier fields keeps its effect, and the
 These are decided before any hook runs, and no hook can undo them:
 
 - Read-only mode, including plan mode. A hook cannot allow a write.
-- A hard refusal from the approval policy: `sudo`, `su`, `doas`, `pkexec`, `runas`, `gsudo`, and a command that names a credential file.
+- A hard refusal from the approval policy: `sudo`, `su`, `doas`, `pkexec`, `runas`, `gsudo`, and a command that names a [credential file](security.md#credential-files).
 
 A file tool still refuses a credential file by name when it runs, after the hooks. `allowed_commands` still skips the card unless a hook asked.
 

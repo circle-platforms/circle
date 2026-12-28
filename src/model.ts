@@ -246,7 +246,11 @@ function isInternalReminder(message: Message): boolean {
   );
 }
 
-const RESULT_NOTICES = new Set(['job_notice', 'repetition-guard']);
+const RESULT_NOTICES = new Set([
+  'job_notice',
+  'repetition-guard',
+  'output-limit',
+]);
 
 /**
  * The notice of a background job that ended. With nothing of the model's or the person's between
@@ -256,9 +260,9 @@ const RESULT_NOTICES = new Set(['job_notice', 'repetition-guard']);
  * own: the request ends with it, and many endpoints take a request that ends with the user's
  * turn and no other.
  *
- * The note after a response stopped for repeating itself is sent the same way: with the results
- * of the calls that response made and that were not run, or, when it made none, as the message
- * the request ends with.
+ * The note after a response stopped for repeating itself, or cut at the output limit, is sent
+ * the same way: with the results of the calls that response made and that were not run, or, when
+ * it said something and made none, as the message the request ends with.
  */
 function isResultNotice(message: Message): boolean {
   return (

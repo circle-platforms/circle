@@ -30,7 +30,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import type { CircleEvent } from '../src/events.js';
 import type { ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 type Context = Parameters<typeof scratch>[0];
 
@@ -53,13 +53,15 @@ function session(t: Context, model: ScriptedModel) {
   const workspace = realpathSync(scratch(t));
   const home = realpathSync(scratch(t));
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(workspace, home, settings);
   app.runtime = runtime;
@@ -418,13 +420,15 @@ test('a model known not to read images gets the paths only, with a notice, and a
     ]),
     { imageInput: false },
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const notices: unknown[] = [];
   runtime.bus.subscribe((event: CircleEvent) => {

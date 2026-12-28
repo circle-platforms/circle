@@ -43,7 +43,7 @@ import {
   type ModelResponse,
   type ToolCall,
 } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 type Reply =
   Partial<ModelResponse> | ((request: ModelRequest) => Promise<ModelResponse>);
@@ -64,13 +64,15 @@ function session(t: Parameters<typeof scratch>[0], replies: Reply[]) {
     rendered = rows;
   };
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    ...ui.cardHooks(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      ...ui.cardHooks(),
+    }),
+  );
   app.runtime = runtime;
   cleanup(t, () => runtime.close());
   cleanup(t, () => {

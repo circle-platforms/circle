@@ -21,7 +21,7 @@ import {
   type Tool,
   type ToolCall,
 } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const VALUE = 'jump-host-value-the-model-must-not-see';
@@ -111,19 +111,21 @@ function scene(
     settings.allowed_commands = options.allowedCommands;
   const model = new ScriptedModel(replies);
   const fake = tools(ran);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    secrets: () => ({ JUMP_PW: VALUE, OTHER_PW: 'another-value-of-his' }),
-    ...(options.ask === false ? {} : { askBeforeSecrets: true }),
-    extraTools: [...Object.values(fake), ...(options.extra?.(ran) ?? [])],
-    approve: async (call) => {
-      cards.push(structuredClone(call));
-      return answers.shift() ?? 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      secrets: () => ({ JUMP_PW: VALUE, OTHER_PW: 'another-value-of-his' }),
+      ...(options.ask === false ? {} : { askBeforeSecrets: true }),
+      extraTools: [...Object.values(fake), ...(options.extra?.(ran) ?? [])],
+      approve: async (call) => {
+        cards.push(structuredClone(call));
+        return answers.shift() ?? 'approve';
+      },
+    }),
+  );
   runtime.setMode(options.mode ?? 'auto');
   cleanup(t, () => runtime.close());
   return { runtime, ran, cards, model, root };

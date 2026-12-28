@@ -28,7 +28,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { Sandbox } from '../src/sandbox.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 test('secret requests are private, validated and discoverable, and values reach the target without appearing in confirmations', async (t) => {
   const root = scratch(t);
   const target = join(root, 'private', 'device.env');
@@ -260,16 +260,18 @@ test('headless ordinary questions are returned for chat, while secrets use the f
     },
     { message: { id: 'done', role: 'assistant', content: 'configured' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    secret: async (request) => {
-      await submitAnswer(root, request.id, secret);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      secret: async (request) => {
+        await submitAnswer(root, request.id, secret);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const events: unknown[] = [];
   runtime.bus.subscribe((event) => events.push(event));

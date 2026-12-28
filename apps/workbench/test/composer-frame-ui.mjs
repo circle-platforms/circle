@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
+import { composerClass } from 'circle-design/components/composer';
+import { MODEL_PARTS } from 'circle-design/components/model-picker';
+import { sel } from './helpers/design.mjs';
+
+const composerSel = `.composer-area ${sel(composerClass())}`;
 
 // The message box while a turn works, and the model's name under it: one ring
 // of the brand colours round the box in every approval mode, the mode's colour
@@ -93,16 +98,16 @@ try {
       }, seed);
       await page.reload();
       await message.waitFor();
-      const composer = page.locator('.composer-area .ch-composer');
+      const composer = page.locator(composerSel);
       await page.waitForFunction(
-        () =>
-          document.querySelector('.composer-area .ch-composer')?.dataset
-            .state === 'working',
+        (selector) =>
+          document.querySelector(selector)?.dataset.state === 'working',
+        composerSel,
       );
       // Focus is on the box while a turn works, as it is when a person writes.
       await message.focus();
 
-      const name = page.locator('.composer-area .ch-model-name');
+      const name = page.locator(`.composer-area ${sel(MODEL_PARTS.name)}`);
       assert.equal(await name.textContent(), MODEL, where);
       const fit = await name.evaluate((node) => {
         const range = document.createRange();
@@ -158,8 +163,8 @@ try {
       await page.reload();
       await message.waitFor();
       await page.waitForFunction(
-        () =>
-          !document.querySelector('.composer-area .ch-composer')?.dataset.state,
+        (selector) => !document.querySelector(selector)?.dataset.state,
+        composerSel,
       );
       const rest = await composer.evaluate(frameOf);
       const rest_ = `${where} at rest: ${JSON.stringify(rest)}`;

@@ -5,7 +5,7 @@ import { GatewayModel } from '../src/model.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveCredentials } from '../src/settings.js';
 import type { Message, ModelRequest } from '../src/types.js';
-import { cleanupServer, scratch } from './helpers.js';
+import { cleanupServer, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 interface Seen {
   session?: string;
@@ -206,16 +206,18 @@ test('the steps of one turn of a conversation bring the token back, and the next
       : text('answered'),
   );
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: f.home,
-    userHome: root,
-    localContext: false,
-    headless: true,
-    bundledExtensions: false,
-    model: f.model,
-    settings: f.settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: f.home,
+      userHome: root,
+      localContext: false,
+      headless: true,
+      bundledExtensions: false,
+      model: f.model,
+      settings: f.settings,
+    }),
+  );
   try {
     assert.equal((await runtime.harness.run('first')).answer, 'answered');
     assert.equal((await runtime.harness.run('second')).answer, 'answered');

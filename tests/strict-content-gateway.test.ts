@@ -12,7 +12,7 @@ import {
   trustFolder,
 } from '../src/settings.js';
 import { TITLE_MAX_TOKENS } from '../src/session_title.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 type Protocol = 'openai' | 'anthropic';
 type Body = { model: string; max_tokens?: number; messages: any[] };
@@ -284,13 +284,15 @@ for (const protocol of ['openai', 'anthropic'] as const)
     };
     saveCredentials({ api_key: 'synthetic' }, home);
     saveSettings(settings, home);
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      settings,
-      model: new GatewayModel(settings, home),
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings,
+        model: new GatewayModel(settings, home),
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
 
     // Plan, finish a step, then stop the turn while the model is thinking.

@@ -5,6 +5,11 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openNativeProjectFile } from '../../desktop/test/helpers/native-project-file.mjs';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { sel } from './helpers/design.mjs';
+
+const drawerFile = sel(DRAWER_PARTS.file);
+const drawerFileIndex = sel(DRAWER_PARTS.fileIndex);
 
 // Access to one file outside the folder is a setting of the current conversation, under
 // settings → file access, and no entry of the file index: the index offers its tree and
@@ -51,23 +56,26 @@ try {
     // drawer has the room for both. The drawer widens to 760 pixels for a file (the
     // sidebar folds at 1280), and the narrow window lays it over the conversation at its
     // full width, so at both widths the document and the tree share it.
-    await page.waitForFunction(() => {
-      const box = (selector) => {
-        const node = document.querySelector(selector);
-        return node?.getClientRects().length
-          ? node.getBoundingClientRect()
-          : null;
-      };
-      const content = box('[data-drawer-mode="files"] .ch-drawer-file');
-      const index = box('[data-drawer-mode="files"] .ch-drawer-file-index');
-      return (
-        !!content &&
-        !!index &&
-        content.width > 0 &&
-        index.width > 0 &&
-        index.left >= content.right - 1
-      );
-    });
+    await page.waitForFunction(
+      ({ fileSel, indexSel }) => {
+        const box = (selector) => {
+          const node = document.querySelector(selector);
+          return node?.getClientRects().length
+            ? node.getBoundingClientRect()
+            : null;
+        };
+        const content = box(`[data-drawer-mode="files"] ${fileSel}`);
+        const index = box(`[data-drawer-mode="files"] ${indexSel}`);
+        return (
+          !!content &&
+          !!index &&
+          content.width > 0 &&
+          index.width > 0 &&
+          index.left >= content.right - 1
+        );
+      },
+      { fileSel: drawerFile, indexSel: drawerFileIndex },
+    );
     // The index offers its tree and its filter, and nothing about files outside the folder.
     const index = page.locator('[data-context-index-resource="files"]');
     await index.waitFor();

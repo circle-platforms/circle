@@ -100,12 +100,14 @@ export function analyze(messages: Message[], window = 8): LoopStats {
     if (message.tool_calls?.length) rounds.push([]);
     for (const call of message.tool_calls ?? []) {
       const mutates = MUTATING_FILE_TOOLS.has(call.name);
-      // The same change made again is itself the repetition
       calls.push(
-        fingerprint(
-          call.name,
-          mutates ? call.args : { ...call.args, __rev: changes },
-        ),
+        fingerprint(call.name, {
+          ...call.args,
+          // Arguments that broke off are stored as none, and what was written of them here
+          __raw: call.raw_args,
+          // The same change made again is itself the repetition
+          ...(mutates ? {} : { __rev: changes }),
+        }),
       );
       if (call.name.toLowerCase().includes('read')) {
         const args = Object.fromEntries(

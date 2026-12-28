@@ -10,7 +10,14 @@ import {
 import { defaultSettings } from '../src/settings.js';
 import type { ScriptedModel } from '../src/testing.js';
 import { emptyUsage, type Message, type ModelResponse } from '../src/types.js';
-import { askedBy, cleanup, modelByAsker, scratch, until } from './helpers.js';
+import {
+  askedBy,
+  cleanup,
+  modelByAsker,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 // Subagents that start subagents of their own, the limits on how deep and how many, and who each layer is
 
@@ -52,13 +59,15 @@ function runtimeFor(
   paths: ReturnType<typeof folders>,
   model: ScriptedModel,
 ) {
-  const runtime = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   return runtime;
@@ -391,17 +400,19 @@ test("a subagent's card waits under the background job it works for, also the ca
       reply('two done'),
     ],
   });
-  const runtime = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.userHome,
-    settings: defaultSettings(),
-    model,
-    approve: async (_call, _signal, origin) => {
-      origins.push(origin?.jobId);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.userHome,
+      settings: defaultSettings(),
+      model,
+      approve: async (_call, _signal, origin) => {
+        origins.push(origin?.jobId);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('go');
   await until(() => runtime.jobs.list()[0]?.status === 'done');

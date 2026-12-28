@@ -17,7 +17,7 @@ import { convertOldHooks } from '../src/hook_migration.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 
 /** Synthetic PNG bytes: the signature and the start of a header. */
 const PNG = Buffer.from('89504e470d0a1a0a0000000d4948445200000001', 'hex');
@@ -250,17 +250,19 @@ test("through a session: the hook gets the browser's page for the tool call, and
     },
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-    hookScreenshot: async (sessionId) => {
-      sessions.push(sessionId);
-      return PNG;
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+      hookScreenshot: async (sessionId) => {
+        sessions.push(sessionId);
+        return PNG;
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.harness.run('read the notes');

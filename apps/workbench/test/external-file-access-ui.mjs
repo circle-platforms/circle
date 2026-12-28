@@ -4,6 +4,8 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { ROW_PARTS } from 'circle-design/components/list-row';
+import { sel } from './helpers/design.mjs';
 const output = process.env.CIRCLE_EXTERNAL_FILES_UI_EVIDENCE_DIR;
 if (output) await mkdir(output, { recursive: true });
 const server = await createServer({
@@ -189,7 +191,7 @@ try {
         );
         assert.equal(
           await visual
-            .locator('.external-file-grant .ch-row-meta')
+            .locator(`.external-file-grant ${sel(ROW_PARTS.meta)}`)
             .textContent(),
           language === 'en'
             ? 'read and write · current session only'

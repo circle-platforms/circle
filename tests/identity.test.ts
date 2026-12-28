@@ -6,7 +6,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const reply = (
@@ -94,13 +94,15 @@ test("a subagent's calls carry the conversation's session everywhere, with its o
     if (inherited === undefined) delete process.env.CIRCLE_AGENT_ID;
     else process.env.CIRCLE_AGENT_ID = inherited;
   });
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);

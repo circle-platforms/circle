@@ -30,7 +30,7 @@ import {
   type Message,
   type ToolCall,
 } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const assistant = (
   text: string,
@@ -91,24 +91,26 @@ function session(
   options.prepare?.(dirs);
   const model = new ScriptedModel(replies);
   const asked: { name: string; origin?: InteractionContext }[] = [];
-  const runtime = new AgentRuntime({
-    ...dirs,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    ...(options.unattended
-      ? {}
-      : {
-          approve: async (
-            toolCall: ToolCall,
-            _signal: AbortSignal,
-            origin?: InteractionContext,
-          ) => {
-            asked.push({ name: toolCall.name, origin });
-            return options.answer?.(toolCall) ?? 'approve';
-          },
-        }),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...dirs,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      ...(options.unattended
+        ? {}
+        : {
+            approve: async (
+              toolCall: ToolCall,
+              _signal: AbortSignal,
+              origin?: InteractionContext,
+            ) => {
+              asked.push({ name: toolCall.name, origin });
+              return options.answer?.(toolCall) ?? 'approve';
+            },
+          }),
+    }),
+  );
   cleanup(t, () => runtime.close());
   return { ...dirs, model, asked, runtime };
 }
@@ -618,16 +620,18 @@ test('a steering message or a queued follow-up ends the grant like any message',
           ]),
     ]);
     const asked: string[] = [];
-    runtime = new AgentRuntime({
-      ...dirs,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      approve: async (toolCall) => {
-        asked.push(String(toolCall.args.file_path));
-        return 'approve';
-      },
-    });
+    runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        ...dirs,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        approve: async (toolCall) => {
+          asked.push(String(toolCall.args.file_path));
+          return 'approve';
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('go');
     assert.deepEqual(

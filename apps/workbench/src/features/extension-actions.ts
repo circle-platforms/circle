@@ -24,6 +24,17 @@ export interface ExtensionSnapshotRow {
   enabled: boolean;
   error?: string;
   view?: unknown;
+  commands?: readonly string[];
+}
+
+function immediateExtensionReady(
+  name: string,
+  extension: ExtensionSnapshotRow,
+): boolean {
+  if (name === 'hub') return Boolean(extension.commands?.includes('hub'));
+  const provider = (extension.view as { provider?: string } | undefined)
+    ?.provider;
+  return provider === name;
 }
 
 export function phaseAfterExtensionSave(
@@ -54,15 +65,14 @@ export function reconcileExtensionAction(
     action.phase !== 'load-error'
   )
     return 'keep';
-  const provider = (extension.view as { provider?: string } | undefined)
-    ?.provider;
   if (action.phase === 'complete') {
     if (extension.enabled !== action.target)
       return { ...action, phase: 'waiting' };
     if (
       !action.target ||
       (!extension.error &&
-        (!extensionAppliesImmediately(name) || provider === name))
+        (!extensionAppliesImmediately(name) ||
+          immediateExtensionReady(name, extension)))
     )
       return 'keep';
     if (!extension.error) return { ...action, phase: 'waiting' };
@@ -76,8 +86,15 @@ export function reconcileExtensionAction(
     action.target &&
     extension.enabled &&
     !extension.error &&
-    (extensionAppliesImmediately(name) ? provider === name : !!action.reloaded);
-  if ((!action.target && !extension.enabled && !extension.view) || loaded)
-    return { ...action, phase: 'complete' };
+    (extensionAppliesImmediately(name)
+      ? immediateExtensionReady(name, extension)
+      : !!action.reloaded);
+  const unloaded =
+    !action.target &&
+    !extension.enabled &&
+    !extension.view &&
+    (!extensionAppliesImmediately(name) ||
+      !immediateExtensionReady(name, extension));
+  if (unloaded || loaded) return { ...action, phase: 'complete' };
   return 'keep';
 }

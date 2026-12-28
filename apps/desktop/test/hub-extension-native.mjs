@@ -195,6 +195,10 @@ try {
     .getByRole('status')
     .getByText('not connected', { exact: true })
     .waitFor();
+  await listed
+    .getByRole('status')
+    .getByText('extension disabled', { exact: true })
+    .waitFor();
   const before = peer.requests.length;
   await listedSwitch.check();
   await waitFor(async () => {
@@ -205,6 +209,14 @@ try {
       row.tools.length === 2
     );
   }, 'the Hub back with its extension');
+  await listed
+    .getByRole('status')
+    .getByText('extension enabled', { exact: true })
+    .waitFor();
+  assert.equal(
+    await listed.getByText('enabling extension', { exact: true }).count(),
+    0,
+  );
   assert.equal(
     peer.requests
       .slice(before)

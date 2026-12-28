@@ -12,7 +12,7 @@ import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { buildTools } from '../src/tools.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const assistant = (
   content: string,
@@ -54,37 +54,39 @@ test('a turn of text-tool writes is rewound after Circle restarts', async (t) =>
   writeFileSync(at('a.txt'), 'one\n');
   writeFileSync(at('b.txt'), 'two\n');
   const settings = trustFolder(defaultSettings(), workspace);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model: new ScriptedModel([
-      {
-        message: assistant('', [
-          call('read_file', { file_path: 'a.txt' }),
-          call('read_file', { file_path: 'b.txt' }),
-        ]),
-      },
-      {
-        message: assistant('', [
-          call('write_file', { file_path: 'a.txt', content: 'ten\n' }),
-          call('edit_file', {
-            file_path: 'b.txt',
-            old_string: 'two',
-            new_string: 'twenty',
-          }),
-          // A patch that deletes asks even in auto mode, so nobody would answer it
-          // here: the move-and-delete path is checked on its own below.
-          call('apply_patch', {
-            patchText:
-              '*** Begin Patch\n*** Add File: new.txt\n+created\n*** End Patch\n',
-          }),
-        ]),
-      },
-      { message: assistant('done') },
-    ]),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model: new ScriptedModel([
+        {
+          message: assistant('', [
+            call('read_file', { file_path: 'a.txt' }),
+            call('read_file', { file_path: 'b.txt' }),
+          ]),
+        },
+        {
+          message: assistant('', [
+            call('write_file', { file_path: 'a.txt', content: 'ten\n' }),
+            call('edit_file', {
+              file_path: 'b.txt',
+              old_string: 'two',
+              new_string: 'twenty',
+            }),
+            // A patch that deletes asks even in auto mode, so nobody would answer it
+            // here: the move-and-delete path is checked on its own below.
+            call('apply_patch', {
+              patchText:
+                '*** Begin Patch\n*** Add File: new.txt\n+created\n*** End Patch\n',
+            }),
+          ]),
+        },
+        { message: assistant('done') },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const sessionId = runtime.session.id;
   runtime.setMode('auto');
@@ -110,14 +112,16 @@ test('a turn of text-tool writes is rewound after Circle restarts', async (t) =>
   );
   await runtime.close();
   // A second Circle over the same conversation still offers that turn, and puts files back.
-  const again = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    session: sessionId,
-    model: new ScriptedModel([{ message: assistant('back again') }]),
-    headless: true,
-  });
+  const again = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      session: sessionId,
+      model: new ScriptedModel([{ message: assistant('back again') }]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => again.close());
   assert.deepEqual(again.fileRewind!.availableTurns(), [turn.id]);
   const preview = await again.fileRewind!.preview(turn.id, fresh());

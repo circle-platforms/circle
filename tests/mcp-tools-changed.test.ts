@@ -11,7 +11,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelResponse } from '../src/types.js';
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubOptions, type StubTool } from './mcp-stub.js';
 
 const CHANGED = 'notifications/tools/list_changed';
@@ -45,13 +45,15 @@ async function world(
     JSON.stringify({ rules: [{ tool: 'mcp__hub__*', effect: 'allow' }] }),
   );
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   // The client holds a stream open for what the server sends of its own

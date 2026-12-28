@@ -35,7 +35,7 @@ import type {
   ModelResponse,
 } from '../src/types.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 test('fallback titles stay short and drop a leading please', () => {
   assert.equal(fallbackTitle('hello'), 'hello');
@@ -667,15 +667,17 @@ test('the runtime wrapper keeps side requests and can name the session', async (
     bundledRoot: false,
   }).model(model);
   assert.equal(wrapped.sideRequests, true);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: wrapped,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: wrapped,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(runtime.harness.model.sideRequests, true);
   await runtime.harness.run(LONG);
@@ -1262,16 +1264,18 @@ test('opening a session replaces a reasoning title and a number fragment', async
   store.append(kept.id, [{ id: 'k', role: 'user', content: login }]);
   store.rename(kept.id, 'Login bug fix');
   store.close();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    session: number.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      session: number.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.match(runtime.store.get(number.id)!.title, /1500/);
   assert.equal(runtime.store.get(number.id)!.title, fallbackTitle(essay));
@@ -1319,16 +1323,18 @@ test('opening a finished session re-requests a title that is only the trimmed pr
   store.rename(hi.id, 'hi');
   store.close();
   const model = new TitleModel('done', 'Go 你好世界程序请求');
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    session: finished.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      session: finished.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const titleCalls = () =>
     model.requests.filter(
@@ -1343,31 +1349,35 @@ test('opening a finished session re-requests a title that is only the trimmed pr
   assert.equal(runtime.store.get(chosen.id)!.title, 'Custom name');
   assert.equal(runtime.store.get(hi.id)!.title, 'hi');
   const quiet = new TitleModel('done', 'should not be asked');
-  const greeting = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: quiet,
-    session: hi.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const greeting = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: quiet,
+      session: hi.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => greeting.close());
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(quiet.requests.length, 0);
   assert.equal(greeting.store.get(hi.id)!.title, 'hi');
   const held = new TitleModel('done', 'should not be asked');
-  const pending = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: held,
-    session: unanswered.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const pending = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: held,
+      session: unanswered.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => pending.close());
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(held.requests.length, 0);
@@ -1416,16 +1426,18 @@ test('opening a finished session replaces a missing, cut-off or done-sounding ti
   const open = (id: string, title: string, failTitle = false) => {
     const model = new TitleModel('done', title);
     model.failTitle = failTitle;
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      session: id,
-      headless: true,
-      localContext: false,
-      bundledExtensions: false,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        session: id,
+        headless: true,
+        localContext: false,
+        bundledExtensions: false,
+      }),
+    );
     cleanup(t, () => runtime.close());
     return { model, runtime };
   };
@@ -1521,16 +1533,18 @@ test('opening repairs a mid-word cut, a shown cut, and a glued title', async (t)
   store.close();
   for (const id of [demo.id, shown.id, glued.id]) {
     const model = new TitleModel('done', 'Tail recursion');
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      session: id,
-      headless: true,
-      localContext: false,
-      bundledExtensions: false,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        session: id,
+        headless: true,
+        localContext: false,
+        bundledExtensions: false,
+      }),
+    );
     cleanup(t, () => runtime.close());
     assert.equal(
       model.requests.filter(
@@ -1733,17 +1747,19 @@ test('a conversation is named after what it was started for, whatever comes befo
     const { id } = store.create(root, model.model);
     if (messages.length) store.append(id, messages);
     store.close();
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      session: id,
-      headless: true,
-      localContext: false,
-      bundledExtensions: false,
-      holdTitle: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        session: id,
+        headless: true,
+        localContext: false,
+        bundledExtensions: false,
+        holdTitle: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     return { runtime, title: () => runtime.store.get(id)!.title };
   };
@@ -2072,17 +2088,19 @@ test('opening names a conversation that was never answered, and one with a goal 
     const { id } = store.create(root, model.model);
     store.append(id, messages);
     store.close();
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      session: id,
-      headless: true,
-      localContext: false,
-      bundledExtensions: false,
-      holdTitle: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        session: id,
+        headless: true,
+        localContext: false,
+        bundledExtensions: false,
+        holdTitle: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.finishTitle();
     assert.equal(runtime.store.get(id)!.title, title);

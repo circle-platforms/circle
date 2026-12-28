@@ -6,7 +6,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { PLAN_CHOICES, planAnswer } from '../src/plan_file.js';
 import { emptyUsage, type Message, type ModelRequest } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 
 const reply = (
   id: string,
@@ -40,17 +40,19 @@ function planning(t: Parameters<typeof scratch>[0], answer: unknown) {
     exit,
     { message: reply('done', 'ok') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    question: async (args) => {
-      asked.push(args);
-      return JSON.stringify(answer);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      question: async (args) => {
+        asked.push(args);
+        return JSON.stringify(answer);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('plan');
   const result = () =>
@@ -166,14 +168,16 @@ test('a fork starts with a copy of the plan its history wrote, and keeps its own
   const home = runtime.options.home;
   const workspace = runtime.options.workspace;
   await runtime.close();
-  const forked = new AgentRuntime({
-    home,
-    workspace,
-    session: fork.id,
-    settings: defaultSettings(),
-    model: new ScriptedModel([]),
-    headless: true,
-  });
+  const forked = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      session: fork.id,
+      settings: defaultSettings(),
+      model: new ScriptedModel([]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => forked.close());
   assert.notEqual(forked.planFile.path, source);
   assert.equal(forked.plan()!.text, '# Plan\n\n1. change calc\n');

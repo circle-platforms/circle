@@ -12,6 +12,7 @@ import {
   DEFAULT_CREDENTIAL_FILES,
   wildcard,
 } from './approvals.js';
+import type { KeyFolder } from './key_folder.js';
 import { decodeOutput } from './output_encoding.js';
 import { PLAN_FOLDER } from './plan_file.js';
 import { protectedWorkspaceName } from './file_patterns.js';
@@ -349,6 +350,8 @@ export class Sandbox {
   skillFolders?: () => string[];
   /** Set by a runtime: the folder of this run for what commands and file tools put down for a while. */
   scratchFolder?: string;
+  /** Set by a runtime: where its commands may name a certificate or key. Unset, nowhere. */
+  keys?: KeyFolder;
   private worktreeCache?: { roots: string[]; at: number };
   /**
    * The checkout of this repository, other than the workspace, that a resolved path is in.
@@ -488,6 +491,18 @@ export class Sandbox {
         `/${PLAN_FOLDER}/ holds only this conversation's plan, ${own.file}. Write other documents into the workspace, where the person can open, review and commit them.`,
       );
   }
+  /** Refuses a command that no approval lets run, such as one that names a credential file. */
+  checkCommand(command: string): void {
+    const found = classifyCommand(
+      command,
+      this.credentialFiles,
+      0,
+      process.platform,
+      this.keys,
+    );
+    if (found.verdict === 'DENY')
+      throw new Error(found.message || found.reason);
+  }
   async execute(
     command: string,
     signal: AbortSignal,
@@ -496,9 +511,7 @@ export class Sandbox {
     /** A secret's value went into the command: no other process gets to read it. */
     secret = false,
   ): Promise<{ output: string; exit_code: number; timed_out: boolean }> {
-    const found = classifyCommand(command, this.credentialFiles);
-    if (found.verdict === 'DENY')
-      throw new Error(found.message || found.reason);
+    this.checkCommand(command);
     signal.throwIfAborted();
     requireFolder(this.workspace, COMMAND_NOT_RUN);
     const hidden =

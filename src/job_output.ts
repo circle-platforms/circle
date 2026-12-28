@@ -7,10 +7,12 @@ import { mayStillRun, processExists } from './process_alive.js';
  * What commands print, on disk. A run is one registry of commands in one process. It has a
  * folder in the project's data folder, `background_jobs/<pid>-<began>-<id>/`, with the output
  * of each command in `run-<n>.log`, and one of the same name under `scratch/` for what the
- * commands write there for the model to read back.
+ * commands write there for the model to read back. The certificates and keys that commands
+ * generate are under `keys/`, in a folder of that name again, which goes when the run ends.
  */
 export const OUTPUT_FOLDER = 'background_jobs';
 export const SCRATCH_FOLDER = 'scratch';
+export const KEY_FOLDER = 'keys';
 /** In a run's folder: `<n> <conversation>` for each command. */
 const OWNERS = 'owners';
 const DAY = 86_400_000;
@@ -41,7 +43,7 @@ export function outputFile(
 
 /** The folders that runs left whose process is gone, a day after each began. */
 export function endedRuns(dataFolder: string): string[] {
-  return [OUTPUT_FOLDER, SCRATCH_FOLDER].flatMap((parent) =>
+  return [OUTPUT_FOLDER, SCRATCH_FOLDER, KEY_FOLDER].flatMap((parent) =>
     runsIn(join(dataFolder, parent))
       .filter(
         ({ name, pid, began }) =>

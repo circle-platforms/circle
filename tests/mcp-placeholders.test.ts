@@ -9,7 +9,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, writePrivateJson } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const endpoint = 'http://192.0.2.10:7420/mcp';
 const none = { variables: {}, secrets: {}, until: Infinity };
@@ -157,13 +157,15 @@ test('a run keeps what it read only while nothing it came from changed: a secret
     { access_token: 'short-lived', token_type: 'Bearer' },
     Date.now() + 400,
   );
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(runtime.runSecrets().DOCS_TOKEN, 'short-lived');
   assert.equal(runtime.runVariables().DOCS_URL, endpoint);

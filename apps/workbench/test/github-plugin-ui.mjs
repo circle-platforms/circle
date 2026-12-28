@@ -3,6 +3,18 @@ import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
+import { btnClass } from 'circle-design/components/button';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { TECH_PARTS } from 'circle-design/components/tech-details';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { added, sel } from './helpers/design.mjs';
+
+const wbPage = sel(WB_PARTS.page);
+const primaryBtn = added(btnClass({ variant: 'primary' }), btnClass());
+const dangerBtn = sel(btnClass({ variant: 'danger' }));
+const dialogIndex = sel(DIALOG_PARTS.index);
+const dialogIndexList = sel(DIALOG_PARTS.indexList);
+const techChev = sel(TECH_PARTS.chev);
 const output = process.env.CIRCLE_UI_EVIDENCE || '/tmp/circle-github-plugin-ui';
 await mkdir(output, { recursive: true });
 const server = await createServer({
@@ -53,23 +65,24 @@ try {
         );
         const tryName = label('try in a conversation', '在对话中试用');
         const overflow = () =>
-          page.evaluate(() => {
+          page.evaluate((pageSel) => {
             const card = document.querySelector('#github-connection');
             return {
               page:
-                document.querySelector('.ch-wb-page').scrollWidth -
-                document.querySelector('.ch-wb-page').clientWidth,
+                document.querySelector(pageSel).scrollWidth -
+                document.querySelector(pageSel).clientWidth,
               card: card.scrollWidth - card.clientWidth,
             };
-          });
+          }, wbPage);
         const primaries = () =>
           detail
-            .locator('button.ch-btn--primary')
+            .locator(`button${primaryBtn}`)
             .evaluateAll((nodes) => nodes.map((node) => node.textContent));
         // The dialog the details are shown in takes the keyboard when it opens, into its
         // search box; the switch is used after that, not under it.
-        await page.waitForFunction(() =>
-          document.activeElement?.matches('.ch-dialog-index input'),
+        await page.waitForFunction(
+          (indexSel) => document.activeElement?.matches(`${indexSel} input`),
+          dialogIndex,
         );
         // The switch sits in the summary itself, not behind a fold.
         await detail.getByText(turnOn, { exact: true }).waitFor();
@@ -156,7 +169,7 @@ try {
           .all())
           // The design library's technical details draw their own arrow.
           assert.equal(
-            await summary.locator('.ch-tech-chev').isVisible(),
+            await summary.locator(techChev).isVisible(),
             true,
             'existing disclosure arrows stay visible',
           );
@@ -261,16 +274,15 @@ try {
           .waitFor();
         assert.equal(await tryButton.isEnabled(), true);
         assert.equal(
-          await tryButton.evaluate((button) =>
-            button.classList.contains('ch-btn--primary'),
+          await tryButton.evaluate(
+            (button, selector) => button.matches(selector),
+            primaryBtn,
           ),
           false,
           'the example is a secondary action',
         );
         assert.equal(
-          await detail
-            .locator('.github-summary button.ch-btn--primary')
-            .count(),
+          await detail.locator(`.github-summary button${primaryBtn}`).count(),
           0,
           'connected: nothing in the summary competes as a primary action',
         );
@@ -280,7 +292,10 @@ try {
               name: label('disconnect', '断开连接'),
               exact: true,
             })
-            .evaluate((button) => button.classList.contains('ch-btn--danger')),
+            .evaluate(
+              (button, selector) => button.matches(selector),
+              dangerBtn,
+            ),
           true,
         );
         // What Circle can do is listed in plain words, not folded.
@@ -366,7 +381,7 @@ try {
         );
         assert.equal(
           await page
-            .locator('.ch-dialog-index-list')
+            .locator(dialogIndexList)
             .getByRole('button', { name: 'GitHub', exact: true })
             .count(),
           0,
@@ -376,7 +391,7 @@ try {
         await detail.waitFor();
         assert.equal(
           await page
-            .locator(".ch-dialog-index [aria-current='page']")
+            .locator(`${dialogIndex} [aria-current='page']`)
             .textContent(),
           label('extensions', '扩展'),
           'the details open inside the dialog, under extensions',

@@ -10,7 +10,7 @@ import { Sandbox } from '../src/sandbox.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { buildTools } from '../src/tools.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('patch planning uses one supplied snapshot and never writes, including move and delete', (t) => {
   const workspace = realpathSync(scratch(t));
@@ -213,14 +213,16 @@ for (const mode of ['read-only', 'credential'] as const) {
       },
       { message: { id: 'done', role: 'assistant', content: 'done' } },
     ]);
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      fileMutations: backend,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        fileMutations: backend,
+      }),
+    );
     cleanup(t, () => runtime.close());
     if (mode === 'read-only') runtime.harness.planMode = true;
     await runtime.harness.run('try the denied change');

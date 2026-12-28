@@ -28,7 +28,7 @@ import {
 } from '../src/types.js';
 import { sessionOccupied } from '../src/session_lock.js';
 import { saveSecret } from '../src/secrets.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 type Reply =
   Partial<ModelResponse> | ((request: ModelRequest) => Promise<ModelResponse>);
@@ -1092,15 +1092,19 @@ test('an internal reminder cannot become the fallback position of a prior failur
 test('a view-only session keeps the typed message and says why it was not sent', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'stored', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        {
+          message: { id: 'stored', role: 'assistant', content: 'stored reply' },
+        },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
   const { app, ui } = await session(t, [], {
@@ -1131,15 +1135,19 @@ async function occupiedPair(
 ) {
   const home = scratch(t);
   const workspace = scratch(t);
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'stored', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        {
+          message: { id: 'stored', role: 'assistant', content: 'stored reply' },
+        },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
   const opened = await session(t, replies, {

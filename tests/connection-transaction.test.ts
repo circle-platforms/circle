@@ -14,7 +14,7 @@ import {
   saveSettingsChange,
   withConnectionLock,
 } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('connection transactions are reentrant and preserve the settings read-modify-write boundary', (t) => {
   const home = scratch(t);
@@ -95,14 +95,16 @@ test('a new runtime cannot construct an old-host SDK from credentials written ha
   cleanup(t, () => attempted?.close());
   assert.throws(
     () =>
-      (attempted = new AgentRuntime({
-        workspace,
-        home,
-        userHome: home,
-        settings: stale,
-        headless: true,
-        bundledExtensions: false,
-      })),
+      (attempted = new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          userHome: home,
+          settings: stale,
+          headless: true,
+          bundledExtensions: false,
+        }),
+      )),
     /saved connection changed/,
     'SDK creation waits for the complete pair and rejects stale endpoint settings',
   );

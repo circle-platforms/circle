@@ -15,7 +15,8 @@ import {
   readSearchableFile,
 } from '../src/grep_tool.js';
 import { MAX_LINE_CHARS } from '../src/file_read.js';
-import { cleanup, scratch } from './helpers.js';
+import { WALK_LIMITS } from '../src/folder_walk.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function project(t: { after(fn: () => void): void }): string {
   const root = realpathSync(scratch(t));
@@ -257,6 +258,42 @@ test('a search that finds nothing says what it would find if case did not count,
   assert.match((await said({ pattern: 'WORD' }))!, /written `Word`\.$/);
 });
 
+test('grep and glob end in a folder with more files than they go through, and hand back what they found as a part', async (t) => {
+  const root = realpathSync(scratch(t));
+  for (let folder = 0; folder < 20; folder++) {
+    mkdirSync(join(root, `folder-${folder}`));
+    for (let file = 0; file < 10; file++)
+      writeFileSync(join(root, `folder-${folder}`, `${file}.md`), 'needle\n');
+  }
+  const tools = buildTools(new Sandbox(root));
+  const run = async (name: string, args: Record<string, unknown>) =>
+    tools
+      .find((tool) => tool.name === name)!
+      .run(args, { signal: new AbortController().signal, sessionId: 'test' });
+  const found = (text: string) => text.match(/^.*\d\.md$/gm)?.length ?? 0;
+  const calls = [
+    ['grep', { pattern: 'needle', glob: '*.md' }],
+    ['glob', { pattern: '**/*.md' }],
+  ] as const;
+  const usual = { ...WALK_LIMITS };
+  t.after(() => Object.assign(WALK_LIMITS, usual));
+  for (const [name, args] of calls) {
+    Object.assign(WALK_LIMITS, usual);
+    const whole = await run(name, args);
+    assert.equal(found(whole), 200, name);
+    assert.doesNotMatch(whole, /only a part/, name);
+    WALK_LIMITS.entries = 100;
+    const part = await run(name, args);
+    assert.ok(found(part) > 0 && found(part) <= 80, `${name} ${found(part)}`);
+    assert.match(
+      part,
+      /Note: only a part was searched\. A search ends after 100 files and folders or 60 seconds.*give a more specific path/,
+    );
+    WALK_LIMITS.ms = 0;
+    assert.match(await run(name, args), /only a part was searched/, name);
+  }
+});
+
 test('a list of paths that is cut says so before them, and how many there are', () => {
   assert.equal(pathList(['a', 'b'], 2), 'a\nb');
   assert.equal(
@@ -485,13 +522,15 @@ test('task requires subagent_type, and a call without it starts nothing', async 
     },
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const task = runtime.harness.tools.find((tool) => tool.name === 'task')!;
   assert.deepEqual((task.parameters as { required: string[] }).required, [

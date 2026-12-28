@@ -33,7 +33,7 @@ import {
 } from '../src/types.js';
 import type { Job } from '../src/jobs.js';
 import type { EventKind } from '../src/events.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 const reply = (
   content: string,
@@ -618,13 +618,15 @@ test('a background subagent job shows its step as a tool row does, not the raw c
       ) as ModelResponse;
     }),
   );
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('go');
   await until(() => seen !== undefined);
@@ -733,13 +735,15 @@ test('background jobs withhold thinking and retain the last tool step across rou
     return reply('finished bg');
   };
   const model = new ScriptedModel(Array.from({ length: 10 }, () => route));
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, async () => {
     releaseRound2();
     await runtime.close();

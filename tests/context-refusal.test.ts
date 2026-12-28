@@ -7,7 +7,12 @@ import { ModelCompletionFailure } from '../src/model_completion.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, saveCredentials } from '../src/settings.js';
-import { cleanup, cleanupServer, scratch } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 // An endpoint whose context is far smaller than its model's catalog window, and that says
 // so the way OpenAI does: "too long", with no limit in it.
@@ -91,16 +96,18 @@ async function world(t: TestContext, refuseEveryTurn = false) {
     { id: 'done-before', role: 'assistant', content: 'The old task is done.' },
   ]);
   store.close();
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings,
-    model,
-    session: session.id,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings,
+      model,
+      session: session.id,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   return { runtime, model, turns, summaries: () => summaries };
 }
@@ -156,15 +163,17 @@ test('a failed turn carries the words the endpoint said, for the person to read 
     };
     throw failure;
   };
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([refuse, refuse]),
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([refuse, refuse]),
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const errors: Record<string, unknown>[] = [];
   runtime.harness.bus.subscribe((event) => {

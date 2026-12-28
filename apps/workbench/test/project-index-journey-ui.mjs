@@ -3,6 +3,13 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { openNativeProjectFile } from '../../desktop/test/helpers/native-project-file.mjs';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const drawerFile = sel(DRAWER_PARTS.file);
+const drawerFileIndex = sel(DRAWER_PARTS.fileIndex);
+const wbSel = sel(wbClass());
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
@@ -47,17 +54,17 @@ try {
       // and the narrow window lays it over the conversation at 760, and in both the tree
       // stays beside the open document, where the helper finds the next file.
       await page.waitForFunction(
-        (mode) => {
+        ({ mode, fileSel, indexSel, rootSel }) => {
           const box = (selector) => {
             const node = document.querySelector(selector);
             return node?.getClientRects().length
               ? node.getBoundingClientRect()
               : null;
           };
-          const content = box('[data-drawer-mode="files"] .ch-drawer-file');
-          const index = box('[data-drawer-mode="files"] .ch-drawer-file-index');
+          const content = box(`[data-drawer-mode="files"] ${fileSel}`);
+          const index = box(`[data-drawer-mode="files"] ${indexSel}`);
           return (
-            document.querySelector('.ch-wb')?.dataset.inspectorMode === mode &&
+            document.querySelector(rootSel)?.dataset.inspectorMode === mode &&
             !!content &&
             !!index &&
             content.width > 0 &&
@@ -65,7 +72,12 @@ try {
             index.left >= content.right - 1
           );
         },
-        width >= 1050 ? 'split' : 'overlay',
+        {
+          mode: width >= 1050 ? 'split' : 'overlay',
+          fileSel: drawerFile,
+          indexSel: drawerFileIndex,
+          rootSel: wbSel,
+        },
       );
       await page
         .locator('.file-view')

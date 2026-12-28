@@ -10,7 +10,12 @@ import {
   trustFolder,
 } from '../src/settings.js';
 import { emptyUsage, type Message, type ModelResponse } from '../src/types.js';
-import { cleanup, scratch, summaryOf } from './helpers.js';
+import {
+  cleanup,
+  scratch,
+  summaryOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 const reply = (content: string, id = content): Partial<ModelResponse> => ({
   message: { id, role: 'assistant', content } as Message,
@@ -37,14 +42,16 @@ function fixture(
   writeFileSync(join(workspace, 'AGENTS.md'), 'RULES ONE');
   writeFileSync(join(workspace, 'MEMORY.md'), '# Memory\n\n- note one\n');
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   const change = (rules: string, note: string) => {
     writeFileSync(join(workspace, 'AGENTS.md'), rules);
@@ -204,14 +211,16 @@ test('a runtime without local context keeps no files, and reads them once it has
   for (const folder of [workspace, home, userHome]) mkdirSync(folder);
   writeFileSync(join(workspace, 'AGENTS.md'), 'RULES ONE');
   const model = new ScriptedModel([reply('one'), reply('two')]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-    localContext: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      localContext: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('first');
   assert.doesNotMatch(model.requests[0]!.system, /RULES ONE/);

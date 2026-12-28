@@ -3,6 +3,16 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { codeClass } from 'circle-design/components/code-block';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { STREAM_PARTS } from 'circle-design/components/streaming';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbOverview = sel(WB_PARTS.overview);
+const drawerView = sel(DRAWER_PARTS.view);
+const codeSel = sel(codeClass());
+const streamCopy = sel(STREAM_PARTS.copy);
 
 // One way to copy and one way to open, everywhere in the conversation: text copies itself
 // with the same icon in its top right corner, a folded text is copied from its row's head,
@@ -108,7 +118,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page.locator(`${wbOverview} .overview-card`).first().waitFor();
     await page.evaluate((steps) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');
@@ -189,7 +199,7 @@ try {
     await written
       .getByRole('button', { name: 'src/cache.ts', exact: true })
       .click();
-    const change = page.locator('.ch-drawer-view');
+    const change = page.locator(drawerView);
     await change.waitFor();
     assert.equal(
       await change.locator('.changes-path').textContent(),
@@ -208,16 +218,16 @@ try {
       name: word('copy command', '复制命令'),
       exact: true,
     });
-    const corner = await copyCommand.evaluate((button) => {
+    const corner = await copyCommand.evaluate((button, selector) => {
       // The corner of the command's block: its title row holds the button.
-      const block = button.closest('.ch-code').getBoundingClientRect();
+      const block = button.closest(selector).getBoundingClientRect();
       const box = button.getBoundingClientRect();
       return {
         top: Math.round(box.top - block.top),
         right: Math.round(block.right - box.right),
         inside: box.left > block.left && box.bottom < block.bottom,
       };
-    });
+    }, codeSel);
     assert.ok(corner.inside, JSON.stringify(corner));
     assert.ok(corner.top >= 0 && corner.top <= 10, JSON.stringify(corner));
     assert.ok(corner.right >= 0 && corner.right <= 10, JSON.stringify(corner));
@@ -231,7 +241,7 @@ try {
     assert.equal((await copied()).at(-1), command);
     // The code of an answer copies from its bar, with the same icon
     await page
-      .locator('.markdown .ch-code')
+      .locator(`.markdown ${codeSel}`)
       .getByRole('button', { name: word('copy code', '复制代码'), exact: true })
       .click();
     await page.waitForFunction(
@@ -246,10 +256,10 @@ try {
       exact: true,
     });
     assert.equal(
-      await failureCopy.evaluate((button) =>
-        button
-          .closest('.ch-stream-copy')
-          ?.parentElement?.matches('.failure-row'),
+      await failureCopy.evaluate(
+        (button, selector) =>
+          button.closest(selector)?.parentElement?.matches('.failure-row'),
+        streamCopy,
       ),
       true,
     );

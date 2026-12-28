@@ -5,6 +5,14 @@ import { fileURLToPath } from 'node:url';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { TREE_PARTS } from 'circle-design/components/tree-view';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbModes = sel(WB_PARTS.modes);
+const drawerView = sel(DRAWER_PARTS.view);
+const treeName = sel(TREE_PARTS.name);
 
 // What the overview leads to: the pull request button asks Circle for the create-pr skill,
 // a pull request's menu opens, copies its link or its failed CI log, an output opens its
@@ -56,9 +64,7 @@ try {
         name: w(`${name} panel`, `${name} 面板`),
         exact: true,
       });
-    const overviewButton = page.locator(
-      '.ch-wb-modes > [data-mode="overview"]',
-    );
+    const overviewButton = page.locator(`${wbModes} > [data-mode="overview"]`);
     const overview = page.locator('aside.overview');
     if ((await overviewButton.first().getAttribute('aria-pressed')) !== 'true')
       await overviewButton.first().click();
@@ -139,20 +145,22 @@ try {
       'true',
     );
     await page
-      .locator('.ch-drawer-view')
+      .locator(drawerView)
       .getByText('const pending = [...session.pending];')
       .first()
       .waitFor();
-    const rows = await page.locator('.changes-row').evaluateAll((nodes) =>
-      nodes.map((node) => {
-        const letter = node.querySelector('.overview-letter');
-        const name = node.querySelector('.ch-tree-name');
-        return {
-          letter: letter.textContent,
-          tinted:
-            getComputedStyle(name).color === getComputedStyle(letter).color,
-        };
-      }),
+    const rows = await page.locator('.changes-row').evaluateAll(
+      (nodes, nameSel) =>
+        nodes.map((node) => {
+          const letter = node.querySelector('.overview-letter');
+          const name = node.querySelector(nameSel);
+          return {
+            letter: letter.textContent,
+            tinted:
+              getComputedStyle(name).color === getComputedStyle(letter).color,
+          };
+        }),
+      treeName,
     );
     assert.deepEqual(rows.map((row) => row.letter).sort(), [
       'A',
@@ -170,16 +178,16 @@ try {
       .filter({ hasText: 'legacy-retry.ts' })
       .click();
     await page
-      .locator('.ch-drawer-view .diff-head')
+      .locator(`${drawerView} .diff-head`)
       .getByText(/legacy-retry/)
       .waitFor();
-    assert.equal(await page.locator('.ch-drawer-view .path-link').count(), 0);
+    assert.equal(await page.locator(`${drawerView} .path-link`).count(), 0);
     await page
       .locator('.changes-row')
       .filter({ hasText: 'connection.ts' })
       .click();
     // Its path opens it
-    await page.locator('.ch-drawer-view .path-link').click();
+    await page.locator(`${drawerView} .path-link`).click();
 
     // The file opens in the files mode, whose tree marks what changed
     await page.locator('.file-view').waitFor();
@@ -231,25 +239,28 @@ try {
     // The plan key brings back the overview the person closed
     await modeButton(w('files', '文件')).click();
     await page.waitForFunction(
-      () =>
+      (modesSel) =>
         document
-          .querySelector('.ch-wb-modes > [data-mode="overview"]')
+          .querySelector(`${modesSel} > [data-mode="overview"]`)
           ?.getAttribute('aria-pressed') === 'true',
+      wbModes,
     );
     await overviewButton.first().click();
     await page.waitForFunction(
-      () =>
+      (modesSel) =>
         document
-          .querySelector('.ch-wb-modes > [data-mode="overview"]')
+          .querySelector(`${modesSel} > [data-mode="overview"]`)
           ?.getAttribute('aria-pressed') === 'false',
+      wbModes,
     );
     await page.getByRole('textbox', { name: w('message', '消息') }).focus();
     await page.keyboard.press('Alt+p');
     await page.waitForFunction(
-      () =>
+      (modesSel) =>
         document
-          .querySelector('.ch-wb-modes > [data-mode="overview"]')
+          .querySelector(`${modesSel} > [data-mode="overview"]`)
           ?.getAttribute('aria-pressed') === 'true',
+      wbModes,
     );
 
     // /terminals opens the terminal mode
@@ -257,11 +268,11 @@ try {
     await message.fill('/terminals');
     await message.press('Enter');
     await page.waitForFunction(
-      (name) =>
+      ({ name, modesSel }) =>
         document
-          .querySelector(`.ch-wb-modes > [aria-label="${name}"]`)
+          .querySelector(`${modesSel} > [aria-label="${name}"]`)
           ?.getAttribute('aria-pressed') === 'true',
-      w('terminal panel', '终端 面板'),
+      { name: w('terminal panel', '终端 面板'), modesSel: wbModes },
     );
     assert.deepEqual(errors, []);
     await page.close();

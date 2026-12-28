@@ -20,7 +20,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('an unset Anthropic effort is medium, and a saved or env value wins', () => {
   assert.equal(defaultEffort('anthropic', ''), 'medium');
@@ -169,17 +169,19 @@ test('a greeting does not send browser tools, and a url does', async (t) => {
       usage: emptyUsage(),
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-    screenshot: false,
-    deferredTools: browser,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+      screenshot: false,
+      deferredTools: browser,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hi');
   assert.equal(

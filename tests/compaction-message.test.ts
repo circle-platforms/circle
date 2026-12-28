@@ -19,7 +19,7 @@ import {
   type Message,
   type ModelRequest,
 } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 // What stands in a request for what a compaction replaced: the user's messages word for word,
 // the summary, where the whole can be read, and that the work goes on. After it come the latest
@@ -880,15 +880,17 @@ for (const kind of ['conversation', 'subagent', 'workflow agent'] as const)
           : says('seven');
       },
     };
-    const runtime = new AgentRuntime({
-      home: paths.home,
-      workspace: paths.workspace,
-      userHome: paths.user,
-      localSkillsRoot: paths.packs,
-      settings: trustFolder(defaultSettings(), paths.workspace),
-      model,
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home: paths.home,
+        workspace: paths.workspace,
+        userHome: paths.user,
+        localSkillsRoot: paths.packs,
+        settings: trustFolder(defaultSettings(), paths.workspace),
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     runtime.policy.setYolo(runtime.session.id, true);
     await runtime.initialize();

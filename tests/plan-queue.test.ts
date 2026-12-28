@@ -15,7 +15,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { renderScreen } from '../src/tui/render.js';
 import { emptyUsage } from '../src/types.js';
 import type { Todo } from '../src/tools.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function todos(): Todo[] {
   return Array.from({ length: 12 }, (_, i) => ({
@@ -109,13 +109,15 @@ test('the plan frame stays above a card, so the plan-exit card is answered with 
 test('a burst of wheel reports over the plan moves it by each and draws once', async (t) => {
   const root = scratch(t);
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.todos = todos();
   const app = new SessionApp(root, root, settings);
@@ -147,13 +149,15 @@ test('a burst of wheel reports over the plan moves it by each and draws once', a
 test('actual session input routes wheel events to the plan and Alt+Up takes unsent messages back from the real harness', async (t) => {
   const root = scratch(t);
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.todos = todos();
   // A conversation longer than the screen, so the wheel has rows to scroll back through.

@@ -26,7 +26,13 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ToolCall } from '../src/types.js';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { hubStub, type HubStub } from './hub-components-stub.js';
 import { fakeHub } from './story/support/fake-hub.js';
 
@@ -71,22 +77,24 @@ async function circle(
   options.saved?.(home);
   const opened: string[] = [];
   const answers = [...(options.answers ?? [])];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel(options.model ?? []),
-    openUrl: browser(opened),
-    approve: async (call) => {
-      options.approve?.(call);
-      return 'approve';
-    },
-    secret: async (request) => {
-      const next = answers.shift();
-      assert.ok(next !== undefined, `unexpected prompt: ${request.question}`);
-      await submitAnswer(home, request.id, next);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel(options.model ?? []),
+      openUrl: browser(opened),
+      approve: async (call) => {
+        options.approve?.(call);
+        return 'approve';
+      },
+      secret: async (request) => {
+        const next = answers.shift();
+        assert.ok(next !== undefined, `unexpected prompt: ${request.question}`);
+        await submitAnswer(home, request.id, next);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const notices: string[] = [];

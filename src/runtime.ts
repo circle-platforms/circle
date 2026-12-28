@@ -165,6 +165,7 @@ import {
   type ApprovalDecision,
   type HarnessOptions,
 } from './harness.js';
+import { KeyFolder } from './key_folder.js';
 import { EventBus, type CircleEvent } from './events.js';
 import { defaultRunOptions, type RunOptions } from './run_options.js';
 import type { CircleSettings } from './settings.js';
@@ -1203,6 +1204,13 @@ export class AgentRuntime {
       (path) => this.sandbox.resolvePath(path),
       options.settings.allowed_commands,
     );
+    // A test of TLS needs a certificate that its commands can name. A bot's commands have none,
+    // and cmd.exe reads a command by other rules
+    if (!options.confinement && process.platform !== 'win32')
+      this.sandbox.keys = this.policy.keys = new KeyFolder(
+        () => this.jobs.keys(),
+        this.sandbox.credentialFiles,
+      );
     // The plan folder takes this conversation's plan and nothing else
     this.sandbox.ownPlan = () => this.planFile;
     this.syncAutoMemory();
@@ -2929,9 +2937,9 @@ export class AgentRuntime {
       | undefined;
     if (resume) {
       const live = this.workflowRuns.get(resume)?.run.view;
-      // The record of a run that has just begun may not be written yet
+      // The live view is authoritative while this runtime owns the run; on disk the record may be stale or replacing
       const record = RUN_ID.test(resume)
-        ? (readRunRecord(join(this.workflowRunsFolder, resume)) ?? live)
+        ? (live ?? readRunRecord(join(this.workflowRunsFolder, resume), true))
         : undefined;
       if (!record || record.sessionId !== context.sessionId)
         throw new Error(

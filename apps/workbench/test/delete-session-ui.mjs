@@ -4,6 +4,10 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
+import { btnClass } from 'circle-design/components/button';
+import { sel } from './helpers/design.mjs';
+
+const dangerBtn = sel(btnClass({ variant: 'danger' }));
 
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
@@ -60,7 +64,9 @@ try {
     assert.deepEqual(await does('deletions'), ['session3', 'session3']);
     await does('begun', 'session3');
     await page.waitForFunction(
-      () => document.querySelector('[role$=dialog] .ch-btn--danger')?.disabled,
+      (selector) =>
+        document.querySelector(`[role$=dialog] ${selector}`)?.disabled,
+      dangerBtn,
     );
 
     // It is gone before the runtime has answered: the dialog asks about no other one

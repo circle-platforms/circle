@@ -27,7 +27,7 @@ import {
   saveSettings,
   trustFolder,
 } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const source = join(repo, 'src', 'builtin_skills', 'create-pr', 'SKILL.md');
@@ -205,13 +205,15 @@ test('a skill-creator command writes a project skill that the next turn can disc
     },
   ]);
   const settings = trustFolder(defaultSettings(), workspace);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('auto');
   await runtime.harness.run('Create a project skill');
@@ -332,13 +334,15 @@ test('the next model request lists the skills that ship with Circle, and the ski
     },
     { message: { id: 'done', role: 'assistant', content: 'loaded' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('open a pull request for this');
   const system = model.requests[0]!.system;
@@ -635,13 +639,15 @@ for (const name of names.filter(
       },
       { message: { id: 'answer', role: 'assistant', content: 'loaded' } },
     ]);
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      userHome,
-      settings,
-      model,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        userHome,
+        settings,
+        model,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run(`Use the ${name} skill`);
     const source = readFileSync(

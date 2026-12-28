@@ -1,11 +1,13 @@
 import { uptime } from 'node:os';
 
 export function processExists(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    // Also one of another user, which may not be signalled
+    // Only this one says that there is none. One of another user may not be signalled, and where
+    // it cannot be told, what the process may still use is left alone
     return (error as NodeJS.ErrnoException).code !== 'ESRCH';
   }
 }

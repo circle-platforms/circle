@@ -9,7 +9,7 @@ import {
   sessionRowLabel,
   shortSessionId,
 } from '../src/tui/session_label.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('a shared title drops markdown and stays distinct', () => {
   assert.equal(plainPreview('**递归** 的例子'), '递归 的例子');
@@ -40,13 +40,15 @@ test('a shared title drops markdown and stays distinct', () => {
 test('/resume tells sessions of one title apart by one look at each first reply, and names them anew after a rename', async (t) => {
   const root = scratch(t);
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel([]),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel([]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

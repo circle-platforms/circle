@@ -4,10 +4,14 @@ import {
   chmod,
   mkdtemp,
   mkdir,
+  realpath,
+  rename,
   writeFile,
   symlink,
   rm,
 } from 'node:fs/promises';
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -128,6 +132,49 @@ test('workspace grants reject a granted path replaced by a filesystem link', asy
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a folder changed for a link while a granted file is opened gives nothing from outside', async (t) => {
+  const root = await realpath(
+    await mkdtemp(join(tmpdir(), 'circle-grant-swap-')),
+  );
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const selected = join(root, 'selected');
+  const nested = join(selected, 'nested');
+  const outside = join(root, 'outside');
+  await mkdir(nested, { recursive: true });
+  await mkdir(outside);
+  await writeFile(join(nested, 'note.md'), 'selected');
+  await writeFile(join(outside, 'note.md'), 'outside');
+  const grants = new WorkspaceGrants();
+  const workspace = await grants.open(selected);
+  const original = fsPromises.stat;
+  const mock = t.mock.method(
+    fsPromises,
+    'stat',
+    async (...args: Parameters<typeof original>) => {
+      const info = await original(...args);
+      if (args[0] === join(nested, 'note.md')) {
+        await rename(nested, join(root, 'aside'));
+        await symlink(
+          outside,
+          nested,
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+      }
+      return info;
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    await assert.rejects(
+      grants.read(workspace.id, workspace.files[0]!.id),
+      /outside the selected workspace/,
+    );
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
   }
 });
 

@@ -36,7 +36,7 @@ import {
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { ExtensionHost } from '../src/extensions.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 const RAW = {
   zhipuai: {
     api: 'https://open.bigmodel.cn/api/paas/v4',
@@ -726,14 +726,16 @@ test('saved prices and model identity survive catalog changes and restart instea
     },
   ]);
   model.model = 'glm-5.3';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model,
-    catalog,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model,
+      catalog,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('first');
   const first = structuredClone(runtime.harness.messages.at(-1)!.cost);
@@ -750,14 +752,16 @@ test('saved prices and model identity survive catalog changes and restart instea
   const totals = runtime.stats().costs;
   const id = runtime.session.id;
   await runtime.close();
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.deepEqual(resumed.stats().costs, totals);
 });
@@ -799,14 +803,16 @@ test('native subagent usage and price receipts remain part of the owning convers
     },
   ]);
   model.model = 'priced';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model,
-    catalog,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model,
+      catalog,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('research');
   const stats = runtime.stats();
@@ -815,14 +821,16 @@ test('native subagent usage and price receipts remain part of the owning convers
   assert.ok(Math.abs(stats.costs.amounts.USD! - 0.00036) < 1e-12);
   const id = runtime.session.id;
   await runtime.close();
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.deepEqual(resumed.stats().usage, stats.usage);
   assert.deepEqual(resumed.stats().costs, stats.costs);

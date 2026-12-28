@@ -15,7 +15,7 @@ import {
   settingsForRun,
   trustFolder,
 } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function project(workspace: string, values: Record<string, unknown>): void {
   mkdirSync(join(workspace, '.circle'), { recursive: true });
@@ -58,14 +58,16 @@ test('the terminal applies project settings and --model for the run only; saving
   assert.equal(app.state.showThinking, false);
   // the project's command patterns come on top of the user's
   assert.deepEqual(app.settings.allowed_commands, ['npm *', 'git *']);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: app.settings,
-    model: new ScriptedModel(),
-    modelOverride: 'flag-model',
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: app.settings,
+      model: new ScriptedModel(),
+      modelOverride: 'flag-model',
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   app.runtime = runtime;
   assert.deepEqual(runtime.policy.allowedCommands, ['npm *', 'git *']);
@@ -104,24 +106,28 @@ test("a project's command patterns wait for the folder to be trusted", async (t)
   saved.auth.model = 'saved-model';
   saveSettings(saved, home);
   project(workspace, { allowed_commands: ['git *'] });
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: settingsForRun(home, workspace).settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: settingsForRun(home, workspace).settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.deepEqual(runtime.policy.allowedCommands, []);
   // trusting the folder lets them in on the next run's settings
   saveSettings(trustFolder(loadSettings(home), workspace), home);
-  const trusted = new AgentRuntime({
-    workspace,
-    home,
-    settings: settingsForRun(home, workspace).settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const trusted = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: settingsForRun(home, workspace).settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => trusted.close());
   assert.deepEqual(trusted.policy.allowedCommands, ['git *']);
 });

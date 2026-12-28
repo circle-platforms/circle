@@ -10,7 +10,7 @@ import { CheckpointStore } from '../src/checkpoint_store.js';
 import { Harness } from '../src/harness.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ToolCall, Message } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 const reply = (calls: ToolCall[] = [], content = ''): Message => ({
   id: crypto.randomUUID(),
   role: 'assistant',
@@ -285,17 +285,19 @@ test('a runtime offers the reserved knowledge tools and reads their real stored 
     },
     { message: reply([], 'done') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    model,
-    settings: defaultSettings(),
-    approve: async () => {
-      asked++;
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      model,
+      settings: defaultSettings(),
+      approve: async () => {
+        asked++;
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('remember');
   assert.equal(asked, 1);
@@ -399,14 +401,16 @@ test('an empty greeting keeps one address/schema discovery tool and promotes the
     },
     { message: reply([], 'done') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'home'),
-    userHome: root,
-    model,
-    settings: defaultSettings(),
-    localContext: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'home'),
+      userHome: root,
+      model,
+      settings: defaultSettings(),
+      localContext: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hello');
   const first = model.requests[0]!,
@@ -618,13 +622,15 @@ test('with the local knowledge store on, every knowledge tool is in the first re
     { defaultSettings } = await import('../src/settings.js');
   const root = scratch(t);
   const model = new ScriptedModel([{ message: reply([], 'hi') }]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'home'),
-    userHome: root,
-    model,
-    settings: defaultSettings(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'home'),
+      userHome: root,
+      model,
+      settings: defaultSettings(),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hello');
   for (const name of KNOWLEDGE_TOOLS)
@@ -638,14 +644,16 @@ test('words in the prompt never list the deferred knowledge tools', async (t) =>
     { defaultSettings } = await import('../src/settings.js');
   const root = scratch(t);
   const model = new ScriptedModel([{ message: reply([], 'ok') }]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'home'),
-    userHome: root,
-    model,
-    settings: defaultSettings(),
-    localContext: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'home'),
+      userHome: root,
+      model,
+      settings: defaultSettings(),
+      localContext: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('remember this in my knowledge and memory · 记住');
   const tools = model.requests[0]!.tools.map((tool) => tool.name);

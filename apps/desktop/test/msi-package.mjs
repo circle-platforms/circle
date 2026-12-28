@@ -43,7 +43,7 @@ function Read-Table([string] $table) {
   return $rows
 }
 $tables = [ordered]@{}
-foreach ($table in @('Property', 'Dialog', 'Control', 'CheckBox', 'ControlEvent', 'CustomAction', 'InstallExecuteSequence', 'File', 'Directory')) {
+foreach ($table in @('Property', 'Dialog', 'Control', 'CheckBox', 'ControlEvent', 'CustomAction', 'InstallExecuteSequence', 'File', 'Directory', 'Shortcut')) {
   $tables[$table] = @(Read-Table $table)
 }
 $tables | ConvertTo-Json -Depth 5 -Compress
@@ -128,4 +128,38 @@ assert.ok(
 assert.ok(
   tables.File.some((row) => row.FileName.split('|').at(-1) === 'Circle.exe'),
 );
-console.log(JSON.stringify({ msi, checks: 19, registered: false }));
+const appProgramsDir = tables.Directory.find(
+  (row) => row.Directory === 'ApplicationProgramsFolder',
+);
+assert.equal(appProgramsDir?.Directory_Parent, 'ProgramMenuFolder');
+assert.equal(appProgramsDir?.DefaultDir.split('|').at(-1), 'Circle');
+assert.ok(tables.Directory.some((row) => row.Directory === 'DesktopFolder'));
+for (const [id, directory] of [
+  ['CircleShortcut', 'ApplicationProgramsFolder'],
+  ['CircleDesktopShortcut', 'DesktopFolder'],
+]) {
+  const shortcut = tables.Shortcut.find((row) => row.Shortcut === id);
+  assert.ok(shortcut, `${id} shortcut exists`);
+  assert.equal(shortcut.Directory_, directory);
+  assert.equal(shortcut.Name.split('|').at(-1), 'Circle');
+  assert.equal(shortcut.Target, '[INSTALLFOLDER]Circle.exe');
+  assert.equal(shortcut.WkDir, 'INSTALLFOLDER');
+  assert.equal(shortcut.Icon_, 'circle.ico');
+  assert.equal(shortcut.IconIndex, '0');
+}
+const installExecute = tables.InstallExecuteSequence.find(
+  (row) => row.Action === 'InstallExecute',
+);
+const removeExisting = tables.InstallExecuteSequence.find(
+  (row) => row.Action === 'RemoveExistingProducts',
+);
+assert.ok(installExecute, 'InstallExecute is in InstallExecuteSequence');
+assert.ok(
+  removeExisting,
+  'RemoveExistingProducts is in InstallExecuteSequence',
+);
+assert.ok(
+  Number(removeExisting.Sequence) > Number(installExecute.Sequence),
+  'MajorUpgrade runs after InstallExecute',
+);
+console.log(JSON.stringify({ msi, checks: 36, registered: false }));

@@ -37,6 +37,7 @@ import { mcpStub } from './mcp-stub.js';
 import {
   askedBy,
   cleanup,
+  isolatedRuntimeOptions,
   modelByAsker,
   scratch,
   until,
@@ -113,15 +114,17 @@ function runtimeFor(
   options: Partial<RuntimeOptions> & { yolo?: boolean } = {},
 ) {
   const { yolo = true, ...rest } = options;
-  const runtime = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.userHome,
-    localSkillsRoot: paths.packs,
-    settings: defaultSettings(),
-    model,
-    ...rest,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.userHome,
+      localSkillsRoot: paths.packs,
+      settings: defaultSettings(),
+      model,
+      ...rest,
+    }),
+  );
   cleanup(t, () => runtime.close());
   if (yolo) runtime.policy.setYolo(runtime.session.id, true);
   return runtime;
@@ -1618,6 +1621,98 @@ return [a, b]
   );
   assert.equal(requestsOf(model, 'quick').length, 1);
   assert.equal(requestsOf(model, 'stuck').length, 2);
+});
+
+test('relaunching a stopped run uses the live view even when run.json is missing or stale on disk', async (t) => {
+  const paths = folders(t);
+  const script =
+    META('stale-record') +
+    `const a = await agent('quick')
+const b = await agent('stuck')
+return [a, b]
+`;
+  let runId = '';
+  const model = modelByAsker({
+    go: [
+      workflowCall('r1', { script }),
+      reply('started'),
+      () => workflowCall('r2', { resume_from_run_id: runId }),
+      reply('relaunched-missing'),
+      () => workflowCall('r3', { resume_from_run_id: runId }),
+      reply('relaunched-stale'),
+    ],
+    quick: [reply('Q')],
+    stuck: [hang, reply('S1'), reply('S2')],
+  });
+  const runtime = runtimeFor(t, paths, model);
+  await runtime.initialize();
+  await runtime.harness.run('go');
+  const first = started(runtime, 'r1');
+  runId = first.run;
+  await until(() => requestsOf(model, 'stuck').length === 1);
+  assert.equal(await runtime.stopWorkflow(first.run), true);
+  const stopped = await finished(runtime, first.job);
+  assert.equal(stopped.status, 'stopped');
+  const liveView = runtime
+    .workflowRunViews()
+    .find((run) => run.id === first.run)!;
+  assert.equal(liveView.status, 'stopped');
+  assert.deepEqual(
+    liveView.agents.map((agent) => agent.state),
+    ['done', 'stopped'],
+  );
+  const liveSession = liveView.agents[0]?.session;
+  assert.ok(liveSession);
+
+  // Case 1: run.json missing immediately after stop
+  const recordPath = join(runtime.workflowRunsFolder, runId, 'run.json');
+  rmSync(recordPath, { force: true });
+  await runtime.harness.run('relaunch missing');
+  const second = started(runtime, 'r2');
+  await finished(runtime, second.job);
+  assert.equal(
+    readFileSync(
+      join(runtime.workflowRunsFolder, second.run, 'result.txt'),
+      'utf8',
+    ),
+    '[\n  "Q",\n  "S1"\n]',
+  );
+  assert.equal(requestsOf(model, 'quick').length, 1);
+  assert.equal(requestsOf(model, 'stuck').length, 2);
+  const secondView = runtime
+    .workflowRunViews()
+    .find((run) => run.id === second.run)!;
+  assert.equal(secondView.agents[0]?.session, liveSession);
+
+  // Case 2: run.json stale on disk (still says running, missing agent sessions)
+  writeFileSync(
+    recordPath,
+    JSON.stringify({
+      ...liveView,
+      status: 'running',
+      ended: undefined,
+      agents: liveView.agents.map(({ session: _session, ...agent }) => ({
+        ...agent,
+        state: 'running',
+      })),
+    }),
+  );
+  await runtime.harness.run('relaunch stale');
+  const third = started(runtime, 'r3');
+  await finished(runtime, third.job);
+  assert.equal(
+    readFileSync(
+      join(runtime.workflowRunsFolder, third.run, 'result.txt'),
+      'utf8',
+    ),
+    '[\n  "Q",\n  "S2"\n]',
+  );
+  assert.equal(requestsOf(model, 'quick').length, 1);
+  assert.equal(requestsOf(model, 'stuck').length, 3);
+  const thirdView = runtime
+    .workflowRunViews()
+    .find((run) => run.id === third.run)!;
+  assert.equal(thirdView.agents[0]?.session, liveSession);
 });
 
 test('a run that was cut off with its Circle is listed as stopped once the conversation is open again, and a relaunch hands back what had ended', async (t) => {

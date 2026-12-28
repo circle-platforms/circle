@@ -17,7 +17,12 @@ import {
 import { CheckpointStore } from '../src/checkpoint_store.js';
 import { ContextManager } from '../src/context_middleware.js';
 import type { ChatModel, Message, ModelRequest } from '../src/types.js';
-import { cleanup, cleanupServer, scratch } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 /**
  * A Chat Completions endpoint that reports a count of its own for Circle's estimate of the
@@ -677,16 +682,18 @@ for (const protocol of ['openai', 'responses', 'anthropic'] as const)
     };
     settings.models.fixture = { context_window: 60000, output_limit: 2000 };
     saveCredentials({ api_key: 'test-key' }, home);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home,
-      userHome: root,
-      localContext: false,
-      headless: true,
-      bundledExtensions: false,
-      model: new GatewayModel(settings, home),
-      settings,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home,
+        userHome: root,
+        localContext: false,
+        headless: true,
+        bundledExtensions: false,
+        model: new GatewayModel(settings, home),
+        settings,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('first question');
     await runtime.harness.run('second question');

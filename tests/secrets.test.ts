@@ -50,7 +50,7 @@ import { Sandbox } from '../src/sandbox.js';
 import { buildTools } from '../src/tools.js';
 import { prepareRun, prepareScriptCommand } from '../src/local_skills.js';
 import { emptyUsage, type Tool, type ToolContext } from '../src/types.js';
-import { cleanup, scratch as made } from './helpers.js';
+import { cleanup, scratch as made, isolatedRuntimeOptions } from './helpers.js';
 
 const scratch = (t: test.TestContext) => made(t, 'circle-secrets-');
 
@@ -191,13 +191,15 @@ test('a tool runs with the values, the model sees a secret only by name, and fil
   ]);
   const settings = trustFolder(defaultSettings(), root);
   settings.variables = { USER_NAME: 'admin' };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    extraTools: [echo, failing, writer],
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      extraTools: [echo, failing, writer],
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('log in');
   assert.equal(seen[0]!.args.text, 'admin/value-the-model-must-not-see');
@@ -267,16 +269,18 @@ test('a secret question without a target file keeps the value as a Circle secret
     { message: { id: 'done', role: 'assistant', content: 'kept' } },
   ]);
   const { submitAnswer } = await import('../src/secret_prompt.js');
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    secret: async (request) => {
-      assert.equal(request.target_file, '');
-      await submitAnswer(root, request.id, 'typed-by-the-person');
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      secret: async (request) => {
+        assert.equal(request.target_file, '');
+        await submitAnswer(root, request.id, 'typed-by-the-person');
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('ask me');
   assert.deepEqual(loadSecrets(root), {
@@ -331,13 +335,15 @@ test('a secret that is also a plain variable is not hidden behind the secret nam
   ]);
   const settings = trustFolder(defaultSettings(), root);
   settings.variables = { LAB_USER: 'admin' };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    extraTools: [echo],
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      extraTools: [echo],
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('fill the user');
   const result = model.requests[1]!.messages.find(
@@ -670,13 +676,15 @@ test('a line read or searched in parts, and a refusal that quotes a command, lea
     step('sleep', 'execute', { command: `sleep 60 && ${quoted}` }),
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'home'),
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'home'),
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   saveSecret(join(root, 'home'), 'API_TOKEN', value);
   await runtime.harness.run('read it');
@@ -841,14 +849,16 @@ test("what a running tool says of its progress and the error it ends with have a
     },
     { message: { id: 'end', role: 'assistant', content: 'refused' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: [signIn],
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: [signIn],
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   const progress: unknown[] = [];
   runtime.bus.subscribe((event) => {
@@ -871,33 +881,35 @@ test('a background subagent is named in the words of the conversation, also wher
       content: 'done',
     },
   }));
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model: new ScriptedModel([
-      {
-        message: {
-          id: 'task',
-          role: 'assistant',
-          content: '',
-          tool_calls: [
-            {
-              id: 'task',
-              name: 'task',
-              args: {
-                description: 'Sign in as admin',
-                subagent_type: 'general-purpose',
-                background: true,
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model: new ScriptedModel([
+        {
+          message: {
+            id: 'task',
+            role: 'assistant',
+            content: '',
+            tool_calls: [
+              {
+                id: 'task',
+                name: 'task',
+                args: {
+                  description: 'Sign in as admin',
+                  subagent_type: 'general-purpose',
+                  background: true,
+                },
               },
-            },
-          ],
+            ],
+          },
         },
-      },
-      ...answers,
-    ]),
-    approve: async () => 'approve',
-  });
+        ...answers,
+      ]),
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('sign in to the lab as admin');
   assert.equal(
@@ -942,13 +954,15 @@ test("a file named with @ reads as read_file gives it, in a message, a queued me
     { message: { id: 'child', role: 'assistant', content: 'checked' } },
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('sign in as admin, see @lab.yml');
   const said = (request: number) =>
@@ -1022,14 +1036,16 @@ test('a user name that is also the password stays as the person and the model wr
     { message: { id: 'first', role: 'assistant', content: 'signed in' } },
     { message: { id: 'second', role: 'assistant', content: 'seen' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: [form],
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: [form],
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('sign in to the lab device as admin');
   const end = Date.now() + 10000;
@@ -1082,15 +1098,17 @@ test('a secret question that is not answered asks again rather than pointing to 
     },
     { message: { id: 'done', role: 'assistant', content: 'waiting' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    secret: async () => {
-      throw new Error('the card was closed');
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      secret: async () => {
+        throw new Error('the card was closed');
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('ask me');
   const result = String(
@@ -1158,13 +1176,15 @@ test("an MCP entry's endpoint and sign-in token are the placeholders it names: a
       placeholders: { url: 'HUB_URL', token: 'HUB_TOKEN' },
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    extraTools: [fetchRun],
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      extraTools: [fetchRun],
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('fetch the run');
   assert.deepEqual(seen, [{ hub, stdin: 'hub-sign-in-token' }]);
@@ -1255,16 +1275,18 @@ test('a command is judged by what it runs: a variable that makes it delete asks,
   const settings = trustFolder(defaultSettings(), root);
   settings.variables = { TAIL: '&& rm victim.txt' };
   const cards: string[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    approve: async (call) => {
-      cards.push(String(call.args.command));
-      return 'reject';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      approve: async (call) => {
+        cards.push(String(call.args.command));
+        return 'reject';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   // Commands that only read are allowed for the session
   assert.equal(
@@ -1322,14 +1344,16 @@ test("a secret stays its name where a model reads it: a subagent's task, a backg
     { message: { id: 'first', role: 'assistant', content: 'started' } },
     { message: { id: 'second', role: 'assistant', content: 'seen' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: [rotating],
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: [rotating],
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('use the token');
   // The background command ends, and its notice comes with the next turn
@@ -1397,18 +1421,20 @@ test('a question with a key keeps the answer as a Circle variable, which the nex
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const asked: unknown[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: [echo],
-    // The person types the path on the question's card
-    question: async (args) => {
-      asked.push(structuredClone(args));
-      return JSON.stringify([['/data/backups']]);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: [echo],
+      // The person types the path on the question's card
+      question: async (args) => {
+        asked.push(structuredClone(args));
+        return JSON.stringify([['/data/backups']]);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('back up the device');
   // The card says the answer is kept, and under what name
@@ -1511,17 +1537,19 @@ console.log(JSON.stringify({ argv: process.argv.slice(2), stdin, url: process.en
     },
     { message: { id: 'd', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home: root,
-    localSkillsRoot: packs,
-    settings,
-    model,
-    approve: async (call) => {
-      cards.push(JSON.stringify(call.args));
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home: root,
+      localSkillsRoot: packs,
+      settings,
+      model,
+      approve: async (call) => {
+        cards.push(JSON.stringify(call.args));
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('run with ${NAME}');
   assert.ok(!cards.join('\n').includes('top-secret-xyz'));
@@ -1573,14 +1601,16 @@ test('a runtime given its secrets puts those in, hides them and names them to th
     calls('second'),
     { message: { id: 'two', role: 'assistant', content: 'two' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: [echo],
-    secrets: () => held,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: [echo],
+      secrets: () => held,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.deepEqual(runtime.runSecrets(), { HELD_PASS: 'the-first-held-value' });
   await runtime.harness.run('use them');
@@ -1651,13 +1681,15 @@ test('a secret put into the pattern of a search is no regex: neither its parts n
     search('both', '%API_TOKEN%.*valid', logs),
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('is it in there?');
   const result = (id: string) =>
@@ -1708,13 +1740,15 @@ test('what an edit that missed quotes of the file has the name of a secret, also
     }),
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('change it');
   const said = runtime.harness.messages.find(

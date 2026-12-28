@@ -24,7 +24,7 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubOptions, type StubTool } from './mcp-stub.js';
 
 const object = { type: 'object', properties: {} };
@@ -97,21 +97,23 @@ async function setup(
   // The cards the person was shown, and the answers given to them
   const asked: ToolCall[] = [];
   const answers: ApprovalDecision[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-    ...(options.headless
-      ? { headless: true, integrations: true }
-      : {
-          approve: async (call: ToolCall) => {
-            asked.push(call);
-            return answers.shift() ?? 'reject';
-          },
-        }),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+      ...(options.headless
+        ? { headless: true, integrations: true }
+        : {
+            approve: async (call: ToolCall) => {
+              asked.push(call);
+              return answers.shift() ?? 'reject';
+            },
+          }),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.equal(runtime.mcp.status[0]?.error, '', runtime.mcp.describe());
@@ -435,12 +437,14 @@ test('your own rules that name a server of yours by the tool names before mcp__ 
     { tool: 'files-server_save_note', pattern: '*', effect: 'allow' },
   ];
   writeFileSync(join(home, 'approvals.json'), JSON.stringify({ rules: later }));
-  const again = new AgentRuntime({
-    home,
-    workspace,
-    settings: loadSettings(home),
-    model: new ScriptedModel([]),
-  });
+  const again = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: loadSettings(home),
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => again.close());
   await again.initialize();
   assert.deepEqual(
@@ -465,14 +469,16 @@ test("a server of a project's .mcp.json renames none of your rules, and your den
   );
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-    // The person never answers the question about .mcp.json
-    question: () => new Promise(() => {}),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+      // The person never answers the question about .mcp.json
+      question: () => new Promise(() => {}),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.deepEqual(
@@ -503,16 +509,18 @@ test("a project's deny written with a tool's name before mcp__ still denies the 
   const settings = trustFolder(defaultSettings(), workspace);
   settings.mcpServers = { 'files-server': { type: 'http', url: stub.url } };
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([
-      calling('remove_file', 'save_note'),
-      assistant('done'),
-    ]),
-    approve: async () => 'reject',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([
+        calling('remove_file', 'save_note'),
+        assistant('done'),
+      ]),
+      approve: async () => 'reject',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -565,12 +573,14 @@ test("an allow for one server covers that server's tools only, not those of a se
     audit__log: { type: 'http', url: await named('append') },
   };
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const asks = (tool: string) =>
@@ -679,17 +689,19 @@ test('trust_annotations: true lets non-destructive readOnlyHint tools run withou
     ]),
     assistant('done'),
   ];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel(replies),
-    approve: async (call: ToolCall) => {
-      asked.push(`${call.name}:${String(call.args.q ?? '')}`);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel(replies),
+      approve: async (call: ToolCall) => {
+        asked.push(`${call.name}:${String(call.args.q ?? '')}`);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.harness.run('manual check');
@@ -791,17 +803,19 @@ test('trusted MCP servers still require confirmation in accept-edits for destruc
     ]),
     assistant('done'),
   ];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel(replies),
-    approve: async (call: ToolCall) => {
-      asked.push(call.name);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel(replies),
+      approve: async (call: ToolCall) => {
+        asked.push(call.name);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
 
@@ -855,17 +869,19 @@ test('trusted MCP servers still require confirmation in accept-edits for destruc
     ]),
     assistant('done'),
   ];
-  const strictRuntime = new AgentRuntime({
-    home: strictHome,
-    workspace: strictWs,
-    userHome: join(strictRoot, 'user'),
-    settings: strictSettings,
-    model: new ScriptedModel(strictReplies),
-    approve: async (call: ToolCall) => {
-      strictAsked.push(call.name);
-      return 'approve';
-    },
-  });
+  const strictRuntime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: strictHome,
+      workspace: strictWs,
+      userHome: join(strictRoot, 'user'),
+      settings: strictSettings,
+      model: new ScriptedModel(strictReplies),
+      approve: async (call: ToolCall) => {
+        strictAsked.push(call.name);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => strictRuntime.close());
   await strictRuntime.initialize();
   strictRuntime.policy.setMode(strictRuntime.session.id, 'accept-edits');
@@ -1093,22 +1109,24 @@ test("a read-only tool of a server of the project's .mcp.json asks although the 
   };
   saveSettings(settings as ReturnType<typeof defaultSettings>, home);
   const asked: string[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: settings as ReturnType<typeof defaultSettings>,
-    userHome: join(root, 'user'),
-    model: new ScriptedModel([
-      assistant('', [{ id: 'c1', name: 'mcp__shared__read_ok', args: {} }]),
-      assistant('done'),
-    ]),
-    // An interactive run, in which nothing is asked about a server the person approved
-    question: () => new Promise(() => {}),
-    approve: async (call: ToolCall) => {
-      asked.push(call.name);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: settings as ReturnType<typeof defaultSettings>,
+      userHome: join(root, 'user'),
+      model: new ScriptedModel([
+        assistant('', [{ id: 'c1', name: 'mcp__shared__read_ok', args: {} }]),
+        assistant('done'),
+      ]),
+      // An interactive run, in which nothing is asked about a server the person approved
+      question: () => new Promise(() => {}),
+      approve: async (call: ToolCall) => {
+        asked.push(call.name);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const row = runtime.mcp.status.find((item) => item.name === 'shared');

@@ -43,6 +43,7 @@ import {
   startedDaysAgo,
   until,
   writtenPids,
+  isolatedRuntimeOptions,
 } from './helpers.js';
 let scriptNumber = 0;
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
@@ -723,14 +724,16 @@ test('a completed job is checkpointed before the next real model request, then s
     ]),
     response('end', 'observed'),
   ]);
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    extraTools: [wait],
-    headless: true,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      extraTools: [wait],
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('run a job');
@@ -746,14 +749,16 @@ test('a completed job is checkpointed before the next real model request, then s
   );
   const id = runtime.session.id;
   await runtime.close();
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.equal(resumed.jobs.list().length, 0);
   assert.equal(
@@ -783,13 +788,15 @@ test('an idle job notice resumes the model without inventing a user prompt and s
   const model = new ScriptedModel([
     response('answer', 'read the completed job'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const job = await runtime.jobs.startShell(
     script(root, 'console.log("ready");'),
@@ -822,13 +829,15 @@ test('a turn that took its notice and then failed is run again only when it is o
     },
     response('answer', 'read the job at last'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('start');
   const job = await runtime.jobs.startShell(
@@ -893,13 +902,15 @@ test('native background subagents return immediately, retain live read-only chec
           ]);
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   assert.equal(
@@ -972,13 +983,15 @@ test('a background subagent ends every shell it owns before its report is marked
           ]);
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('start');
@@ -1040,13 +1053,15 @@ test("a background subagent's job names the session it runs in, while it works a
       ]);
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   const children = () =>
@@ -1123,13 +1138,15 @@ test('card ownership queues background interactions while typing, prioritizes fo
 });
 test('terminal signal cleanup awaits actual jobs before exit and records no ordinary exit notice', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const job = await runtime.jobs.startShell(
     script(root, 'setTimeout(()=>{},10000);'),
@@ -1144,13 +1161,15 @@ test('terminal signal cleanup awaits actual jobs before exit and records no ordi
 });
 test('concurrent shutdown callers wait for the same subagent cleanup and save one cancellation notice', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const started = deferred<void>();
   let cleaned = false;
@@ -1175,14 +1194,16 @@ test('concurrent shutdown callers wait for the same subagent cleanup and save on
   await second;
   assert.equal(cleaned, true);
   await first;
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   const notices = resumed.harness.messages.filter(
     (message) => message.internal === 'job_notice',
@@ -1204,17 +1225,19 @@ test('a foreground command that starts with a long sleep is refused before anyth
     ]),
     response('end', 'ended the turn'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    approve: async (call) => {
-      asked.push(call.name);
-      return 'reject';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      approve: async (call) => {
+        asked.push(call.name);
+        return 'reject';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('wait for the build');
 

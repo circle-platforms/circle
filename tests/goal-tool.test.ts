@@ -6,7 +6,13 @@ import { defaultSettings } from '../src/settings.js';
 import { automationText } from '../src/session_automation_text.js';
 import { emptyUsage, type Message } from '../src/types.js';
 import type { SessionGoal } from '../src/session_goal.js';
-import { cleanup, follow, scratch, summaryOf } from './helpers.js';
+import {
+  cleanup,
+  follow,
+  scratch,
+  summaryOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 type Replies = NonNullable<ConstructorParameters<typeof ScriptedModel>[0]>;
 const usage = { ...emptyUsage(), input_tokens: 2, output_tokens: 1 };
@@ -32,18 +38,20 @@ function world(
 ) {
   const model = new ScriptedModel(replies);
   let asked = 0;
-  const runtime = new AgentRuntime({
-    model,
-    home,
-    workspace: scratch(t),
-    settings: defaultSettings(),
-    localContext: false,
-    bundledExtensions: false,
-    approve: async () => {
-      asked++;
-      return 'reject';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      model,
+      home,
+      workspace: scratch(t),
+      settings: defaultSettings(),
+      localContext: false,
+      bundledExtensions: false,
+      approve: async () => {
+        asked++;
+        return 'reject';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   if (saved) runtime.store.setGoal(runtime.session.id, saved);
   const lines: string[] = [];

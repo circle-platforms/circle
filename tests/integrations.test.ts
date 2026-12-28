@@ -1,4 +1,4 @@
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -122,12 +122,14 @@ test('runtime gates an actual MCP tool in plan mode and later executes the same 
     { message: call('allowed') },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   runtime.harness.planMode = true;
@@ -213,12 +215,14 @@ test('extension middleware, events, errors and tools run through the real runtim
     },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('inspect');
   assert.match(model.requests[0]!.system, /plugin marker/);
@@ -248,12 +252,14 @@ test('stateful extensions require approval and cannot bypass read-only even when
     { message: assistant('', [{ id: 'write2', name: 'ungated', args: {} }]) },
     { message: assistant('blocked') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('write');
   assert.equal(existsSync(path), false);
@@ -297,12 +303,14 @@ test('extension-defined general-purpose replaces the bundled spec, whitelists to
     { message: assistant('child done') },
     { message: assistant('main done') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const result = await runtime.harness.run('inspect');
   assert.equal(result.answer, 'main done');
@@ -340,12 +348,14 @@ test('reload during a live tool keeps the same harness and the same request queu
     { message: assistant('', [{ id: 'wait', name: 'wait', args: {} }]) },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const original = runtime.harness;
@@ -489,18 +499,20 @@ test('main tool limits retain the subagent tool set and subagent approvals belon
     { message: assistant('main done') },
   ]);
   let approvals = 0;
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    run,
-    headless: true,
-    approve: async () => {
-      approvals++;
-      return 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      run,
+      headless: true,
+      approve: async () => {
+        approvals++;
+        return 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('task');
   assert.deepEqual(runtime.harness.tools.map((tool) => tool.name).sort(), [
@@ -565,21 +577,23 @@ test('a question next to task calls is asked while their subagents work, whichev
       },
       { message: assistant('main done') },
     ]);
-    const runtime = new AgentRuntime({
-      home: root,
-      workspace: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      // The person answers only once the subagent is at work
-      question: async () => {
-        seen.push('question asked');
-        asked.open();
-        await started.opened();
-        seen.push('question answered');
-        return JSON.stringify([['this']]);
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home: root,
+        workspace: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        // The person answers only once the subagent is at work
+        question: async () => {
+          seen.push('question asked');
+          asked.open();
+          await started.opened();
+          seen.push('question answered');
+          return JSON.stringify([['this']]);
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('ask and delegate');
     assert.deepEqual(
@@ -640,14 +654,16 @@ test('a question whose answer is kept under a name is answered before the calls 
       { message: assistant('child done') },
       { message: assistant('main done') },
     ]);
-    const runtime = new AgentRuntime({
-      home: root,
-      workspace: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      question: async () => JSON.stringify([['prod']]),
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home: root,
+        workspace: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        question: async () => JSON.stringify([['prod']]),
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('ask, then delegate');
     const told = JSON.stringify(model.requests[1]!.messages);
@@ -663,19 +679,21 @@ test('a question whose answer is kept under a name is answered before the calls 
       { message: assistant('', [ask('one'), ask('two')]) },
       { message: assistant('main done') },
     ]);
-    const runtime = new AgentRuntime({
-      home: root,
-      workspace: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      question: async () => {
-        most = Math.max(most, ++open);
-        await delay(50);
-        open--;
-        return JSON.stringify([['prod']]);
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home: root,
+        workspace: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        question: async () => {
+          most = Math.max(most, ++open);
+          await delay(50);
+          open--;
+          return JSON.stringify([['prod']]);
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('ask twice');
     assert.equal(most, 1);
@@ -705,26 +723,28 @@ test('conversation tools marked subagents false are unavailable to child models 
     { message: assistant('main done') },
   ]);
   let effects = 0;
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    extraTools: [
-      {
-        name: 'conversation_only',
-        description: 'a tool owned by the visible conversation',
-        parameters: { type: 'object', properties: {} },
-        effect: 'read',
-        subagents: false,
-        async run() {
-          effects++;
-          return 'conversation changed';
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      extraTools: [
+        {
+          name: 'conversation_only',
+          description: 'a tool owned by the visible conversation',
+          parameters: { type: 'object', properties: {} },
+          effect: 'read',
+          subagents: false,
+          async run() {
+            effects++;
+            return 'conversation changed';
+          },
         },
-      },
-    ],
-  });
+      ],
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('delegate');
   assert(
@@ -778,18 +798,20 @@ test('a read-only switch while a child approval is pending blocks the already qu
     { message: assistant('child blocked') },
     { message: assistant('main done') },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    approve: async () => {
-      entered();
-      await gate;
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      approve: async () => {
+        entered();
+        await gate;
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const running = runtime.harness.run('task');
   await ready;
@@ -821,12 +843,14 @@ test('read-only is rechecked after awaited extension middleware before the actua
     },
     { message: assistant('blocked') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   runtime.bus.subscribe((event) => {

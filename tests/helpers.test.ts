@@ -7,7 +7,19 @@ import { once } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import { createConnection, type AddressInfo } from 'node:net';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  instructionCeilingFor,
+  isolatedRuntimeOptions,
+  isolatedUserHome,
+  scratch,
+  until,
+} from './helpers.js';
+import { readdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, parse } from 'node:path';
+import type { RuntimeOptions } from '../src/runtime.js';
 
 function context(): {
   after: (hook: () => void | Promise<void>) => void;
@@ -144,4 +156,53 @@ test('a wait reads a label function only when it gives up, and ends when its sig
   });
   controller.abort(reason);
   await assert.rejects(waiting, (error) => error === reason);
+});
+
+test('instructionCeilingFor stops at the top scratch folder inside tmpdir and preserves inner ancestors', () => {
+  const t = context();
+  const root = scratch(t, 'circle-ceiling-test-');
+  const nested = join(root, 'repo', 'pkg');
+  mkdirSync(nested, { recursive: true });
+  assert.equal(instructionCeilingFor(root), root);
+  assert.equal(instructionCeilingFor(nested), root);
+  // A folder that does not exist yet still resolves under the canonical scratch root.
+  assert.equal(instructionCeilingFor(join(root, 'future', 'ws')), root);
+  // A path not strictly inside tmpdir falls back to itself.
+  const fsRoot = parse(tmpdir()).root;
+  assert.equal(instructionCeilingFor(fsRoot), fsRoot);
+  assert.equal(
+    instructionCeilingFor(tmpdir()),
+    instructionCeilingFor(tmpdir()),
+  );
+  assert.notEqual(instructionCeilingFor(tmpdir()), dirname(tmpdir()));
+  return t.finish();
+});
+
+test('isolatedUserHome caches one empty directory per test and isolatedRuntimeOptions preserves explicit values', async () => {
+  const t = context();
+  const root = scratch(t);
+  const home = isolatedUserHome(t);
+  assert.equal(isolatedUserHome(t), home);
+  assert.deepEqual(readdirSync(home), []);
+  const filled = isolatedRuntimeOptions(t, {
+    workspace: join(root, 'ws'),
+    home: join(root, 'home'),
+  } as RuntimeOptions);
+  assert.equal(filled.userHome, home);
+  assert.equal(filled.instructionCeiling, root);
+
+  const customUser = join(root, 'custom-user');
+  const customCeiling = join(root, 'ws');
+  const t2 = context();
+  const explicit = isolatedRuntimeOptions(t2, {
+    workspace: join(root, 'ws'),
+    home: join(root, 'home'),
+    userHome: customUser,
+    instructionCeiling: customCeiling,
+  } as RuntimeOptions);
+  assert.equal(explicit.userHome, customUser);
+  assert.equal(explicit.instructionCeiling, customCeiling);
+  await t2.finish();
+  await t.finish();
+  assert.equal(existsSync(home), false);
 });

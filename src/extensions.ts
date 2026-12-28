@@ -1000,13 +1000,30 @@ export class ExtensionHost {
   }
   /** Stop only the actual bundled provider; unrelated extensions and MCP stay alive. */
   async disableBundled(name: string): Promise<void> {
-    const ext = this.extensions.find(
-      (ext) => ext.name === name && this.scopes.get(ext)?.trustedBundled,
-    );
+    const root = this.options.bundledRoot ?? bundledExtensionsRoot();
+    const ext = this.extensions.find((item) => {
+      if (item.name !== name) return false;
+      const scope = this.scopes.get(item);
+      if (scope) return scope.trustedBundled;
+      return (
+        item.source === 'bundled' &&
+        !!root &&
+        bundledEntry(item.path, root, name)
+      );
+    });
     if (!ext) return;
-    ext.enabled = false;
     const scope = this.scopes.get(ext);
-    scope?.controller.abort(new ExtensionError('the extension was disabled'));
+    if (!ext.enabled) {
+      // Asked again meanwhile: over when the first is
+      while (scope?.pending.size) await Promise.allSettled([...scope.pending]);
+      return;
+    }
+    ext.enabled = false;
+    if (!scope) {
+      this.options.onStatus?.();
+      return;
+    }
+    scope.controller.abort(new ExtensionError('the extension was disabled'));
     for (const tool of ext.tools) this.toolReservations.delete(tool.name);
     for (const command of ext.commands)
       this.commandReservations.delete(command.name);
@@ -1020,7 +1037,7 @@ export class ExtensionHost {
     ext.status = undefined;
     this.options.onTools?.();
     this.options.onStatus?.();
-    while (scope?.pending.size) await Promise.allSettled([...scope.pending]);
+    while (scope.pending.size) await Promise.allSettled([...scope.pending]);
     this.scopes.delete(ext);
   }
   private loaded(): Extension[] {

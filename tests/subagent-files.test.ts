@@ -16,7 +16,7 @@ import { skillFrontmatterHooks } from '../src/hook_config.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 // A run that is not headless: the subagent list reaches the `task` description with the
 // integrations, which `circle -p` skips unless it asks for them.
@@ -146,13 +146,15 @@ test('task chooses a file-defined agent, with its prompt, tools and the list the
     '---\nname: inspector\ndescription: Reads the project and reports.\ntools: read_file, grep\n---\n\nfolder agent marker\n',
   );
   const model = taskModel('inspector');
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const result = await runtime.harness.run('inspect the project');
   assert.equal(result.answer, 'main done');
@@ -190,13 +192,15 @@ test('a file may replace a built-in agent, and keeps the default tools', async (
     '---\nname: explore\ndescription: My own exploration agent.\n---\n\nfile explore marker\n',
   );
   const model = taskModel('explore');
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('explore it');
   assert.match(model.requests[1]!.system, /file explore marker/);
@@ -234,13 +238,15 @@ test('an extension that claims a name wins over the file of that name', async (t
   const model = taskModel('referee');
   // Not headless: an extension registers itself with the integrations, which a headless
   // run does not load.
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('call the referee');
   assert.match(model.requests[1]!.system, /extension marker/);
@@ -261,13 +267,15 @@ test('an agent naming a tool that does not exist is not offered, and says why', 
     '---\nname: ghost\ndescription: Needs a tool that is not there.\ntools: read_file, no_such_tool\n---\n\nghost marker\n',
   );
   const model = taskModel('ghost');
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('use the ghost');
   assert.match(
@@ -287,13 +295,15 @@ test('general-purpose works from a prompt for general tasks, and a built-in with
   const root = scratch(t);
   const { home, workspace, userHome } = harness(root);
   const model = taskModel('general-purpose');
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('do it');
   // Not the prompt that writes agent configurations (#547)
@@ -329,13 +339,15 @@ test("a definition's effort is sent with its subagent's requests, the run's CIRC
   settings.trusted_folders = [workspace];
   const run = async () => {
     const model = taskModel('checker');
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      userHome,
-      settings,
-      model,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        userHome,
+        settings,
+        model,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('check');
     return { model, runtime };
@@ -386,13 +398,15 @@ test("an extension's subagent can carry an effort too, and one that is no depth 
     if (saved !== undefined) process.env.CIRCLE_REASONING_EFFORT = saved;
   });
   const model = taskModel('deep');
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('think');
   assert.equal(model.requests[1]!.effort, 'max');

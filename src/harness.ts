@@ -407,6 +407,34 @@ export const REPETITION_CONTINUE =
   '<system-reminder data-source="repetition-guard">\n' +
   'Your previous response was stopped because it began repeating the same text. The repeated part was not kept and is not part of this conversation. Do not restate it. Continue from the conversation above with the next concrete step, or say what blocks you.\n' +
   '</system-reminder>';
+
+/** How many responses in a row a subagent can have cut at the output limit and still go on. */
+const CUT_RESPONSES = 3;
+
+/** What a subagent reads after a response of its own was cut at the output limit. */
+function outputLimitContinue(
+  response: Message,
+  cap: number | undefined,
+  resultTool: boolean,
+): string {
+  const limit = `the output limit${cap ? ` of ${cap} tokens` : ''}`;
+  const calls = Boolean(response.tool_calls?.length);
+  const said =
+    calls || response.content.trim()
+      ? `Your previous response was cut off at ${limit}. ` +
+        // Text alone can have been the report that the caller waits for
+        (calls || resultTool
+          ? ''
+          : 'Only your last response goes back to the one who started you. ') +
+        'Go on from there'
+      : // Most requests leave such a response out: the model may not find it above
+        `Your previous response reached ${limit} while still thinking: it has no text and no tool call. Go on with the task`;
+  return (
+    '<system-reminder data-source="output-limit">\n' +
+    `${said}, with less in each response.\n` +
+    '</system-reminder>'
+  );
+}
 function turnsLeftToRemind(maxTurns: number): number {
   return maxTurns < 10 ? 0 : Math.min(20, Math.floor(maxTurns / 5));
 }
@@ -1662,6 +1690,8 @@ export class Harness {
     // A response stopped for repeating itself is followed by one more request in the turn;
     // a second one stopped the same way ends the turn
     let continuedAfterRepetition = false;
+    // Nobody is there to send a subagent on after a response cut at the output limit
+    let cutInARow = 0;
     // The last request of a turn whose goal has spent its budget is made once
     let lastAsked = false;
     const lastRequest = (stop: { ask?: string } | undefined): boolean => {
@@ -1909,7 +1939,9 @@ export class Harness {
           const calls = response.message.tool_calls ?? [];
           const incomplete = completionFailure(message);
           const stopped = this.options.stopAutomatic?.(
-            calls.every((call) => call.name === this.options.resultTool),
+            // A cut response reports nothing
+            !incomplete &&
+              calls.every((call) => call.name === this.options.resultTool),
           );
           if (incomplete || stopped) {
             // No tool in an incomplete response is safe to execute, including
@@ -1946,11 +1978,31 @@ export class Harness {
               });
               continue;
             }
+            if (
+              incomplete?.code === 'output_limit' &&
+              this.options.agent &&
+              !stopped &&
+              cutInARow < CUT_RESPONSES
+            ) {
+              cutInARow++;
+              this.save({
+                id: randomUUID(),
+                role: 'user',
+                internal: 'output-limit',
+                content: outputLimitContinue(
+                  message,
+                  cap,
+                  this.options.resultTool !== undefined,
+                ),
+              });
+              continue;
+            }
             if (incomplete) {
               markModelFailure(incomplete);
               throw incomplete;
             }
           }
+          cutInARow = 0;
           if (!calls.length || stopped) {
             answer = response.message.content;
             if (this.nextSteering() || lastRequest(stopped)) continue;

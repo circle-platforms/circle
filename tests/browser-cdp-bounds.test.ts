@@ -11,7 +11,12 @@ import { browserTools, runtimeBrowserOptions } from '../src/browser/tools.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import { cleanup, cleanupServer, scratch } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { listenForBrowser } from './browser-port.mjs';
 // Its real browser takes a slot like every other test's (#503)
 import './browser-slots.js';
@@ -41,17 +46,19 @@ async function turn(
     { message: { id: '2', role: 'assistant', content: 'done' } },
   ]);
   let runtime!: AgentRuntime;
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    headless: true,
-    extraTools: browserTools(
-      fake.browser,
-      runtimeBrowserOptions(() => runtime),
-    ),
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      headless: true,
+      extraTools: browserTools(
+        fake.browser,
+        runtimeBrowserOptions(() => runtime),
+      ),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('look at the page');

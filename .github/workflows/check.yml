@@ -60,6 +60,12 @@ jobs:
       - run: npm ci
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
         timeout-minutes: 10
+      # Before the suite, so that a misformatted file fails a pull request early (#670), and in this
+      # job, which a merge requires. Neither depends on the system
+      - if: runner.os == 'Linux'
+        run: npm run format:check
+      - if: runner.os == 'Linux'
+        run: npx tsx scripts/verify-knowledge-sync.ts
       # npm run check, in its three parts, so that the suite has its own limit and Linux can keep a
       # junit report of it
       - run: npm run typecheck
@@ -79,11 +85,6 @@ jobs:
         run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml 2>&1 | tee test-output.log
       - run: npm run build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # Formatting does not depend on the system
-      - if: runner.os == 'Linux'
-        run: npm run format:check
-      - if: runner.os == 'Linux'
-        run: npx tsx scripts/verify-knowledge-sync.ts
       - run: node dist/cli.js --version
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       # The slowest test files, so that one file holding up the suite shows (on CI a failing

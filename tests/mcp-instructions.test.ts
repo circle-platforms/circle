@@ -8,7 +8,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const FIXTURE = resolve('tests/fixtures/mcp-server.ts');
@@ -87,13 +87,15 @@ test("each connected server's instructions reach the system prompt in a section 
     ]),
   );
   const model = new ScriptedModel([reply('hello')]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.match(
@@ -159,13 +161,15 @@ test('a server that goes away leaves the system prompt, and a reconnect reads it
       rules: [{ tool: 'mcp__stdio-server__*', effect: 'allow' }],
     }),
   );
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.harness.run('which process serves you?');

@@ -28,6 +28,7 @@ import {
   gate,
   scratch,
   until,
+  isolatedRuntimeOptions,
 } from './helpers.js';
 
 const answer = (content: string): ModelResponse => ({
@@ -428,13 +429,15 @@ test('TUI deletion completion preserves a newer user selection during slow clean
 test('TUI deletion skips a most-recent session owned by another terminal', async (t) => {
   const { app, ui, home, workspace } = await appFor(t, []);
   const a = app.runtime!;
-  const foreign = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const foreign = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => foreign.close());
   await ui.deleteSession(a.session.id);
   assert.notEqual(app.runtime!.session.id, a.session.id);

@@ -30,6 +30,7 @@ import {
   rests,
   scratch,
   waits,
+  isolatedRuntimeOptions,
 } from './helpers.js';
 
 type Replies = ConstructorParameters<typeof ScriptedModel>[0];
@@ -68,14 +69,16 @@ function fixture(
   session?: string,
 ) {
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    model,
-    home,
-    workspace,
-    session,
-    settings: defaultSettings(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      model,
+      home,
+      workspace,
+      session,
+      settings: defaultSettings(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const goal = () => runtime.store.goal(runtime.session.id);
   const type = (args: string) => runtime.sessionAutomation('goal', args);
@@ -271,13 +274,15 @@ test('a failed review write pauses in memory without announcing an unsaved compl
   assert.equal(f.model.requests.length, 2);
 });
 test('a failed goal pause write during shutdown still closes owned jobs and the session store', async (t) => {
-  const runtime = new AgentRuntime({
-    home: scratch(t),
-    workspace: scratch(t),
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: scratch(t),
+      workspace: scratch(t),
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   const closeJobs = t.mock.method(runtime.jobs, 'close'),
     closeStore = t.mock.method(runtime.store, 'close');
   runtime.sessionAutomation('goal', 'unfinished work');

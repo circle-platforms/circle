@@ -1,5 +1,11 @@
 import { test } from 'node:test';
-import { cleanup, entryOf, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  entryOf,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -356,15 +362,17 @@ test('skill_run never reports success when the executable does not run its scrip
           },
         },
       ]);
-      const runtime = new AgentRuntime({
-        workspace,
-        home,
-        userHome: home,
-        localSkillsRoot: skillsRoot,
-        nodeExecutable: fakeExe,
-        settings: defaultSettings(),
-        model,
-      });
+      const runtime = new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          userHome: home,
+          localSkillsRoot: skillsRoot,
+          nodeExecutable: fakeExe,
+          settings: defaultSettings(),
+          model,
+        }),
+      );
       cleanup(t, () => runtime.close());
       await runtime.initialize();
       runtime.policy.setYolo(runtime.session.id, true);
@@ -533,15 +541,17 @@ test('skill_run background returns after the real runner starts and preserves ac
       },
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: home,
-    localSkillsRoot: skillsRoot,
-    nodeExecutable: process.execPath,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: home,
+      localSkillsRoot: skillsRoot,
+      nodeExecutable: process.execPath,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);

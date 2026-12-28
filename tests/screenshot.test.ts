@@ -23,7 +23,7 @@ import { canScreenshot, takeScreenshot } from '../src/screenshot.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function png(
   width: number,
@@ -106,14 +106,16 @@ test('read_file sends a screenshot-sized PNG scaled down and says both sizes', a
     ]),
     reply('done', [], 'seen'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('look at shot.png');
   const result = model.requests[1]!.messages.at(-1)!;
@@ -143,14 +145,16 @@ test('once a request would carry more than 8 images, the older ones are left out
     ),
     reply('done', [], 'seen them all'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('look at each shot');
   // requests 1 to 8 carry 1 to 8 images; the ninth image makes it 3, then it grows again
@@ -212,24 +216,26 @@ test('the screenshot tool asks first, takes the front window of the app it names
     ]),
     reply('seen2', [], 'still cut off'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: {
-      platform: 'darwin',
-      env: { TERM_PROGRAM: 'otty' },
-      run: desktop(
-        {
-          windows: { window: 42, apps: ['Safari', 'Otty'], allowed: true },
-          picture: png(3000, 2000),
-        },
-        calls,
-      ),
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: {
+        platform: 'darwin',
+        env: { TERM_PROGRAM: 'otty' },
+        run: desktop(
+          {
+            windows: { window: 42, apps: ['Safari', 'Otty'], allowed: true },
+            picture: png(3000, 2000),
+          },
+          calls,
+        ),
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(
     runtime.policy.review('screenshot', { app: 'Safari' }).reason,
@@ -381,14 +387,16 @@ test('read-only mode does not take screenshots', async (t) => {
     reply('shoot', [{ id: 'shot', name: 'screenshot', args: {} }]),
     reply('done', [], 'ok'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: { platform: 'darwin', env: {}, run: desktop({}, calls) },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: { platform: 'darwin', env: {}, run: desktop({}, calls) },
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   runtime.harness.planMode = true;
@@ -639,14 +647,16 @@ test('a model that does not read images is not given a screenshot: nothing is ta
     ]),
     { imageInput: false },
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    screenshot: { platform: 'darwin', env: {}, run: desktop({}, calls) },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      screenshot: { platform: 'darwin', env: {}, run: desktop({}, calls) },
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('look');

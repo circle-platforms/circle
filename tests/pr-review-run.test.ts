@@ -16,7 +16,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { parseFrontmatter } from '../src/skills.js';
 import type { ModelResponse } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
 const skill = parseFrontmatter(
@@ -162,14 +162,16 @@ test('pr-review takes a pull request from red checks to an answered thread with 
   const model = new ScriptedModel(steps);
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('address the review on my pull request');
 

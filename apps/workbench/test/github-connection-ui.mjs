@@ -5,6 +5,11 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
+import { btnClass } from 'circle-design/components/button';
+import { added, sel } from './helpers/design.mjs';
+
+const primaryBtn = added(btnClass({ variant: 'primary' }), btnClass());
+const dangerBtn = sel(btnClass({ variant: 'danger' }));
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -55,7 +60,7 @@ try {
         });
         const primaries = () =>
           card
-            .locator('.github-summary button.ch-btn--primary')
+            .locator(`.github-summary button${primaryBtn}`)
             .evaluateAll((nodes) => nodes.map((node) => node.textContent));
         const overflow = () =>
           page.evaluate(() => {
@@ -240,8 +245,9 @@ try {
         // Connected: no primary in the summary, disconnect is the danger action.
         assert.deepEqual(await primaries(), []);
         assert.equal(
-          await button('disconnect', '断开连接').evaluate((node) =>
-            node.classList.contains('ch-btn--danger'),
+          await button('disconnect', '断开连接').evaluate(
+            (node, selector) => node.matches(selector),
+            dangerBtn,
           ),
           true,
         );

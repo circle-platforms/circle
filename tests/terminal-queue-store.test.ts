@@ -8,7 +8,13 @@ import { SessionApp } from '../src/tui/session_app.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { ChatModel, ModelRequest, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  instructionCeilingFor,
+  isolatedRuntimeOptions,
+  scratch,
+  until,
+} from './helpers.js';
 
 const blocked = (request: ModelRequest): Promise<ModelResponse> =>
   new Promise((_resolve, reject) => {
@@ -44,6 +50,7 @@ function runtime(
   return new AgentRuntime({
     home,
     userHome: home,
+    instructionCeiling: instructionCeilingFor(workspace),
     workspace,
     sessionId,
     model,
@@ -128,18 +135,20 @@ test('discarding a recovered input clears its row and the stored operation recei
   const home = scratch(t),
     workspace = scratch(t);
   const options = (sessionId?: string) =>
-    new AgentRuntime({
-      home,
-      userHome: home,
-      workspace,
-      sessionId,
-      model: new ScriptedModel(),
-      settings: defaultSettings(),
-      headless: true,
-      bundledExtensions: false,
-      screenshot: false,
-      preserveQueuedInputs: true,
-    });
+    new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        userHome: home,
+        workspace,
+        sessionId,
+        model: new ScriptedModel(),
+        settings: defaultSettings(),
+        headless: true,
+        bundledExtensions: false,
+        screenshot: false,
+        preserveQueuedInputs: true,
+      }),
+    );
   let running = options();
   cleanup(t, () => running.close());
   const id = running.session.id;

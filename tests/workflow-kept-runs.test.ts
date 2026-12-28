@@ -14,7 +14,7 @@ import {
   type RunRecord,
   type WorkflowRunView,
 } from '../src/workflows.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 // The runs that a project's folder keeps, and when their records are read
 
@@ -114,15 +114,17 @@ test('only the records that changed are read again, and what comes back is what 
 test("the page of a run started here reads no record; a kept run's page and the list of runs follow the folder", async (t) => {
   const root = scratch(t);
   const settings = trustFolder(defaultSettings(), root);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    userHome: root,
-    settings,
-    model: new ScriptedModel([]),
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      userHome: root,
+      settings,
+      model: new ScriptedModel([]),
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   const ui = app as any;

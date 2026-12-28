@@ -3,6 +3,9 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 import { mkdir } from 'node:fs/promises';
+import { STREAM_PARTS } from 'circle-design/components/streaming';
+import { wbComposeClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 
 // A command the runtime has kept must be said while it lasts, and one it never
 // answered must leave a card the person can act on. (#216)
@@ -65,7 +68,7 @@ try {
         );
         assert.equal(
           await alert
-            .locator('.ch-stream-copy')
+            .locator(sel(STREAM_PARTS.copy))
             .getByRole('button', {
               name: word('copy error details', '复制错误详情'),
               exact: true,
@@ -167,7 +170,7 @@ try {
         // The home page's bar wraps where its row runs out of room: no two of its
         // buttons cover each other (#700), and its model stays at the end.
         const bar = await page
-          .locator('.ch-wb-compose--home .composer-footbar')
+          .locator(`${sel(wbComposeClass({ home: true }))} .composer-footbar`)
           .evaluate((node) => {
             const boxes = [...node.querySelectorAll('button')]
               .filter((button) => button.getClientRects().length)

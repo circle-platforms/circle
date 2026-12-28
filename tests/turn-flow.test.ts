@@ -30,7 +30,13 @@ import {
   type ModelResponse,
   type ToolCall,
 } from '../src/types.js';
-import { cleanup, gate as signalGate, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  gate as signalGate,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 type Reply =
   Partial<ModelResponse> | ((request: ModelRequest) => Promise<ModelResponse>);
@@ -188,13 +194,15 @@ test('task calls in one reply run their subagents at the same time, the next req
       return response('main-end', 'both reported');
     },
   };
-  runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   assert.equal((await runtime.harness.run('go')).answer, 'both reported');
@@ -1004,14 +1012,16 @@ test('exiting with a foreground shell never checkpoints a due loop or goal durin
     t.mock.timers.reset();
     await s.app.close();
   }
-  const resumed = new AgentRuntime({
-    home: s.home,
-    workspace: s.workspace,
-    session: s.runtime.session.id,
-    model,
-    settings: defaultSettings(),
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: s.home,
+      workspace: s.workspace,
+      session: s.runtime.session.id,
+      model,
+      settings: defaultSettings(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.equal(
     resumed.harness.messages.some(
@@ -1042,13 +1052,15 @@ test('leaving an empty session prints no command', async (t) => {
 test('the resume command names the folder only from elsewhere, quoted for the shell, and is empty without a saved session', async (t) => {
   const home = scratch(t);
   const workspace = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([answer('ok')]),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([answer('ok')]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(resumeHint(runtime, workspace, workspace), '', 'nothing said');
   runtime.store.rename(runtime.session.id, 'named');
@@ -1068,14 +1080,16 @@ test('the resume command names the folder only from elsewhere, quoted for the sh
     '"C:\\Program Files\\x\\\\"',
   );
   assert.equal(shellWord('C:\\plain', 'win32'), 'C:\\plain');
-  const memory = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([answer('ok')]),
-    headless: true,
-    run: { ...defaultRunOptions(), no_session: true },
-  });
+  const memory = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([answer('ok')]),
+      headless: true,
+      run: { ...defaultRunOptions(), no_session: true },
+    }),
+  );
   cleanup(t, () => memory.close());
   await memory.harness.run('hi');
   assert.equal(resumeHint(memory, workspace, home), '');

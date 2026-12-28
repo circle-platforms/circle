@@ -5,7 +5,15 @@
 // for test/msi.test.ts.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,12 +47,14 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
     Compressed="yes"
     Language="1033">
     <MajorUpgrade
+      Schedule="afterInstallExecute"
       AllowSameVersionUpgrades="yes"
       DowngradeErrorMessage="A newer version of Circle is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="circle.ico" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="circle.ico" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/circle-platforms/circle" />
 
     <ui:WixUI Id="WixUI_Minimal" />
@@ -71,18 +81,50 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
     </StandardDirectory>
 
     <StandardDirectory Id="ProgramMenuFolder">
-      <Component Id="StartMenuShortcut">
+      <Directory Id="ApplicationProgramsFolder" Name="Circle">
+        <!-- The registry name below is the component's identity. Up to 1.28.2 the shortcut lay
+             beside this folder, in a component named StartMenuShortcut: with the same name an
+             upgrade would take it for that one, and leave the old shortcut. -->
+        <Component Id="StartMenuFolderShortcut">
+          <Shortcut
+            Id="CircleShortcut"
+            Name="Circle"
+            Target="[INSTALLFOLDER]Circle.exe"
+            WorkingDirectory="INSTALLFOLDER"
+            Icon="circle.ico"
+            IconIndex="0">
+            <ShortcutProperty Key="System.AppUserModel.ID" Value="com.qingshanfeihu.circle" />
+          </Shortcut>
+          <RemoveFolder
+            Id="RemoveApplicationProgramsFolder"
+            Directory="ApplicationProgramsFolder"
+            On="uninstall" />
+          <RegistryValue
+            Root="HKCU"
+            Key="Software\qingshanfeihu\Circle"
+            Name="StartMenuFolderShortcut"
+            Type="integer"
+            Value="1"
+            KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopShortcut">
         <Shortcut
-          Id="CircleShortcut"
+          Id="CircleDesktopShortcut"
           Name="Circle"
           Target="[INSTALLFOLDER]Circle.exe"
-          WorkingDirectory="INSTALLFOLDER">
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="circle.ico"
+          IconIndex="0">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="com.qingshanfeihu.circle" />
         </Shortcut>
         <RegistryValue
           Root="HKCU"
           Key="Software\qingshanfeihu\Circle"
-          Name="StartMenuShortcut"
+          Name="DesktopShortcut"
           Type="integer"
           Value="1"
           KeyPath="yes" />
@@ -91,7 +133,8 @@ export const PACKAGE_SOURCE = String.raw`<?xml version="1.0" encoding="utf-8"?>
 
     <Feature Id="Main" Title="Circle">
       <Files Directory="INSTALLFOLDER" Include="!(bindpath.App)\**" />
-      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="StartMenuFolderShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
     </Feature>
   </Package>
 </Wix>
@@ -260,6 +303,24 @@ async function present(path: string, what: string): Promise<void> {
   }
 }
 
+/**
+ * Stages the packaged app, icon and output MSI path under the short temporary
+ * `work` folder. WiX's native cabinet compressor (`wixnative.exe`) fails with a
+ * broken pipe (`WIX0001`) when harvested paths exceed Windows MAX_PATH (260).
+ */
+export async function stageMsiInputs(options: {
+  work: string;
+  app: string;
+  icon: string;
+  name: string;
+}): Promise<{ app: string; icon: string; output: string }> {
+  const app = join(options.work, 'app');
+  await symlink(options.app, app, 'junction');
+  const icon = join(options.work, 'circle.ico');
+  await copyFile(options.icon, icon);
+  return { app, icon, output: join(options.work, options.name) };
+}
+
 export async function buildMsi(): Promise<string> {
   refuseOtherHosts(process.platform);
   const root = fileURLToPath(new URL('..', import.meta.url));
@@ -306,13 +367,25 @@ export async function buildMsi(): Promise<string> {
   try {
     const wxs = join(work, 'Circle.wxs');
     const license = join(work, 'LICENSE.rtf');
+    const staged = await stageMsiInputs({ work, app, icon, name });
     await writeFile(
       license,
       licenseRtf(await readFile(join(root, '../../LICENSE'), 'utf8')),
     );
     await writeFile(wxs, PACKAGE_SOURCE);
-    wix(wixBuildArgs({ wxs, app, icon, license, version, output, work }));
-    wix(wixValidateArgs({ msi: output, work }));
+    wix(
+      wixBuildArgs({
+        wxs,
+        app: staged.app,
+        icon: staged.icon,
+        license,
+        version,
+        output: staged.output,
+        work,
+      }),
+    );
+    wix(wixValidateArgs({ msi: staged.output, work }));
+    await copyFile(staged.output, output);
   } catch (error) {
     await rm(output, { force: true });
     throw error;

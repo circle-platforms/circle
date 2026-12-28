@@ -13,7 +13,12 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelRequest } from '../src/types.js';
-import { cleanup, scratch, summaryOf } from './helpers.js';
+import {
+  cleanup,
+  scratch,
+  summaryOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 test('the context notice comes between 80% and 100% of the compaction point, the sooner of 85% of the window and the room left beside the answer', () => {
   // A 128k window keeping 32k for the answer and a 12.8k margin stops fitting at 83.2k, before 85%
@@ -290,16 +295,18 @@ for (const near of [false, true]) {
             : 2000,
       },
     );
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      userHome: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      localContext: false,
-      bundledExtensions: false,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        userHome: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        localContext: false,
+        bundledExtensions: false,
+      }),
+    );
     cleanup(t, () => runtime.close());
     runtime.store.append(
       runtime.session.id,

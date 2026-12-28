@@ -12,7 +12,7 @@ import {
   saveSettings,
   trustFolder,
 } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 import type { Message } from '../src/types.js';
 import { formatCosts } from '../src/pricing.js';
 
@@ -107,12 +107,14 @@ test('ScriptedModel drives native search through a real local gateway and preser
   ]);
   const gateway = new GatewayModel(setup.settings, setup.home);
   gateway.complete = (request) => scripted.complete(request);
-  const runtime = new AgentRuntime({
-    ...setup,
-    model: gateway,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      model: gateway,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const run = await runtime.harness.run(
     'private session information should not reach search helper',
@@ -151,11 +153,13 @@ test('switching current model routes the next tool search to the new model, incl
       stream(res, assistant('done', 'done'));
     else stream(res, search('search-' + body.model));
   });
-  const first = new AgentRuntime({
-    ...setup,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const first = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => first.close());
   await first.harness.run('search');
   first.setModel('second-model');
@@ -172,11 +176,13 @@ test('switching current model routes the next tool search to the new model, incl
   });
   other.settings.auth.model = 'independent-model';
   saveSettings(other.settings, other.home);
-  const second = new AgentRuntime({
-    ...other,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const second = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...other,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => second.close());
   await Promise.all([first.harness.run('one'), second.harness.run('two')]);
   assert.ok(seen.includes('other:independent-model'));
@@ -212,12 +218,14 @@ test('a custom child agent searches using its own model and charges its own stor
     join(dir, 'extension.mjs'),
     `export function register(api){api.registerSubagent({name:'researcher',description:'research',system_prompt:'research',model:'child-model'},['websearch'])}`,
   );
-  const runtime = new AgentRuntime({
-    ...setup,
-    headless: true,
-    integrations: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      headless: true,
+      integrations: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.ok(
@@ -259,12 +267,14 @@ test('usage from an unsuccessful native request survives a tool error and reache
   ]);
   const gateway = new GatewayModel(setup.settings, setup.home);
   gateway.complete = (request) => scripted.complete(request);
-  const runtime = new AgentRuntime({
-    ...setup,
-    model: gateway,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      model: gateway,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   // Keep the fallback completely local and deterministic; it must not use the test host network.
   const realFetch = globalThis.fetch;
@@ -309,21 +319,23 @@ test('native search keeps its connection through a host model wrapper', async (t
   // The desktop wraps every model its runtimes use; the wrapper is what the
   // harness hands to web search.
   let wrappedCalls = 0;
-  const runtime = new AgentRuntime({
-    ...setup,
-    model: gateway,
-    headless: true,
-    bundledExtensions: false,
-    wrapModel: (model) => ({
-      get model() {
-        return model.model;
-      },
-      complete: (request) => {
-        wrappedCalls++;
-        return model.complete(request);
-      },
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      model: gateway,
+      headless: true,
+      bundledExtensions: false,
+      wrapModel: (model) => ({
+        get model() {
+          return model.model;
+        },
+        complete: (request) => {
+          wrappedCalls++;
+          return model.complete(request);
+        },
+      }),
     }),
-  });
+  );
   cleanup(t, () => runtime.close());
   const run = await runtime.harness.run('search through the wrapper');
   assert.equal(run.answer, 'done');
@@ -363,12 +375,14 @@ test('the words of a search stand on one line of the screen', async (t) => {
   ]);
   const gateway = new GatewayModel(setup.settings, setup.home);
   gateway.complete = (request) => scripted.complete(request);
-  const runtime = new AgentRuntime({
-    ...setup,
-    model: gateway,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...setup,
+      model: gateway,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const shown: unknown[] = [];
   runtime.bus.subscribe((event) => {

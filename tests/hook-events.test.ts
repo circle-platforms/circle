@@ -14,7 +14,13 @@ import { saveSecret } from '../src/secrets.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, summaryOf, until } from './helpers.js';
+import {
+  cleanup,
+  scratch,
+  summaryOf,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 // The hook events about a conversation rather than a tool call, as the runtime runs them
 const reply = (
@@ -78,14 +84,16 @@ if (said !== undefined) process.stdout.write(typeof said === 'string' ? said : J
   );
   writeFileSync(join(home, 'settings.json'), JSON.stringify({ hooks }));
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings: defaultSettings(),
-    model,
-    ...options,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings: defaultSettings(),
+      model,
+      ...options,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const seen = () =>
     existsSync(log)
@@ -1105,13 +1113,15 @@ test('hooks files of the format before this one move into settings once and keep
     ]),
     reply('done'),
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('go');

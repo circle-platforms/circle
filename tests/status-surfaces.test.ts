@@ -52,7 +52,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { emptyUsage, type Message } from '../src/types.js';
 import type { Job } from '../src/jobs.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const PALETTES: [string, Palette][] = [
   ['dark', buildPalette(...DEFAULT_DARK)],
@@ -773,17 +773,19 @@ function instructionFolder(t: Parameters<typeof scratch>[0]) {
       .items.find((item) => item.kind === 'instructions')
       ?.text.split(', ') ?? [];
   const load = (options: Partial<RuntimeOptions> = {}): AgentRuntime => {
-    const runtime = new AgentRuntime({
-      workspace: folder,
-      home,
-      userHome: home,
-      settings: structuredClone(settings),
-      model: new ScriptedModel([
-        { message: { id: 'a', role: 'assistant', content: 'ok' } },
-      ]),
-      headless: true,
-      ...options,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: folder,
+        home,
+        userHome: home,
+        settings: structuredClone(settings),
+        model: new ScriptedModel([
+          { message: { id: 'a', role: 'assistant', content: 'ok' } },
+        ]),
+        headless: true,
+        ...options,
+      }),
+    );
     cleanup(t, () => runtime.close());
     return runtime;
   };
@@ -1119,13 +1121,15 @@ test('a finished call that omitted cache fields reads cache N/A', async (t) => {
       usage: { input_tokens: 100, output_tokens: 8, cache_read_tokens: 0 },
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('look at the workspace and say what is there');
   const omitted = runtime.stats().usage;
@@ -1191,16 +1195,18 @@ test('a real turn renders short tool rows, a folded read, a folded thought with 
       };
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    approve: async () => {
-      await delay(400);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      approve: async () => {
+        await delay(400);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   const turns = new TurnStatus(() => 0.35);
   runtime.bus.subscribe((event) =>
@@ -1378,13 +1384,15 @@ test('the session window title, /themes and ctrl+t say what changed', async (t) 
   );
   const root = scratch(t);
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

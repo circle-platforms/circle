@@ -24,7 +24,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import type { Message, ModelRequest } from '../src/types.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 const assistant = (
   id: string,
   content: string,
@@ -97,13 +97,15 @@ test('real tool loop preserves request prefixes between batches and reuses proje
     ...replies,
     { message: assistant('done', 'done') },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.tools.push({
     name: 'tick',
@@ -140,14 +142,16 @@ test('real tool loop preserves request prefixes between batches and reuses proje
   const id = runtime.session.id;
   await runtime.close();
   const follow = new ScriptedModel([{ message: assistant('follow', 'again') }]);
-  const reopened = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model: follow,
-    session: id,
-    headless: true,
-  });
+  const reopened = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model: follow,
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => reopened.close());
   assert.equal(reopened.session.id, id);
   await reopened.harness.run('next');
@@ -644,13 +648,15 @@ test('a subagent that repeats a call is not told to ask the user, as the convers
     ...looking('own'),
     { message: assistant('done', 'an empty folder') },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal((await runtime.harness.run('go')).answer, 'an empty folder');
   const reminded = (request: Pick<ModelRequest, 'messages'>) =>
@@ -674,13 +680,15 @@ test('productive long turns are not cut off at the prototype one-hundred-call li
     ...replies,
     { message: assistant('done', 'completed the long task') },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.tools.push({
     name: 'tick',
