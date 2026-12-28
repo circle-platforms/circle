@@ -3,7 +3,7 @@ import { loadSecrets } from '../../../src/secrets.js';
 import { keptFor } from '../../../src/mcp_auth.js';
 import { resolveHeaders } from '../../../src/mcp_loader.js';
 import { canonicalPath } from '../../../src/paths.js';
-import { circleDataFolders } from './channel';
+import { circleDataFolders } from './data-folders';
 import { assertExternalSelectionPath } from './workspace/external-file-grants';
 import {
   prepareKnowledgeShare,

@@ -1,7 +1,3 @@
-import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { circleHome } from '../../../src/paths.js';
-
 // Which build of the application this is. A release is Circle. A beta is what a development
 // checkout packages with `npm run package:beta` to run beside a release: Circle (beta), with a
 // bundle id and a data folder of its own, so that the two do not share settings, sessions or
@@ -27,29 +23,6 @@ export const BETA: Channel = {
   id: 'com.qingshanfeihu.circle.beta',
   folder: 'Circle (beta)',
 };
-/**
- * The data folders of every copy of Circle on this computer, the terminal's and the first
- * application's included: what is in them is never a file for the model to open.
- */
-export function circleDataFolders(
-  platform: NodeJS.Platform = process.platform,
-  env: NodeJS.ProcessEnv = process.env,
-  user = homedir(),
-): string[] {
-  const applications =
-    platform === 'darwin'
-      ? join(user, 'Library', 'Application Support')
-      : platform === 'win32'
-        ? env.APPDATA || join(user, 'AppData', 'Roaming')
-        : env.XDG_CONFIG_HOME || join(user, '.config');
-  return [
-    join(user, '.circle'),
-    ...(env.CIRCLE_HOME?.trim() ? [circleHome(env.CIRCLE_HOME.trim())] : []),
-    ...[RELEASE.folder, BETA.folder, 'Circle Workbench'].map((folder) =>
-      join(applications, folder),
-    ),
-  ];
-}
 /** The channel the packaged package.json names; any other or none is a release. */
 export function channelOf(manifest: unknown): Channel {
   return manifest !== null &&

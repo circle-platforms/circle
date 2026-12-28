@@ -23,7 +23,7 @@ import {
 } from '../../../src/session_automation.js';
 import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
 import { goalAndLoops, meansGoal } from './goal-state.js';
-import { circleDataFolders } from './channel';
+import { circleDataFolders } from './data-folders';
 import { DesktopKnowledge } from './knowledge-service';
 import { FileRewindJournal } from '../../../src/file_rewind.js';
 import { ExternalFileGrants } from './workspace/external-file-grants';
