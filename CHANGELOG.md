@@ -2,6 +2,16 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
+## 1.28.2 - 2026-12-28
+
+### Changed
+- **In auto mode the desktop application's `read_file` reads plain text files outside the workspace**, such as one your own instructions name. It refused them, and the model read them with a command, which that mode does not ask about. Credential names, the folders `.ssh`, `.aws`, `.gnupg`, `.git` and `.circle`, and Circle's own data stay closed; the other modes, searches, pictures, files for MCP tools and writes are as before. See [The workspace boundary](docs/security.md#the-workspace-boundary).
+
+### Fixed
+- **The time of a background job goes on while its step reports nothing.** In the desktop application the row of a job, of a workflow's agent and of a background subagent kept the time of the last thing that happened: `0s` for a step that had been running for minutes.
+- **The data folder of Circle (beta) and of the first desktop application cannot be granted to the model either**, on Windows and Linux too, nor the one `CIRCLE_HOME` names, nor any of these folders by its second path on macOS (`/System/Volumes/Data/…`).
+- **The WeCom bot uses axios 1.22.0**, which closes a fault that could send a request to another address.
+
 ## 1.28.1 - 2026-12-28
 
 ### Fixed

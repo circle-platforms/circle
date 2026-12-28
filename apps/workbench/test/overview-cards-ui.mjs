@@ -259,6 +259,75 @@ try {
     assert.deepEqual(errors, []);
     await page.reload();
     await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    // A step that reports nothing for minutes sends no snapshot: the window counts its time,
+    // in the overview, on the run's card and on the row of the agent at work.
+    await page.evaluate(() =>
+      window.readabilityFixture.runtime.change((state) => {
+        const going = {
+          state: 'running',
+          elapsed: '0s',
+          since: Date.now() - 65_000,
+        };
+        const count = { total: 1, waiting: 0, done: 0, failed: 0, stopped: 0 };
+        state.jobs = [
+          {
+            id: 'session1:wf',
+            sessionId: 'session1',
+            kind: 'agent',
+            title: 'workflow deliver',
+            output: '',
+            outputPath: '',
+            stopRequested: false,
+            workflow: 'w0000000b',
+            ...going,
+          },
+        ];
+        state.workflows = [
+          {
+            id: 'w0000000b',
+            sessionId: 'session1',
+            jobId: 'session1:wf',
+            name: 'deliver',
+            status: 'running',
+            phase: 'Write',
+            done: 0,
+            total: 1,
+            phases: [{ title: 'Write', running: 1, ...count }],
+            agents: [
+              {
+                index: 0,
+                phase: 'Write',
+                label: 'write the files',
+                attempt: 1,
+                tokens: 0,
+                ...going,
+              },
+            ],
+          },
+        ];
+      }),
+    );
+    const counts = async (selector) => {
+      const time = page.locator(selector);
+      const shown = await time.textContent();
+      assert.match(shown, /1(m| 分) \d+(s| 秒)$/, selector);
+      await page.waitForFunction(
+        ([selector, shown]) =>
+          document.querySelector(selector).textContent !== shown,
+        [selector, shown],
+      );
+    };
+    await jobsCard.locator('.overview-row').waitFor();
+    await counts(
+      'section.overview-card[aria-labelledby="overview-jobs"] [data-end-text]',
+    );
+    await jobsCard.locator('.overview-row').click();
+    await page.locator('.jobs-card .agent-row').waitFor();
+    await counts('.jobs-card .jobs-time');
+    await counts('.jobs-card .agent-row-time');
+    assert.deepEqual(errors, []);
+    await page.reload();
+    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
     // A workflow's run is a job too. Its row says how many of its agents are done and the
     // phase it is in; in the mode its card has the run's bar, then its phases, each folding,
     // with a phase's agents as a subagent's rows: those running first, then failed, waiting, done.

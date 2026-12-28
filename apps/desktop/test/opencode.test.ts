@@ -410,14 +410,14 @@ test('a refused turn says in its own words what is wrong, and a reached limit wh
   service.state.usage.weekly = {
     status: 'rate-limited',
     percent: 100,
-    resetsAt: new Date(2026, 11, 28, 9, 0).toISOString(),
+    resetsAt: new Date(2099, 11, 28, 9, 0).toISOString(),
   };
   const limit = await f.say('over the limit');
   assert.equal(f.steps().length, 1, 'not sent again before the reset');
   assert.equal(limit?.failureCause, 'rate_limit');
   assert.equal(
     limit?.text.split('\n')[0],
-    '✖ Usage limit reached · the weekly limit of your OpenCode Go plan · resets 2026-12-28 09:00',
+    '✖ Usage limit reached · the weekly limit of your OpenCode Go plan · resets 2099-12-28 09:00',
   );
   assert.equal(f.session().stopped?.resumable, true);
   service.state.limited = false;

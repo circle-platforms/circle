@@ -410,6 +410,8 @@ export interface Job {
     | 'stopping'
     | 'interrupted';
   elapsed: string;
+  /** While it runs, when it started, in milliseconds: the window counts its time from there. */
+  since?: number;
   /** When it ended, in milliseconds. */
   endedAt?: number;
   output: string;
@@ -452,6 +454,8 @@ export interface WorkflowAgentRow {
   tokens: number;
   /** How long it has taken, or took. */
   elapsed?: string;
+  /** While it runs, when it started, in milliseconds, as a job's. */
+  since?: number;
   /** When it ended, in milliseconds. */
   endedAt?: number;
   /** What ended it. */

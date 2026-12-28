@@ -30,6 +30,7 @@ import {
 } from 'react';
 import { useRuntimeActions } from '../app/context';
 import { FIELD, IconButton } from '../components/common';
+import { useSeconds } from '../components/Elapsed';
 import { Item, Menu } from '../components/SessionMenus';
 import { t } from '../i18n';
 import { duration } from '../../../../src/session_automation_text';
@@ -328,13 +329,8 @@ function useGoalPlace({ focus }: GoalControls, place: 'card' | 'row') {
 
 /** How long the goal has been active, counted here once a second while it is. */
 function GoalClock({ goal }: { goal: GoalState }) {
-  const [, tick] = useReducer((n: number) => n + 1, 0);
   const ms = goalMs(goal, Date.now());
-  useEffect(() => {
-    if (goal.status !== 'active') return;
-    const timer = setTimeout(tick, 1010 - (ms % 1000));
-    return () => clearTimeout(timer);
-  });
+  useSeconds(goal.status === 'active' ? ms : undefined);
   if (!timed(goal)) return null;
   return (
     <span className={BASE.num} data-testid="goal-clock">

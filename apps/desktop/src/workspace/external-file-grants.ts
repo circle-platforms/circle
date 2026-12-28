@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { lstat, realpath } from 'node:fs/promises';
 import {
   basename,
@@ -47,6 +47,20 @@ const inside = (root: string, path: string) => {
   );
 };
 
+/** The folders a path is in, itself included, by what they are: macOS has `/Users` as `/System/Volumes/Data/Users` too. */
+function foldersOf(path: string): Set<string> {
+  const found = new Set<string>();
+  for (let at = path; ; at = dirname(at)) {
+    try {
+      const { dev, ino } = statSync(at, { bigint: true });
+      found.add(`${dev}:${ino}`);
+    } catch {
+      // Not there, or closed to this user
+    }
+    if (dirname(at) === at) return found;
+  }
+}
+/** Refuses what neither a grant nor a mode opens: credential names, folders of keys and Circle's own data. */
 export function assertExternalSelectionPath(
   path: string,
   options: ExternalFileGrantOptions = {},
@@ -79,14 +93,18 @@ export function assertExternalSelectionPath(
       throw new DocumentPathError(
         'credential or private application files cannot be granted',
       );
+  const folders = foldersOf(path);
   for (const root of options.protectedRoots ?? []) {
     let canonical: string;
+    let known = false;
     try {
       canonical = realpathSync.native(resolve(root));
+      const { dev, ino } = statSync(canonical, { bigint: true });
+      known = folders.has(`${dev}:${ino}`);
     } catch {
       canonical = resolve(root);
     }
-    if (inside(canonical, path))
+    if (known || inside(canonical, path))
       throw new DocumentPathError('private application data cannot be granted');
   }
 }
@@ -287,6 +305,22 @@ export class ExternalFileGrants {
       revision: d ? `${entry.id}:${d.revision}` : null,
       mode: d?.mode,
     };
+  }
+  /** Refuses a path that no grant can cover. */
+  checkPath(path: string): void {
+    this.credentials(path);
+  }
+  /** The folder of a file that is read without a grant, for the host whose mode allows it: the paths no grant can cover stay closed. */
+  ungranted(path: string): WorkspaceDocuments {
+    this.credentials(path);
+    const parent = dirname(path);
+    const documents = new WorkspaceDocuments(parent, {
+      credentialFiles: this.options.credentialFiles,
+      maxBytes: this.options.maxBytes,
+    });
+    if (documents.root !== parent)
+      throw new DocumentPathError('external file parent moved; read it again');
+    return documents;
   }
   async read(
     sessionId: string,

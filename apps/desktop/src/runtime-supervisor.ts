@@ -551,9 +551,15 @@ export class RuntimeSupervisor {
                   ...job,
                   state: 'interrupted' as const,
                   stopRequested: false,
+                  since: undefined,
                 }
               : job,
           ),
+          // No time goes on being counted: it stands at the last one known
+          workflows: this.latest.snapshot.workflows?.map((run) => ({
+            ...run,
+            agents: run.agents.map((agent) => ({ ...agent, since: undefined })),
+          })),
           interactions: (this.latest.snapshot.interactions ?? []).filter(
             (interaction) => interaction.status !== 'pending',
           ),

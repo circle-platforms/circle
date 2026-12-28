@@ -1,7 +1,7 @@
 import { constants, statSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { relative, sep } from 'node:path';
-import type { FileMutationTools } from './file_mutations.js';
+import type { FileAccess, FileMutationTools } from './file_mutations.js';
 import {
   protectedNameMessage,
   protectedWorkspaceName,
@@ -13,8 +13,8 @@ import type { ToolContext } from './types.js';
 /**
  * A read as the desktop allows it: Circle's own offloaded output (history, large results,
  * job logs, saved pictures) and the files of the skills it has are read directly, since they are
- * never a workspace or granted external file; anything else asks the native backend, and an external grant covers an
- * existing text file only. Without a native backend (the terminal) every read is allowed.
+ * never a workspace or granted external file; anything else asks the native backend, and outside the workspace only an
+ * existing text file is read. Without a native backend (the terminal) every read is allowed.
  * Returns the backend that decided, when there is one.
  */
 export async function authorizeFileRead(
@@ -22,6 +22,7 @@ export async function authorizeFileRead(
   mutations: FileMutationTools | undefined,
   path: string,
   context: ToolContext,
+  access: Exclude<FileAccess, 'write'> = 'read',
 ): Promise<FileMutationTools | undefined> {
   // The model's own memory is Circle's folder too: read directly, like its other output
   const native =
@@ -30,12 +31,12 @@ export async function authorizeFileRead(
     sandbox.isSkillFile(path)
       ? undefined
       : mutations;
-  if (native) await native.authorize(path, context, 'read');
+  if (native) await native.authorize(path, context, access);
   if (
     native &&
     !sandbox.isInside(path) &&
     !sandbox.worktreeRoot(path) &&
-    (statSync(path).isDirectory() || mediaType(path))
+    (!statSync(path).isFile() || mediaType(path))
   )
     throw Error('native external file grants support existing text files only');
   return native;
