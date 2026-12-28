@@ -12,7 +12,6 @@ import {
 import { dirname, isAbsolute, join, sep } from 'node:path';
 import { indexNotice, memoryFileText } from './auto_memory.js';
 import { tmpdir } from 'node:os';
-import { glob } from 'glob';
 import type { Tool, ToolContext } from './types.js';
 import { Sandbox, identityEnvironment } from './sandbox.js';
 import { folderMadeAgainText } from './workspace_folder.js';
@@ -53,6 +52,12 @@ import { redact } from './redact.js';
 import { secretsNamedIn } from './secrets.js';
 import { discoverServer } from './server_resolution.js';
 import { tlsAwareFetch } from './tls_trust.js';
+import {
+  filesUnder,
+  partNote,
+  SearchClock,
+  WALK_LIMITS,
+} from './folder_walk.js';
 import type { CircleSettings } from './settings.js';
 import { GREP_SCHEMA, grepSearch } from './grep_tool.js';
 import { takeScreenshot, type ScreenshotOptions } from './screenshot.js';
@@ -600,14 +605,15 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         );
       sandbox.checkFolder(cwd);
       await authorizeSearch(sandbox, mutations, cwd, context);
-      const matches = await glob(pattern, {
+      const clock = new SearchClock(WALK_LIMITS, context.signal);
+      const { files, stopped } = await filesUnder(
+        pattern,
         cwd,
-        nodir: true,
-        dot: true,
-        ignore: ['**/.git/**', '**/node_modules/**'],
-        follow: false,
-      });
-      return pathList(matches.sort().map((path) => join(cwd, path)));
+        clock,
+        context.signal,
+      );
+      const list = pathList(files.map((path) => join(cwd, path)));
+      return stopped ? `${list}\n\n${partNote(clock)}` : list;
     },
   );
   add('grep', 'read', GREP_SCHEMA, async (args, context) => {
