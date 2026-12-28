@@ -26,6 +26,7 @@ import {
   scratch,
   until,
   writtenPids,
+  isolatedRuntimeOptions,
 } from './helpers.js';
 import { confinementOrSkip, confinementScene } from './confinement-scene.js';
 
@@ -167,14 +168,16 @@ function runtimeWith(
   mkdirSync(workspace);
   mkdirSync(packs);
   saveSecret(root, 'LAB_TOKEN', SECRET);
-  const runtime = new AgentRuntime({
-    workspace,
-    home: root,
-    userHome: join(root, 'user'),
-    localSkillsRoot: packs,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home: root,
+      userHome: join(root, 'user'),
+      localSkillsRoot: packs,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   return { runtime, workspace, packs };

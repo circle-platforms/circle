@@ -26,7 +26,13 @@ import {
 } from '../src/settings.js';
 import type { Message, ModelNotice, ModelRequest } from '../src/types.js';
 import { VERSION } from '../src/version.js';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import {
   openCodeRow,
   openCodeRows,
@@ -201,16 +207,18 @@ test('a conversation keeps its name through steps, titles, goals, a change of mo
     return undefined;
   };
   const open = (id?: string) => {
-    const runtime = new AgentRuntime({
-      workspace,
-      home,
-      userHome: workspace,
-      localContext: false,
-      headless: true,
-      bundledExtensions: false,
-      session: id,
-      settings: structuredClone(settings),
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace,
+        home,
+        userHome: workspace,
+        localContext: false,
+        headless: true,
+        bundledExtensions: false,
+        session: id,
+        settings: structuredClone(settings),
+      }),
+    );
     cleanup(t, () => runtime.close());
     runtime.policy.setYolo(runtime.session.id, true);
     return runtime;
@@ -817,12 +825,14 @@ test('a connection that another Circle has saved since gets no key sent to the a
   saveSettings(settings, home);
   const reader = new PlanUsageReader(home);
   assert.equal((await reader.read(settings)).state, 'read');
-  const runtime = new AgentRuntime({
-    home,
-    workspace: scratch(t),
-    settings: structuredClone(settings),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace: scratch(t),
+      settings: structuredClone(settings),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const next = settingsFor('https://api.example.com', 'other');
   next.auth = { ...next.auth, protocol: 'anthropic', provider: 'custom' };
@@ -1005,15 +1015,17 @@ test('the depth starts where the list says, and one that was chosen stays throug
   const settings = settingsFor(service.root, 'kimi-k3.2-flash');
   saveSettings(settings, home);
   const workspace = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: workspace,
-    localContext: false,
-    headless: true,
-    bundledExtensions: false,
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: workspace,
+      localContext: false,
+      headless: true,
+      bundledExtensions: false,
+      settings,
+    }),
+  );
   cleanup(t, () => runtime.close());
   assert.equal(runtime.thinkingLevel, 'high');
   assert.deepEqual(runtime.thinkingLevels, ['low', 'high', 'max']);
@@ -1260,15 +1272,17 @@ test('a conversation is measured after its model is known, and a service away fo
   const settings = settingsFor(service.root, 'glm-5.4');
   saveSettings(settings, home);
   const workspace = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: workspace,
-    localContext: false,
-    headless: true,
-    bundledExtensions: false,
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: workspace,
+      localContext: false,
+      headless: true,
+      bundledExtensions: false,
+      settings,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const long = Array.from({ length: 60_000 }, (_, i) => `word ${i}`).join(' ');
   const { answer } = await runtime.harness.run(long);

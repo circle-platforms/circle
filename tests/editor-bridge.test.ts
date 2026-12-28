@@ -15,7 +15,7 @@ import { Sandbox } from '../src/sandbox.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 interface Reply {
   status: number;
@@ -253,16 +253,18 @@ test('a selection the editor reported reaches the model as context', async (t) =
     },
     { message: { id: 'done', role: 'assistant', content: 'seen it' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: {
-      ...trustFolder(defaultSettings(), workspace),
-      editor_bridge: true,
-    },
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: {
+        ...trustFolder(defaultSettings(), workspace),
+        editor_bridge: true,
+      },
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   // The person opened the bridge; the tools were listed by the setting.
   const info = await runtime.editorBridge.start();
@@ -303,18 +305,20 @@ test('a diff the person accepts in the editor lands on disk, a reject does not',
     },
     { message: { id: 'wait', role: 'assistant', content: 'waiting for you' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(home, '..', 'user'),
-    settings: {
-      ...trustFolder(defaultSettings(), workspace),
-      editor_bridge: true,
-    },
-    model,
-    // Asking to open a diff in the person's editor is a call the approval answers for.
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(home, '..', 'user'),
+      settings: {
+        ...trustFolder(defaultSettings(), workspace),
+        editor_bridge: true,
+      },
+      model,
+      // Asking to open a diff in the person's editor is a call the approval answers for.
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   const info = await runtime.editorBridge.start();
   await runtime.harness.run('change that file');
@@ -412,16 +416,18 @@ test('the four tools are offered only when the setting is on, and a closed bridg
     const model = new ScriptedModel([
       { message: { id: 'a', role: 'assistant', content: 'seen' } },
     ]);
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      userHome,
-      settings: {
-        ...trustFolder(defaultSettings(), workspace),
-        editor_bridge: editorBridge,
-      },
-      model,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        userHome,
+        settings: {
+          ...trustFolder(defaultSettings(), workspace),
+          editor_bridge: editorBridge,
+        },
+        model,
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('what can you see?');
     return model.requests[0]!.tools.map((tool) => tool.name).filter((name) =>
@@ -451,16 +457,18 @@ test('the four tools are offered only when the setting is on, and a closed bridg
     },
     { message: { id: 'b', role: 'assistant', content: 'told' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings: {
-      ...trustFolder(defaultSettings(), workspace),
-      editor_bridge: true,
-    },
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings: {
+        ...trustFolder(defaultSettings(), workspace),
+        editor_bridge: true,
+      },
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('what did I select?');
   const told = model.requests[1]!.messages.filter((m) => m.role === 'tool');

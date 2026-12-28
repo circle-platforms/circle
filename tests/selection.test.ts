@@ -37,7 +37,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { MouseSelection } from '../src/tui/mouse_selection.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 interface Call {
   command: string;
@@ -66,13 +66,15 @@ async function session(t: TestContext, replies: string[] = []) {
       message: { id: randomUUID(), role: 'assistant' as const, content },
     })),
   );
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

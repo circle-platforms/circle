@@ -1,3 +1,5 @@
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
@@ -311,7 +313,7 @@ process.stdin.resume();console.log('CHILD_HANDOFF_READY '+process.pid);setInterv
     .snapshot()
     .agents.find((row) => row.id === child.sessionId);
   const chip = await page
-    .locator('.ch-wb-head .project-chip')
+    .locator(`${sel(WB_PARTS.head)} .project-chip`)
     .evaluate((el) => {
       const label = el.querySelector(':scope > span');
       return {

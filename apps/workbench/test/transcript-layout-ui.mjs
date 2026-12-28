@@ -3,6 +3,8 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 
 // The conversation takes the room the window gives it, up to 1280 pixels with the input box
 // as wide; and an opened line of calls stacks each step's calls in one frame, with no room
@@ -103,7 +105,10 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page
+      .locator(`${sel(WB_PARTS.overview)} .overview-card`)
+      .first()
+      .waitFor();
     await page.evaluate((steps) => {
       window.readabilityFixture.runtime.change((state) => {
         const session = state.sessions.find((item) => item.id === 'session1');

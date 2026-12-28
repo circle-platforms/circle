@@ -18,7 +18,7 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { GatewayModel } from '../src/model.js';
 import { commandExecutionModelContent } from '../src/command_process.js';
-import { until } from './helpers.js';
+import { until, isolatedRuntimeOptions } from './helpers.js';
 import { AgentRuntime } from '../src/runtime.js';
 import {
   defaultSettings,
@@ -180,15 +180,17 @@ test('a gateway that requires typed enums accepts the knowledge tools on the fir
     model: 'gateway',
   };
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   try {
     assert.equal((await runtime.harness.run('hello')).answer, 'accepted');
   } finally {
@@ -966,14 +968,16 @@ test('the line that says a command failed is in the next request and not in the 
     model: 'gateway',
   };
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   try {
     runtime.policy.setYolo(runtime.session.id, true);
     await runtime.harness.run('run the tests');
@@ -1064,15 +1068,17 @@ test('a background command that ends during a turn reaches the endpoint in the r
     model: 'gateway',
   };
   saveCredentials({ api_key: 'test-key' }, home);
-  runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   try {
     runtime.policy.setYolo(runtime.session.id, true);
     assert.equal((await runtime.harness.run('start it')).answer, 'done');
@@ -1134,15 +1140,17 @@ test('a reply the endpoint streams in a loop is stopped, and the next request of
     model: 'gateway',
   };
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   const times = (text: unknown) =>
     String(text).split('export index rebuild all').length - 1;
   try {

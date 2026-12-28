@@ -13,7 +13,12 @@ import { dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { X509Certificate } from 'node:crypto';
 import { tlsCertificates } from './tls-certificates.mjs';
-import { scratch, cleanup } from './helpers.js';
+import {
+  cleanup,
+  instructionCeilingFor,
+  isolatedUserHome,
+  scratch,
+} from './helpers.js';
 import {
   defaultSettings,
   saveSettings,
@@ -328,7 +333,7 @@ test(
     import assert from 'node:assert/strict';import {initializeNetwork} from './src/network_bootstrap.ts';import {AgentRuntime} from './src/runtime.ts';import {ScriptedModel} from './src/testing.ts';import {loadSettings} from './src/settings.ts';
     initializeNetwork(process.env.CIRCLE_HOME);
     const model=new ScriptedModel([{message:{id:'search',role:'assistant',content:'',tool_calls:[{id:'network-search',name:'websearch',args:{query:'secret-query'}}]}},{message:{id:'done',role:'assistant',content:'network error received'}}]);
-    const runtime=new AgentRuntime({home:process.env.CIRCLE_HOME,workspace:process.env.TEST_WORKSPACE,settings:loadSettings(process.env.CIRCLE_HOME),model,headless:true});
+    const runtime=new AgentRuntime({home:process.env.CIRCLE_HOME,workspace:process.env.TEST_WORKSPACE,userHome:${JSON.stringify(isolatedUserHome(t))},instructionCeiling:${JSON.stringify(instructionCeilingFor(workspace))},settings:loadSettings(process.env.CIRCLE_HOME),model,headless:true});
     try {
       await runtime.harness.run('search');
       const next=model.requests[1].messages.find(m=>m.tool_call_id==='network-search');

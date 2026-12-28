@@ -33,7 +33,16 @@ import {
   type ModelRequest,
   type ModelResponse,
 } from '../src/types.js';
-import { cleanup, processEnded, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  instructionCeilingFor,
+  isolatedRuntimeOptions,
+  isolatedUserHome,
+  processEnded,
+  scratch,
+  until,
+  writtenPids,
+} from './helpers.js';
 
 function gate() {
   let entered!: () => void;
@@ -109,14 +118,16 @@ test('session manager runs same-directory sessions concurrently with separate re
   const models = [modelA, modelB];
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: models.shift(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: models.shift(),
+          headless: true,
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const first = manager.create(workspace);
@@ -170,14 +181,16 @@ test('deletion blocks new work, cancels only the target and keeps its lease unti
   const models = [new ScriptedModel([a.reply]), new ScriptedModel([b.reply])];
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: models.shift(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: models.shift(),
+          headless: true,
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const first = manager.create(workspace),
@@ -213,14 +226,16 @@ test('failed deletion preserves history and ownership and can retry cleanup', as
     workspace = scratch(t);
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const runtime = manager.create(workspace),
@@ -247,24 +262,27 @@ test('external deletion cleanup runs before history removal and lease release, a
   const deleted: string[][] = [];
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-        beforeDelete: async () => {
-          assert.ok(runtime.store.get(runtime.session.id));
-          assert.equal(sessionOccupied(home, runtime.session.id), true);
-          assert.equal(runtime.busy, false);
-          if (fail) throw new Error('external browser cleanup failed');
-        },
-        afterDelete: (ids) => {
-          for (const id of ids) assert.equal(runtime.store.get(id), undefined);
-          deleted.push(ids);
-        },
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+          beforeDelete: async () => {
+            assert.ok(runtime.store.get(runtime.session.id));
+            assert.equal(sessionOccupied(home, runtime.session.id), true);
+            assert.equal(runtime.busy, false);
+            if (fail) throw new Error('external browser cleanup failed');
+          },
+          afterDelete: (ids) => {
+            for (const id of ids)
+              assert.equal(runtime.store.get(id), undefined);
+            deleted.push(ids);
+          },
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   runtime = manager.create(workspace);
@@ -294,25 +312,27 @@ test('conversations that go with a deleted one are closed, cannot be opened, and
   const gone: string[][] = [];
   const manager = new SessionRuntimeManager(
     (folder, session) =>
-      new AgentRuntime({
-        workspace: folder,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-        beforeDelete: async () => {
-          for (const other of others) {
-            await manager.join(deleting!.session.id, other);
-            assert.throws(
-              () => manager.open(workspace, other),
-              /deleting or deleted/,
-            );
-          }
-          return others;
-        },
-        afterDelete: (ids) => gone.push(ids),
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace: folder,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+          beforeDelete: async () => {
+            for (const other of others) {
+              await manager.join(deleting!.session.id, other);
+              assert.throws(
+                () => manager.open(workspace, other),
+                /deleting or deleted/,
+              );
+            }
+            return others;
+          },
+          afterDelete: (ids) => gone.push(ids),
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const store = new CheckpointStore(home);
@@ -393,14 +413,16 @@ test('a deletion is over when the conversation is gone, and quitting waits for i
   ]) {
     const manager = new SessionRuntimeManager(
       (folder, session) =>
-        new AgentRuntime({
-          workspace: folder,
-          home,
-          session,
-          settings: defaultSettings(),
-          model: new ScriptedModel(),
-          headless: true,
-        }),
+        new AgentRuntime(
+          isolatedRuntimeOptions(t, {
+            workspace: folder,
+            home,
+            session,
+            settings: defaultSettings(),
+            model: new ScriptedModel(),
+            headless: true,
+          }),
+        ),
     );
     const runtime = manager.create(workspace);
     const { id } = runtime.session;
@@ -432,14 +454,16 @@ test('deleting a conversation removes its output also from the folder it moved a
   const home = scratch(t);
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel([]),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel([]),
+          headless: true,
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const runtime = manager.create(scratch(t));
@@ -471,14 +495,16 @@ test('shutdown cannot race a deletion into reporting deleted while history remai
     workspace = scratch(t);
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+      ),
   );
   const runtime = manager.create(workspace),
     id = runtime.session.id;
@@ -496,14 +522,16 @@ test('deleting a session removes only its own and its descendants approval recor
     workspace = scratch(t);
   const manager = new SessionRuntimeManager(
     (workspace, session) =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+      ),
   );
   cleanup(t, () => manager.close());
   const first = manager.create(workspace),
@@ -530,13 +558,15 @@ for (const leaseOwner of ['root', 'child'] as const) {
       workspace = scratch(t),
       pending = gate();
     const model = new ScriptedModel([pending.reply]);
-    const runtime = new AgentRuntime({
-      workspace,
-      home,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace,
+        home,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     const leaseId =
       leaseOwner === 'root'
@@ -549,13 +579,15 @@ for (const leaseOwner of ['root', 'child'] as const) {
             runtime.session.id,
           ).id;
     const otherPending = gate();
-    const other = new AgentRuntime({
-      workspace,
-      home,
-      settings: defaultSettings(),
-      model: new ScriptedModel([otherPending.reply]),
-      headless: true,
-    });
+    const other = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace,
+        home,
+        settings: defaultSettings(),
+        model: new ScriptedModel([otherPending.reply]),
+        headless: true,
+      }),
+    );
     cleanup(t, () => other.close());
     const otherRunning = other.harness.run('other session stays in flight');
     await otherPending.ready;
@@ -563,19 +595,20 @@ for (const leaseOwner of ['root', 'child'] as const) {
     writeFileSync(
       script,
       `const fs = require('node:fs');
-    fs.writeFileSync('background.pid', String(process.pid));
+    fs.writeFileSync('background.pid.tmp', String(process.pid) + '\\n');
+    fs.renameSync('background.pid.tmp', 'background.pid');
     setInterval(() => { if (fs.existsSync('trigger')) fs.writeFileSync('forbidden', 'late write'); }, 10);`,
     );
     const job = await runtime.jobs.startShell(
       `${JSON.stringify(process.execPath)} ${JSON.stringify(script)}`,
       { sessionId: runtime.session.id, startedBy: 'model' },
     );
-    const readyDeadline = Date.now() + 5000;
-    while (!existsSync(join(workspace, 'background.pid'))) {
-      assert.ok(Date.now() < readyDeadline, 'background process started');
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const pid = Number(readFileSync(join(workspace, 'background.pid'), 'utf8'));
+    const pidPath = join(workspace, 'background.pid');
+    await until(() => (writtenPids(pidPath)?.[0] ?? 0) > 0, {
+      label: 'background process started',
+    });
+    const pid = writtenPids(pidPath)![0]!;
+    assert.ok(Number.isInteger(pid) && pid > 0);
     let extensionsAborted = false;
     let closingExtensions!: () => void;
     const extensionCleanup = new Promise<void>((resolve) => {
@@ -694,14 +727,16 @@ test('resuming a session deleted after discovery fails before constructing runti
   try {
     assert.throws(
       () =>
-        new AgentRuntime({
-          workspace,
-          home,
-          session: session.id,
-          settings: defaultSettings(),
-          model: new ScriptedModel(),
-          headless: true,
-        }),
+        new AgentRuntime(
+          isolatedRuntimeOptions(t, {
+            workspace,
+            home,
+            session: session.id,
+            settings: defaultSettings(),
+            model: new ScriptedModel(),
+            headless: true,
+          }),
+        ),
       /unknown session/,
     );
   } finally {
@@ -718,7 +753,7 @@ test('a live child process owns its session; other sessions and history readers 
     import { AgentRuntime } from ${moduleUrl('runtime')};
     import { defaultSettings } from ${moduleUrl('settings')};
     import { ScriptedModel } from ${moduleUrl('testing')};
-    const runtime = new AgentRuntime({ workspace:process.env.TEST_WORKSPACE, home:process.env.TEST_HOME, settings:defaultSettings(), model:new ScriptedModel(), headless:true });
+    const runtime = new AgentRuntime({ workspace:process.env.TEST_WORKSPACE, home:process.env.TEST_HOME, userHome:${JSON.stringify(isolatedUserHome(t))}, instructionCeiling:${JSON.stringify(instructionCeilingFor(workspace))}, settings:defaultSettings(), model:new ScriptedModel(), headless:true });
     process.send({ id:runtime.session.id });
     process.on('message', async () => { await runtime.close(); process.send({ closed:true }); process.disconnect(); });
   `,
@@ -738,14 +773,16 @@ test('a live child process owns its session; other sessions and history readers 
   assert.ok(reader.get(id));
   assert.throws(
     () =>
-      new AgentRuntime({
-        workspace,
-        home,
-        session: id,
-        settings: defaultSettings(),
-        model: new ScriptedModel(),
-        headless: true,
-      }),
+      new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          workspace,
+          home,
+          session: id,
+          settings: defaultSettings(),
+          model: new ScriptedModel(),
+          headless: true,
+        }),
+      ),
     SessionOccupiedError,
   );
   assert.throws(
@@ -765,29 +802,33 @@ test('a live child process owns its session; other sessions and history readers 
     () => reader.create(workspace, 'scripted', '', 'foreign-child', id),
     SessionOccupiedError,
   );
-  const independent = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'ok', role: 'assistant', content: 'independent' } },
-    ]),
-    headless: true,
-  });
+  const independent = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        { message: { id: 'ok', role: 'assistant', content: 'independent' } },
+      ]),
+      headless: true,
+    }),
+  );
   await independent.harness.run('other terminal');
   await independent.close();
   assert.equal(sessionOccupied(home, id), true);
   const closed = message(worker);
   worker.send('close');
   assert.deepEqual(await closed, { closed: true });
-  const resumed = new AgentRuntime({
-    workspace,
-    home,
-    session: id,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      session: id,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   await resumed.close();
 });
 
@@ -870,26 +911,30 @@ test('settings changes from real concurrent processes retain every read-modify-w
 test('an occupied session opens view-only and a turn names how to fork it', async (t) => {
   const home = scratch(t),
     workspace = scratch(t);
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'ok', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        { message: { id: 'ok', role: 'assistant', content: 'stored reply' } },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
-  const viewer = new AgentRuntime({
-    workspace,
-    home,
-    session: owner.session.id,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-    inspect: true,
-  });
+  const viewer = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      session: owner.session.id,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+      inspect: true,
+    }),
+  );
   cleanup(t, () => viewer.close());
   assert.equal(viewer.viewOnly, true);
   assert.match(
@@ -914,13 +959,15 @@ test('a background turn and its queue release the lock after the session leaves 
     workspace = scratch(t);
   const first = gate();
   const queued = gate();
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([first.reply, queued.reply]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([first.reply, queued.reply]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   const running = owner.harness.run('hello from the owner');
   await first.ready;
@@ -933,16 +980,18 @@ test('a background turn and its queue release the lock after the session leaves 
   queued.finish();
   await running;
   assert.equal(sessionOccupied(home, owner.session.id), false);
-  const next = new AgentRuntime({
-    workspace,
-    home,
-    session: owner.session.id,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'next', role: 'assistant', content: 'taken over' } },
-    ]),
-    headless: true,
-  });
+  const next = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      session: owner.session.id,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        { message: { id: 'next', role: 'assistant', content: 'taken over' } },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => next.close());
   assert.equal(next.viewOnly, false);
   assert.equal(sessionOccupied(home, owner.session.id), true);
@@ -952,13 +1001,15 @@ test('coming back before a background turn finishes keeps the lock', async (t) =
   const home = scratch(t),
     workspace = scratch(t);
   const held = gate();
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([held.reply]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([held.reply]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   const running = owner.harness.run('hello from the owner');
   await held.ready;
@@ -972,30 +1023,34 @@ test('coming back before a background turn finishes keeps the lock', async (t) =
 test('leaving an idle session releases it for another terminal', async (t) => {
   const home = scratch(t),
     workspace = scratch(t);
-  const owner = new AgentRuntime({
-    workspace,
-    home,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'ok', role: 'assistant', content: 'stored reply' } },
-    ]),
-    headless: true,
-  });
+  const owner = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        { message: { id: 'ok', role: 'assistant', content: 'stored reply' } },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => owner.close());
   await owner.harness.run('hello from the owner');
   assert.equal(sessionOccupied(home, owner.session.id), true);
   owner.yieldLease();
   assert.equal(sessionOccupied(home, owner.session.id), false);
-  const next = new AgentRuntime({
-    workspace,
-    home,
-    session: owner.session.id,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      { message: { id: 'next', role: 'assistant', content: 'taken over' } },
-    ]),
-    headless: true,
-  });
+  const next = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      session: owner.session.id,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        { message: { id: 'next', role: 'assistant', content: 'taken over' } },
+      ]),
+      headless: true,
+    }),
+  );
   cleanup(t, () => next.close());
   assert.equal(next.viewOnly, false);
   await next.harness.run('continue here');

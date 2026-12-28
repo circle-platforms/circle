@@ -26,7 +26,7 @@ import {
   loadSkillBody,
   validateAgentSkillDir,
 } from '../src/skills.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -233,15 +233,17 @@ console.log('converted with ' + process.env.HUB_TOKEN);
       message: { id: crypto.randomUUID(), role: 'assistant', content: 'done' },
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    localSkillsRoot: packs,
-    settings: { ...defaultSettings(), variables: { IN_FILE: '/etc/passwd' } },
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      localSkillsRoot: packs,
+      settings: { ...defaultSettings(), variables: { IN_FILE: '/etc/passwd' } },
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('auto');
   await runtime.harness.run('convert a.txt');
@@ -381,18 +383,20 @@ test("a pack's tool gives way to an extension's tool of the same name, and the t
     call('use', 'example-pack_convert', {}),
     say('done'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    localSkillsRoot: packs,
-    settings,
-    model,
-    headless: true,
-    // Load the extension in a headless run, as `--extensions` does
-    integrations: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      localSkillsRoot: packs,
+      settings,
+      model,
+      headless: true,
+      // Load the extension in a headless run, as `--extensions` does
+      integrations: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.setMode('auto');
@@ -442,14 +446,16 @@ async function loadedTool(
     'tools/run.mjs': script,
   });
   before?.(packs);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    localSkillsRoot: packs,
-    settings: defaultSettings(),
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      localSkillsRoot: packs,
+      settings: defaultSettings(),
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await runtime.activateSkillHooks('example-pack');
@@ -650,14 +656,16 @@ test("a subagent that loads a pack's skill can call the pack's tools from its ne
     say([], 'looked'),
     say([], 'done'),
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    localSkillsRoot: packs,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      localSkillsRoot: packs,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -761,15 +769,17 @@ test('CRLF line endings and UTF-8 BOM in SKILL.md and tools.json work alongside 
     },
     { message: { id: 'done', role: 'assistant', content: 'ok' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    localSkillsRoot: packs,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      localSkillsRoot: packs,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.setMode('auto');

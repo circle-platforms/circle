@@ -1,3 +1,7 @@
+import { countClass } from 'circle-design/components/count';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { menuClass } from 'circle-design/components/dropdown-menu';
+import { sel } from './helpers/design.mjs';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
@@ -83,24 +87,30 @@ try {
         await chooseTerminalMenu(page, text.start, { name: text.menu });
         const dialog = page.getByRole('dialog');
         const footerGeometry = () =>
-          dialog.evaluate((element) => {
-            const box = element.getBoundingClientRect();
-            const fields = element.querySelector('.ch-dialog-body');
-            return {
-              viewport: { width: innerWidth, height: innerHeight },
-              dialog: box.toJSON(),
-              fields: {
-                height: fields.clientHeight,
-                scrollHeight: fields.scrollHeight,
-              },
-              buttons: [
-                ...element.querySelectorAll('.ch-dialog-foot button'),
-              ].map((button) => ({
-                text: button.textContent,
-                rect: button.getBoundingClientRect().toJSON(),
-              })),
-            };
-          });
+          dialog.evaluate(
+            (element, { bodySel, footSel }) => {
+              const box = element.getBoundingClientRect();
+              const fields = element.querySelector(bodySel);
+              return {
+                viewport: { width: innerWidth, height: innerHeight },
+                dialog: box.toJSON(),
+                fields: {
+                  height: fields.clientHeight,
+                  scrollHeight: fields.scrollHeight,
+                },
+                buttons: [...element.querySelectorAll(`${footSel} button`)].map(
+                  (button) => ({
+                    text: button.textContent,
+                    rect: button.getBoundingClientRect().toJSON(),
+                  }),
+                ),
+              };
+            },
+            {
+              bodySel: sel(DIALOG_PARTS.body),
+              footSel: sel(DIALOG_PARTS.foot),
+            },
+          );
         const verifyFooter = (geometry) => {
           assert.equal(geometry.buttons.length, 2);
           for (const button of geometry.buttons) {
@@ -499,9 +509,8 @@ try {
       });
       await allTerminals.waitFor();
       await allTerminals.click();
-      const overflowItems = page.locator(
-        '.ch-menu.term-tabs-menu [role="menuitem"]',
-      );
+      const termTabsMenu = `${sel(menuClass())}.term-tabs-menu`;
+      const overflowItems = page.locator(`${termTabsMenu} [role="menuitem"]`);
       assert.equal(await overflowItems.count(), 10);
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
       const expandedFirst = await visible();
@@ -510,19 +519,20 @@ try {
       await page
         .locator('#terminal-terminal-1:not([hidden]) .xterm-helper-textarea')
         .waitFor();
-      await page.waitForFunction(() => {
+      await page.waitForFunction((menuSel) => {
         const active = document.activeElement;
         return (
           active?.closest('#terminal-terminal-1') &&
-          !document.querySelector('.ch-menu.term-tabs-menu')
+          !document.querySelector(menuSel)
         );
-      });
+      }, termTabsMenu);
       // Also verify picking an already-mounted (non-evicted) tab from all terminals keeps focus
       // across Radix FocusScope's deferred unmount return-focus timer.
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 9$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.ch-menu.term-tabs-menu'),
+        (menuSel) => !document.querySelector(menuSel),
+        termTabsMenu,
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
@@ -537,7 +547,8 @@ try {
       await allTerminals.click();
       await overflowItems.filter({ hasText: /^terminal 1$/ }).click();
       await page.waitForFunction(
-        () => !document.querySelector('.ch-menu.term-tabs-menu'),
+        (menuSel) => !document.querySelector(menuSel),
+        termTabsMenu,
       );
       await page.evaluate(
         () => new Promise((done) => setTimeout(() => setTimeout(done, 0), 0)),
@@ -792,10 +803,10 @@ try {
           name: 'background jobs panel, 1 job running',
           exact: true,
         })
-        .locator('.ch-count');
+        .locator(sel(countClass()));
       await jobsBadge.waitFor();
       assert.equal(await jobsBadge.textContent(), '1');
-      assert.equal(await toggle.locator('.ch-count').count(), 0);
+      assert.equal(await toggle.locator(sel(countClass())).count(), 0);
       assert.equal(
         await strip
           .getByRole('tab', { name: 'node managed-display.cjs', exact: true })

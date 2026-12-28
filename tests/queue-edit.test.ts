@@ -5,7 +5,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { makeAttachment } from '../src/media.js';
 import { emptyUsage, type Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const answer = (content = 'done'): Message => ({
   id: crypto.randomUUID(),
@@ -42,13 +42,15 @@ test('editing a queued message keeps its image and folded paste in the actual ne
     { message: answer('steering consumed') },
     { message: answer('follow-up consumed') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const running = runtime.harness.run('initial');
   await entered.waiting;
@@ -112,13 +114,15 @@ test('a consumed queue edit rejects instead of changing the next message at that
     },
     { message: answer('other') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.queue('already consumed', 'followUp');
   const running = runtime.harness.run('initial');
@@ -164,13 +168,15 @@ test('queue versions reject an ABA edit after an identical next message takes th
     },
     { message: answer('consumed second duplicate') },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.queue('duplicate', 'followUp');
   runtime.harness.queue('duplicate', 'followUp');
@@ -201,13 +207,15 @@ test('queue versions reject an ABA edit after an identical next message takes th
 });
 
 test('queue versions advance for insertion, explicit edit, removal, take-back and clear', async (t) => {
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   let version = runtime.harness.queuedVersion;
   const changed = () => {
@@ -231,13 +239,15 @@ test('queue versions advance for insertion, explicit edit, removal, take-back an
 });
 
 test('queue edit validation never drops another entry or replaces its presentation', async (t) => {
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const attachment = picture();
   runtime.harness.queue('with image', 'steer', [attachment]);
@@ -267,13 +277,15 @@ test('queue edit validation never drops another entry or replaces its presentati
 
 test('duplicate queued text keeps its shown paste for both real messages', async (t) => {
   const model = new ScriptedModel([{ message: answer() }]);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.harness.queue('expanded content', 'steer');
   runtime.harness.queue('expanded content', 'steer');
@@ -295,13 +307,15 @@ test('duplicate queued text keeps its shown paste for both real messages', async
 
 test('editing during attachment preparation cannot consume a different duplicate row', async (t) => {
   const model = new ScriptedModel([{ message: answer() }]);
-  const runtime = new AgentRuntime({
-    workspace: scratch(t),
-    home: scratch(t),
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: scratch(t),
+      home: scratch(t),
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const entered = gate();
   const resume = gate();

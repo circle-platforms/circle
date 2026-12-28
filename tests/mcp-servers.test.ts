@@ -1,4 +1,4 @@
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -41,12 +41,14 @@ test('an MCP server named with a dot and a space starts, and the model gets and 
     },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.initialize();
@@ -203,12 +205,14 @@ test('disabled MCP cannot register or write after reload, a new session, or rest
     { message: assistant('done') },
   ];
   const model = new ScriptedModel([...replies(), ...replies()]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.initialize();
@@ -235,12 +239,14 @@ test('disabled MCP cannot register or write after reload, a new session, or rest
     ),
   );
   const restartedModel = new ScriptedModel(replies());
-  const restarted = new AgentRuntime({
-    home: join(root, 'restarted-home'),
-    workspace,
-    settings,
-    model: restartedModel,
-  });
+  const restarted = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'restarted-home'),
+      workspace,
+      settings,
+      model: restartedModel,
+    }),
+  );
   cleanup(t, () => restarted.close());
   restarted.policy.setYolo(restarted.session.id, true);
   await restarted.initialize();

@@ -22,7 +22,7 @@ import {
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const DAY = '2026-10-30';
 
@@ -182,13 +182,15 @@ test('a remembered line reaches the system prompt of the next session', async (t
   const model = new ScriptedModel([
     { message: { id: 'first', role: 'assistant', content: 'noted' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(workspace, '..', 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(workspace, '..', 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('what do you already know about this repo?');
   const system = model.requests[0]!.system;

@@ -21,7 +21,7 @@ import {
 import { ScriptedModel } from '../src/testing.js';
 import { certificateSha256Base64, trustCertificate } from '../src/tls_trust.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { hubStub } from './hub-components-stub.js';
 
 const BED = { id: 'bed-manager', title: 'Test environments' };
@@ -43,17 +43,19 @@ test('signing in again at the terminal brings the components along: the one the 
     settings.extensions = { ...settings.extensions, hub: { enabled: true } };
     saveSettings(settings, home);
     const answers = ['alice', 'first-password-never-saved'];
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      settings,
-      model: new ScriptedModel([
-        { message: { id: 's1', role: 'assistant', content: 'earlier turn' } },
-      ]),
-      secret: async (request) => {
-        await submitAnswer(home, request.id, answers.shift()!);
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings,
+        model: new ScriptedModel([
+          { message: { id: 's1', role: 'assistant', content: 'earlier turn' } },
+        ]),
+        secret: async (request) => {
+          await submitAnswer(home, request.id, answers.shift()!);
+        },
+      }),
+    );
     await runtime.initialize();
     await runtime.extensions
       .commands()

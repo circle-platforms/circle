@@ -21,7 +21,7 @@ import {
 } from '../src/knowledge/packs.js';
 import { discoverSkills, loadSkillBody } from '../src/skills.js';
 import { loadHooks } from '../src/hooks.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 const signal = () => new AbortController().signal;
 function pack(t: TestContext, kind: 'skill' | 'workflow' = 'skill') {
   const root = scratch(t),
@@ -244,13 +244,15 @@ test('the next runtime model request excludes disabled or damaged personal packs
     message: { id: randomUUID(), role: 'assistant' as const, content: 'done' },
   });
   const model = new ScriptedModel([answer(), answer()]);
-  const runtime = new AgentRuntime({
-    workspace: p.root,
-    home: p.home,
-    userHome: p.root,
-    model,
-    settings: defaultSettings(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: p.root,
+      home: p.home,
+      userHome: p.root,
+      model,
+      settings: defaultSettings(),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hello');
   assert.match(model.requests[0]!.system, /synthetic-pack/);

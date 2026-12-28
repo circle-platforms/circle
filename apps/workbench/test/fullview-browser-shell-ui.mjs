@@ -8,6 +8,19 @@ import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { settledLayout } from './helpers/settled-layout.mjs';
+import { BROWSER_PARTS } from 'circle-design/components/browser';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbFull = sel(wbClass({ full: true }));
+const wbLayout = sel(WB_PARTS.layout);
+const wbMain = sel(WB_PARTS.main);
+const wbDrawer = sel(WB_PARTS.drawer);
+const wbMode = sel(WB_PARTS.mode);
+const splitRow = sel(SPLIT_PARTS.row);
+const browserPage = sel(BROWSER_PARTS.page);
 const root = fileURLToPath(new URL('..', import.meta.url));
 const out =
   process.env.CIRCLE_FULLVIEW_BROWSER_EVIDENCE ||
@@ -93,9 +106,10 @@ try {
             // narrow-layout effect close the formerly open wide Inspector before
             // deciding whether this scenario needs to open it again.
             await page.waitForFunction(
-              () =>
-                getComputedStyle(document.querySelector('.ch-wb-drawer'))
-                  .position === 'absolute',
+              (drawerSel) =>
+                getComputedStyle(document.querySelector(drawerSel)).position ===
+                'absolute',
+              wbDrawer,
             );
             await page.waitForFunction(
               () =>
@@ -126,7 +140,7 @@ try {
           // Beside the conversation in a wide window, over it in a narrow one
           await page
             .locator(
-              `.ch-wb[data-inspector-mode='${mode === 'overlay' ? 'overlay' : 'split'}']`,
+              `${wbSel}[data-inspector-mode='${mode === 'overlay' ? 'overlay' : 'split'}']`,
             )
             .waitFor({ state: 'attached' });
           if (mode === 'full') {
@@ -141,9 +155,7 @@ try {
               true,
             );
             await whole.click();
-            await page
-              .locator('.ch-wb.is-full .ch-wb-mode > .inspector')
-              .waitFor();
+            await page.locator(`${wbFull} ${wbMode} > .inspector`).waitFor();
             assert.equal(
               await page
                 .locator('.native-browser .browser-address')
@@ -155,12 +167,12 @@ try {
           for (const expanded of [false]) {
             assert.equal(await page.locator('.browser-diagnostics').count(), 0);
             await settledLayout(page);
-            const geometry = await page.evaluate(() => {
+            const geometry = await page.evaluate((pageSel) => {
               const selectors = [
                 '.inspector',
                 '[data-inspector-resource=browser]:not([hidden])',
                 '.native-browser',
-                '.ch-browser-page',
+                pageSel,
                 '.native-browser-frame',
                 '.browser-diagnostics',
               ];
@@ -180,57 +192,60 @@ try {
                   flex: s.flex,
                 };
               });
-            });
-            const containment = await page.evaluate(() => {
-              const inspector = document.querySelector('.inspector');
-              const host = inspector.parentElement;
-              const destination = host.parentElement;
-              const box = (node) => {
-                const r = node.getBoundingClientRect();
-                return {
-                  top: r.top,
-                  bottom: r.bottom,
-                  height: r.height,
-                  width: r.width,
-                };
-              };
-              return {
-                platform: document.documentElement.dataset.desktop,
-                host: box(host),
-                destination: box(destination),
-                inspector: box(inspector),
-                composer: box(document.querySelector('.composer-area')),
-                ancestors: [
-                  '.ch-wb',
-                  '.ch-wb-layout',
-                  '.ch-wb-main',
-                  '.ch-wb-drawer',
-                  '.ch-wb-drawer > .ch-split-row',
-                  '.ch-wb-mode',
-                ].map((selector) => {
-                  const n = document.querySelector(selector);
-                  if (!n) return { selector, missing: true };
-                  const r = n.getBoundingClientRect();
-                  const c = getComputedStyle(n);
+            }, browserPage);
+            const containment = await page.evaluate(
+              (ancestorSelectors) => {
+                const inspector = document.querySelector('.inspector');
+                const host = inspector.parentElement;
+                const destination = host.parentElement;
+                const box = (node) => {
+                  const r = node.getBoundingClientRect();
                   return {
-                    selector,
                     top: r.top,
                     bottom: r.bottom,
                     height: r.height,
-                    cssHeight: c.height,
-                    minHeight: c.minHeight,
-                    position: c.position,
-                    flex: c.flex,
+                    width: r.width,
                   };
-                }),
-                hostCss: {
-                  display: getComputedStyle(host).display,
-                  height: getComputedStyle(host).height,
-                  flex: getComputedStyle(host).flex,
-                  minHeight: getComputedStyle(host).minHeight,
-                },
-              };
-            });
+                };
+                return {
+                  platform: document.documentElement.dataset.desktop,
+                  host: box(host),
+                  destination: box(destination),
+                  inspector: box(inspector),
+                  composer: box(document.querySelector('.composer-area')),
+                  ancestors: ancestorSelectors.map((selector) => {
+                    const n = document.querySelector(selector);
+                    if (!n) return { selector, missing: true };
+                    const r = n.getBoundingClientRect();
+                    const c = getComputedStyle(n);
+                    return {
+                      selector,
+                      top: r.top,
+                      bottom: r.bottom,
+                      height: r.height,
+                      cssHeight: c.height,
+                      minHeight: c.minHeight,
+                      position: c.position,
+                      flex: c.flex,
+                    };
+                  }),
+                  hostCss: {
+                    display: getComputedStyle(host).display,
+                    height: getComputedStyle(host).height,
+                    flex: getComputedStyle(host).flex,
+                    minHeight: getComputedStyle(host).minHeight,
+                  },
+                };
+              },
+              [
+                wbSel,
+                wbLayout,
+                wbMain,
+                wbDrawer,
+                `${wbDrawer} > ${splitRow}`,
+                wbMode,
+              ],
+            );
             assert.equal(
               containment.platform,
               platform,
@@ -328,10 +343,10 @@ try {
           if (mode === 'full') {
             // Escape leaves full view, and the split comes back with the page in it
             await page.keyboard.press('Escape');
-            await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
+            await page.locator(wbFull).waitFor({ state: 'detached' });
             await page
               .locator(
-                ".ch-wb[data-inspector-mode='split'] .work-drawer .native-browser",
+                `${wbSel}[data-inspector-mode='split'] .work-drawer .native-browser`,
               )
               .waitFor();
           }

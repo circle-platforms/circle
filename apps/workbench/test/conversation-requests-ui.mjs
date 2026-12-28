@@ -2,6 +2,8 @@ import { launchTestBrowser } from './helpers/browser.mjs';
 import { createServer } from 'vite';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
+import { sel } from './helpers/design.mjs';
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -33,7 +35,9 @@ try {
   );
   const before = await page.evaluate(() => window.fixture.snapshot());
   // The approval's path opens its file, and wraps rather than being cut where its room ends
-  const path = page.locator('.inline-request > .ch-request-path.path-link');
+  const path = page.locator(
+    `.inline-request > ${sel(REQUEST_PARTS.path)}.path-link`,
+  );
   assert.equal(
     await path.evaluate((node) => getComputedStyle(node).whiteSpace),
     'normal',

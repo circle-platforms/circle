@@ -200,6 +200,13 @@ const phase = (name) => {
     JSON.stringify(receipt, null, 2),
   );
 };
+const progress = (loop, step, total) => {
+  console.log(
+    JSON.stringify({
+      progress: { loop, step, total, at: new Date().toISOString() },
+    }),
+  );
+};
 try {
   phase('setup');
   await server.listen();
@@ -253,7 +260,28 @@ try {
     id: terminal.id,
     data: journeyNodeCommand(process.execPath, join(workspace, 'pty.cjs')),
   });
-  await page.waitForTimeout(500);
+  // Wait for real PTY output instead of a fixed sleep.
+  const ptyDeadline = Date.now() + 15000;
+  let ptySequence = 0;
+  let ptySeen = false;
+  while (!ptySeen) {
+    const replay = await service('terminal', 'replay', {
+      id: terminal.id,
+      afterSequence: ptySequence,
+      limit: 256,
+    });
+    ptySequence = replay.nextSequence;
+    ptySeen = replay.events.some(
+      (event) =>
+        event.kind === 'data' &&
+        typeof event.data === 'string' &&
+        event.data.includes('READING_PTY '),
+    );
+    if (ptySeen) break;
+    if (Date.now() > ptyDeadline)
+      throw Error('real PTY did not emit READING_PTY output');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   phase('pty-started');
   const input = page.getByRole('textbox', { name: 'message', exact: true });
   const inputFeedback = async (value, apply) => {
@@ -273,10 +301,12 @@ try {
     await page.evaluate(() => window.__circleNativePerfPending);
   };
   await input.fill('');
-  for (let i = 0; i < 40; i++)
+  for (let i = 0; i < 40; i++) {
     await inputFeedback(i % 2 ? '' : 'x', () =>
       input.press(i % 2 ? 'Backspace' : 'x'),
     );
+    progress('keys', i + 1, 40);
+  }
   phase('forty-keys-complete');
   const longPaste = Array.from(
     { length: 600 },
@@ -285,6 +315,7 @@ try {
   for (let i = 0; i < 40; i++) {
     const value = i % 2 ? '' : longPaste;
     await inputFeedback(value, () => input.fill(value));
+    progress('long-pastes', i + 1, 40);
   }
   phase('forty-long-pastes-complete');
   await input.fill('retained developer draft');
@@ -308,6 +339,7 @@ try {
       .getByRole('button', { name: 'terminal panel', exact: true })
       .click();
     await page.evaluate(() => window.__circleNativePerfPending);
+    progress('panel-toggles', i + 1, 40);
   }
   phase('forty-panel-toggles-complete');
   const anchor = await page.evaluate(captureNativeTranscriptAnchor);

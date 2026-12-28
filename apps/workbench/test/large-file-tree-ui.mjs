@@ -5,6 +5,16 @@ import { fileURLToPath } from 'node:url';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { splitSideClass } from 'circle-design/components/split-pane';
+import { wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const wbNavFolded = sel(wbClass({ navFolded: true }));
+const drawerFile = sel(DRAWER_PARTS.file);
+const drawerFileIndex = sel(DRAWER_PARTS.fileIndex);
+const splitSideAlone = sel(splitSideClass({ alone: true }));
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
@@ -39,7 +49,7 @@ try {
     // With no file open the tree is the whole drawer.
     assert.equal(
       await drawer
-        .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+        .locator(`[data-drawer-mode="files"] ${splitSideAlone}`)
         .count(),
       1,
     );
@@ -63,25 +73,28 @@ try {
     // has the room for both, and the drawer widens to 760 pixels for a file. The tree
     // belongs to the conversation that opened the file.
     const indexBeside = (owner) =>
-      page.waitForFunction((owner) => {
-        const box = (selector) => {
-          const node = document.querySelector(selector);
-          return node?.getClientRects().length
-            ? node.getBoundingClientRect()
-            : null;
-        };
-        const content = box('[data-drawer-mode="files"] .ch-drawer-file');
-        const index = box(
-          `[data-drawer-mode="files"] .ch-drawer-file-index[data-context-index-owner="${owner}"]`,
-        );
-        return (
-          !!content &&
-          !!index &&
-          content.width > 0 &&
-          index.width > 0 &&
-          index.left >= content.right - 1
-        );
-      }, owner);
+      page.waitForFunction(
+        ({ owner, fileSel, indexSel }) => {
+          const box = (selector) => {
+            const node = document.querySelector(selector);
+            return node?.getClientRects().length
+              ? node.getBoundingClientRect()
+              : null;
+          };
+          const content = box(`[data-drawer-mode="files"] ${fileSel}`);
+          const index = box(
+            `[data-drawer-mode="files"] ${indexSel}[data-context-index-owner="${owner}"]`,
+          );
+          return (
+            !!content &&
+            !!index &&
+            content.width > 0 &&
+            index.width > 0 &&
+            index.left >= content.right - 1
+          );
+        },
+        { owner, fileSel: drawerFile, indexSel: drawerFileIndex },
+      );
     await indexBeside('large-tree-session-a');
     const filter = drawer.getByRole('textbox', {
       name: 'filter files',
@@ -145,7 +158,7 @@ try {
     });
     await drawer
       .locator(
-        '[data-drawer-mode="files"] .ch-split-side--alone[data-context-index-owner="large-tree-session-b"]',
+        `[data-drawer-mode="files"] ${splitSideAlone}[data-context-index-owner="large-tree-session-b"]`,
       )
       .waitFor();
     await openThroughFilter('deep/nested/source.ts');
@@ -161,7 +174,7 @@ try {
     });
     await drawer
       .locator(
-        '[data-drawer-mode="files"] .ch-split-side--alone[data-context-index-owner="large-tree-session-a"]',
+        `[data-drawer-mode="files"] ${splitSideAlone}[data-context-index-owner="large-tree-session-a"]`,
       )
       .waitFor();
     await openThroughFilter('deep/nested/source.ts');
@@ -198,8 +211,9 @@ try {
     );
     await filesMode.click();
     await page.waitForFunction(
-      () =>
-        document.querySelector('.ch-wb')?.dataset.inspectorMode === 'overlay',
+      (rootSel) =>
+        document.querySelector(rootSel)?.dataset.inspectorMode === 'overlay',
+      wbSel,
     );
     await page.evaluate(
       () =>
@@ -215,54 +229,61 @@ try {
     // At 800 pixels the drawer lies over the conversation, and the sidebar folds for the
     // file, which then has the room for the tree beside it: all the frame gives a drawer
     // laid over the conversation, 88% of the window.
-    await page.waitForFunction(() => {
-      const drawer = document.querySelector('.work-drawer');
-      const index = document.querySelector(
-        '[data-drawer-mode="files"] .ch-drawer-file-index',
-      );
-      return (
-        !!document.querySelector('.ch-wb.is-nav-folded') &&
-        !!drawer &&
-        drawer.getBoundingClientRect().width >= 800 * 0.88 - 1 &&
-        !!index &&
-        !index.hidden
-      );
-    });
+    await page.waitForFunction(
+      ({ indexSel, foldedSel }) => {
+        const drawer = document.querySelector('.work-drawer');
+        const index = document.querySelector(
+          `[data-drawer-mode="files"] ${indexSel}`,
+        );
+        return (
+          !!document.querySelector(foldedSel) &&
+          !!drawer &&
+          drawer.getBoundingClientRect().width >= 800 * 0.88 - 1 &&
+          !!index &&
+          !index.hidden
+        );
+      },
+      { indexSel: drawerFileIndex, foldedSel: wbNavFolded },
+    );
     // Narrower still, the drawer is too narrow for the file and the tree: the file has
     // the drawer to itself.
     await page.setViewportSize({ width: 600, height: 950 });
-    await page.waitForFunction(() => {
-      const drawer = document.querySelector('.work-drawer');
-      const content = document.querySelector(
-        '[data-drawer-mode="files"] .ch-drawer-file',
-      );
-      const index = document.querySelector(
-        '[data-drawer-mode="files"] .ch-drawer-file-index',
-      );
-      if (!drawer || !content || !index) return false;
-      const width = drawer.getBoundingClientRect().width;
-      return (
-        width < 620 &&
-        index.hidden &&
-        Math.abs(content.getBoundingClientRect().width - width) <= 1
-      );
-    });
+    await page.waitForFunction(
+      ({ fileSel, indexSel }) => {
+        const drawer = document.querySelector('.work-drawer');
+        const content = document.querySelector(
+          `[data-drawer-mode="files"] ${fileSel}`,
+        );
+        const index = document.querySelector(
+          `[data-drawer-mode="files"] ${indexSel}`,
+        );
+        if (!drawer || !content || !index) return false;
+        const width = drawer.getBoundingClientRect().width;
+        return (
+          width < 620 &&
+          index.hidden &&
+          Math.abs(content.getBoundingClientRect().width - width) <= 1
+        );
+      },
+      { fileSel: drawerFile, indexSel: drawerFileIndex },
+    );
     // The tree comes back when the file closes, filtered to the deep path as it was left.
     await drawer
       .getByRole('button', { name: 'close file', exact: true })
       .click();
     // A narrow window also closes the drawer with the file; the files button opens it.
     await page
-      .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+      .locator(`[data-drawer-mode="files"] ${splitSideAlone}`)
       .waitFor({ state: 'attached' });
     if ((await filesMode.getAttribute('aria-pressed')) !== 'true')
       await filesMode.click();
     await page.waitForFunction(
-      () =>
-        document.querySelector('.ch-wb')?.dataset.inspectorMode === 'overlay',
+      (rootSel) =>
+        document.querySelector(rootSel)?.dataset.inspectorMode === 'overlay',
+      wbSel,
     );
     await drawer
-      .locator('[data-drawer-mode="files"] .ch-split-side--alone')
+      .locator(`[data-drawer-mode="files"] ${splitSideAlone}`)
       .waitFor();
     assert.equal(await filter.inputValue(), 'deep/nested/source.ts');
     await tree

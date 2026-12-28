@@ -16,7 +16,7 @@ import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
 import { VERSION } from '../src/version.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const TOKEN = 'mcp-token-5d1c9a';
@@ -315,13 +315,15 @@ test('a saved secret reaches the server in a header, and what the model reads, t
     },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.initialize();

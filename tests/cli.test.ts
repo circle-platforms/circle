@@ -47,7 +47,7 @@ import {
   runLineTrust,
   terminalPrompter,
 } from '../src/line_setup.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 type Reply =
   | { content: string }
@@ -588,13 +588,15 @@ test('the full-screen interface shows @path while the model gets the file text',
       message: { id: content, role: 'assistant', content },
     })),
   );
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    settings: app.settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      settings: app.settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   app.runtime = runtime;
   await app.begin(

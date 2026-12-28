@@ -11,7 +11,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { toolRow } from '../src/tui/tool_rows.js';
 import { stripAnsi } from '../src/ink/string_width.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import {
   mcpStub,
   type McpStub,
@@ -82,16 +82,18 @@ test("a server's progress notices show on the call's row while it runs, and the 
   });
   const settings = defaultSettings();
   settings.mcpServers = { files: { url: stub.url, type: 'http' } };
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model: new ScriptedModel([
-      reply('', [{ id: 'call-1', name: 'mcp__files__index', args: {} }]),
-      reply('done'),
-    ]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model: new ScriptedModel([
+        reply('', [{ id: 'call-1', name: 'mcp__files__index', args: {} }]),
+        reply('done'),
+      ]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -574,13 +576,15 @@ test("the conversation's call is answered with the task's result in the model's 
     reply('', [{ id: 'call-1', name: 'mcp__ci__build', args: {} }]),
     reply('done'),
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.mcp.wait = async () => {};
   await runtime.initialize();
@@ -612,13 +616,15 @@ test('a call that runs as a task goes on as a background job like any other, and
     reply('', [{ id: 'call-1', name: 'mcp__ci__build', args: {} }]),
     reply('waiting'),
   ]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace: join(root, 'workspace'),
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace: join(root, 'workspace'),
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);
@@ -668,13 +674,15 @@ test("the notice of a task's call that went on in the background gives its whole
     reply('waiting'),
     reply('read it'),
   ]);
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace: join(root, 'workspace'),
-    userHome: join(root, 'user'),
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace: join(root, 'workspace'),
+      userHome: join(root, 'user'),
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   runtime.policy.setYolo(runtime.session.id, true);

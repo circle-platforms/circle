@@ -1,3 +1,5 @@
+import { FILE_PARTS } from 'circle-design/components/file-chip';
+import { sel } from './helpers/design.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -577,7 +579,7 @@ fs.writeFileSync('human-pid', String(process.pid));
           'actual child output is the quote',
         );
         const quote = await page
-          .locator('.attachment-strip .file-chip .ch-file-name')
+          .locator(`.attachment-strip .file-chip ${sel(FILE_PARTS.name)}`)
           .first()
           .textContent();
         await page

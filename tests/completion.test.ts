@@ -10,7 +10,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { withoutRepeatedTail } from '../src/text_repetition.js';
 import type { Message, ModelCompletion, Tool } from '../src/types.js';
 import type { CircleEvent } from '../src/events.js';
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 
 function setup(
   t: Parameters<typeof scratch>[0],
@@ -418,15 +418,17 @@ test('child incomplete responses propagate as task errors without child effects 
       usage: { input_tokens: 5, output_tokens: 6, cache_read_tokens: 0 },
     },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    bundledExtensions: false,
-    screenshot: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      bundledExtensions: false,
+      screenshot: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const events: CircleEvent[] = [];
   runtime.bus.subscribe((e) => events.push(e));

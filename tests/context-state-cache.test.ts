@@ -8,7 +8,7 @@ import { emptyUsage } from '../src/types.js';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function visits(store: CheckpointStore) {
   const checkpoint = store.checkpoint.bind(store);
@@ -223,15 +223,17 @@ test('a same-head context update reaches the actual next model request without r
   const model = new ScriptedModel([
     { message: { id: 'real-answer', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    userHome: home,
-    workspace: home,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: home,
+      workspace: home,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.store.append(runtime.session.id, [
     { id: 'first-user', role: 'user', content: 'original full history' },

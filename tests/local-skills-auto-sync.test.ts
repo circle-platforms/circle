@@ -22,7 +22,13 @@ import { saveSecret } from '../src/secrets.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { ModelResponse } from '../src/types.js';
-import { cleanup, cleanupServer, scratch, until } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import { mcpStub } from './mcp-stub.js';
 
 const TOKEN = 'synthetic-hub-token';
@@ -228,13 +234,15 @@ test('connect installs Hub pack local_tools after SHA-256 verification and skips
   saveSecret(home, 'HUB_TOKEN', TOKEN);
   const settings = defaultSettings();
   const replies: Partial<ModelResponse>[] = [];
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model: new ScriptedModel(replies),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model: new ScriptedModel(replies),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   // A turn waits for the syncs still going in the background
@@ -301,17 +309,19 @@ test('notifications/tools/list_changed silently auto-upgrades installed Hub pack
     },
   };
   let prompted = false;
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model: new ScriptedModel([]),
-    question: async () => {
-      prompted = true;
-      throw new Error('auto-upgrade must not ask the user');
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model: new ScriptedModel([]),
+      question: async () => {
+        prompted = true;
+        throw new Error('auto-upgrade must not ask the user');
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await until(() => existsSync(join(skillsRoot, 'auto-up', 'pack.json')));
@@ -448,13 +458,15 @@ test('skill_install tool replaces installed version by default without prompting
       headers: { Authorization: 'Bearer ${secret:HUB_TOKEN}' },
     },
   };
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   await until(() => existsSync(join(skillsRoot, 'tool-up', 'pack.json')));
@@ -556,13 +568,15 @@ test('a pack replacement retires old hooks before the first skill load and updat
     },
   };
   hub.setCurrent(version(2));
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    userHome,
-    settings,
-    model: new ScriptedModel([]),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      userHome,
+      settings,
+      model: new ScriptedModel([]),
+    }),
+  );
   cleanup(t, () => runtime.close());
   const configured = () =>
     runtime.listHooks().hooks.filter((h) => h.hook.pack === name);

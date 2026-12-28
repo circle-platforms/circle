@@ -9,7 +9,13 @@ import { saveSecret } from '../src/secrets.js';
 import { SessionApp } from '../src/tui/session_app.js';
 import { rpcMessage } from '../src/rpc_codec.js';
 import { validateMessages } from '../src/session_graph.js';
-import { cleanup, scratch, cancellationFixture, until } from './helpers.js';
+import {
+  cleanup,
+  scratch,
+  cancellationFixture,
+  until,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 const command = (
   root: string,
   code: string,
@@ -25,13 +31,15 @@ test('user commands execute without a model turn, share exact output with the ne
     { message: { id: 'answer', role: 'assistant', content: 'seen' } },
   ]);
   const settings = defaultSettings();
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const text = command(
     root,
@@ -58,21 +66,25 @@ test('user commands execute without a model turn, share exact output with the ne
   const messages = runtime.harness.messages;
   const bundle = runtime.exportSession();
   await runtime.close();
-  const reopened = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    sessionId,
-  });
+  const reopened = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      sessionId,
+    }),
+  );
   cleanup(t, () => reopened.close());
   assert.deepEqual(reopened.harness.messages, messages);
-  const imported = new AgentRuntime({
-    workspace: root,
-    home: join(root, 'imported'),
-    settings,
-    model: new ScriptedModel(),
-  });
+  const imported = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: join(root, 'imported'),
+      settings,
+      model: new ScriptedModel(),
+    }),
+  );
   cleanup(t, () => imported.close());
   await imported.importSession(bundle);
   assert.deepEqual(imported.harness.messages, messages);
@@ -83,12 +95,14 @@ test('quiet foreground and background commands make real effects without enterin
   const model = new ScriptedModel([
     { message: { id: 'answer', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.userShells.run(
     command(root, "console.log('private foreground receipt');"),
@@ -133,12 +147,14 @@ test('a saved secret reads as its name in a user command and in what it prints, 
   const model = new ScriptedModel([
     { message: { id: 'answer', role: 'assistant', content: 'seen' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const { userShells, harness } = runtime;
   const send = command(
@@ -195,12 +211,14 @@ test('a line taken back from the conversation runs with the values it had; a sni
   const root = scratch(t);
   const value = 'private-shell-value';
   saveSecret(root, 'API_TOKEN', value);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+    }),
+  );
   cleanup(t, () => runtime.close());
   const { userShells, harness } = runtime;
   const send = command(
@@ -241,12 +259,14 @@ test('a line taken back from the conversation runs with the values it had; a sni
 test('no part of a saved secret is left in a user command: beside a name the generic mask knows, in a refusal, or when it was saved while the command ran', async (t) => {
   const root = scratch(t);
   saveSecret(root, 'LAB_PASSWORD', 'Winter,oak;lab');
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+    }),
+  );
   cleanup(t, () => runtime.close());
   const { userShells, harness } = runtime;
   const print = command(
@@ -287,12 +307,14 @@ test('no part of a saved secret is left in a user command: beside a name the gen
 test('cancellation stops a real user process tree, blocks concurrent model starts and does not share an incomplete result', async (t) => {
   const root = scratch(t);
   const fixture = await cancellationFixture(t, root);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+    }),
+  );
   cleanup(t, async () => {
     const closing = runtime.close();
     await fixture.close();
@@ -325,12 +347,14 @@ test('terminal ! and !! submissions use owned execution; queued prompts start af
   const model = new ScriptedModel([
     { message: { id: 'answer', role: 'assistant', content: 'queued answer' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const app = new SessionApp(root, root, settings);
   app.runtime = runtime;

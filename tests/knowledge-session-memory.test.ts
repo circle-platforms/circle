@@ -16,7 +16,13 @@ import {
 import { forgetAuthorization } from '../src/mcp_auth.js';
 import { requestBudget } from '../src/request_budget.js';
 import { AuthorizedServer } from './fixtures/knowledge-sync/authorized-server.js';
-import { scratch, cleanup, until, serversOf } from './helpers.js';
+import {
+  scratch,
+  cleanup,
+  until,
+  serversOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 const signal = new AbortController().signal;
 const answer = () => ({
   message: {
@@ -82,17 +88,19 @@ async function world(
   }
   saveSettings(settings, home);
   const model = new ScriptedModel(Array.from({ length: 12 }, answer));
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome,
-    settings,
-    model,
-    headless: true,
-    integrations: true,
-    bundledExtensions: false,
-    localContext: options.localContext,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome,
+      settings,
+      model,
+      headless: true,
+      integrations: true,
+      bundledExtensions: false,
+      localContext: options.localContext,
+    }),
+  );
   cleanup(t, () => runtime.close());
   return { home, workspace, userHome, server, settings, model, runtime };
 }

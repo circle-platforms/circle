@@ -12,7 +12,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse, ToolCall } from '../src/types.js';
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubRequest, type StubTool } from './mcp-stub.js';
 
 const fileSchema = {
@@ -139,17 +139,19 @@ test('an idempotent tool given the same file contents and arguments in a session
   settings.mcpServers = { 'files-server': { url: stub.url, type: 'http' } };
   const replies: Partial<ModelResponse>[] = [];
   const asked: ToolCall[] = [];
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model: new ScriptedModel(replies),
-    userHome: join(root, 'user'),
-    approve: async (call) => {
-      asked.push(call);
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model: new ScriptedModel(replies),
+      userHome: join(root, 'user'),
+      approve: async (call) => {
+        asked.push(call);
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   let count = 0;
@@ -370,18 +372,20 @@ test('a call whose card said it would get its earlier result is not run once ano
   settings.mcpServers = { 'files-server': { url: stub.url, type: 'http' } };
   const replies: Partial<ModelResponse>[] = [];
   let between: (() => Promise<unknown>) | undefined;
-  const runtime = new AgentRuntime({
-    home: join(root, 'home'),
-    workspace,
-    settings,
-    model: new ScriptedModel(replies),
-    userHome: join(root, 'user'),
-    approve: async () => {
-      // While the card is up, another conversation's call reaches the same server
-      await between?.();
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: join(root, 'home'),
+      workspace,
+      settings,
+      model: new ScriptedModel(replies),
+      userHome: join(root, 'user'),
+      approve: async () => {
+        // While the card is up, another conversation's call reaches the same server
+        await between?.();
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   let count = 0;

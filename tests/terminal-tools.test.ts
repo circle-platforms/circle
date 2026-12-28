@@ -11,7 +11,7 @@ import { terminalTools, type TerminalPort } from '../src/terminal/tools.js';
 import type { TerminalProfile } from '../src/terminal/profiles.js';
 import { TerminalSessions } from '../src/terminal/sessions.js';
 import type { TerminalTransport } from '../src/terminal/transport.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const profiles: TerminalProfile[] = [
   {
@@ -83,17 +83,19 @@ test('approvals go by device: one answer covers that device, another device asks
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const asked: { name: string; host: unknown }[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, { profiles: () => profiles }),
-    approve: async (call) => {
-      asked.push({ name: call.name, host: call.args.host });
-      return 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, { profiles: () => profiles }),
+      approve: async (call) => {
+        asked.push({ name: call.name, host: call.args.host });
+        return 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('check the devices');
   // One card for the first device, none for its second action, one for the other device
@@ -172,19 +174,21 @@ test('a sent line that can wipe the device asks every time, naming only the word
     step('c', 'terminal_send', { session: 't1', text: 'reset', enter: true }),
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, {
-      profiles: () => [profiles[0]!],
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, {
+        profiles: () => [profiles[0]!],
+      }),
+      approve: async (call) => {
+        asked.push(structuredClone(call.args));
+        return 'always';
+      },
     }),
-    approve: async (call) => {
-      asked.push(structuredClone(call.args));
-      return 'always';
-    },
-  });
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('work on the switch');
   // The device rule answers ordinary sends, but each wipe-word asks again on its own
@@ -252,21 +256,23 @@ test('11-1 / S11-8 extension: device-specific destructive words prompt every tim
     }),
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, {
-      profiles: () => [customProfile],
-      destructiveWords: ({ host }) =>
-        host === 'sw1.lan:22' ? ['purge running-config'] : [],
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, {
+        profiles: () => [customProfile],
+        destructiveWords: ({ host }) =>
+          host === 'sw1.lan:22' ? ['purge running-config'] : [],
+      }),
+      approve: async (call) => {
+        asked.push({ deletes: call.args.deletes, text: call.args.text });
+        return call.args.deletes ? 'approve' : 'always';
+      },
     }),
-    approve: async (call) => {
-      asked.push({ deletes: call.args.deletes, text: call.args.text });
-      return call.args.deletes ? 'approve' : 'always';
-    },
-  });
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('manual');
   await runtime.harness.run('run device-specific clear commands');
@@ -311,20 +317,22 @@ test('an unknown host key goes to the person with a token that never reaches the
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const decisions: unknown[] = ['always'];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, {
-      profiles: () => profiles,
-      confirm: async (_session, approval) => {
-        seen.push(approval);
-        return decisions.shift() as 'always' | 'once' | 'reject';
-      },
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, {
+        profiles: () => profiles,
+        confirm: async (_session, approval) => {
+          seen.push(approval);
+          return decisions.shift() as 'always' | 'once' | 'reject';
+        },
+      }),
+      approve: async () => 'approve',
     }),
-    approve: async () => 'approve',
-  });
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('connect the lab switch');
   assert.equal(seen.length, 1);
@@ -381,17 +389,19 @@ test('a refused host key sends nothing, and auto mode trusts nothing for good', 
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const answers = ['reject', 'auto'];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, {
-      profiles: () => profiles,
-      confirm: async () => answers.shift() as never,
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, {
+        profiles: () => profiles,
+        confirm: async () => answers.shift() as never,
+      }),
+      approve: async () => 'approve',
     }),
-    approve: async () => 'approve',
-  });
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, false);
   await runtime.harness.run('connect twice');
@@ -435,14 +445,16 @@ test('a device password is a secret name going in and its value coming back reda
     }),
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, { profiles: () => profiles }),
-    approve: async () => 'always',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, { profiles: () => profiles }),
+      approve: async () => 'always',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('log in and run it');
   // The device receives the value; the transcript keeps the name
@@ -494,14 +506,16 @@ test('a secret the edge of the screen breaks reads as its name, in a line the te
       step('e', 'terminal_read', { session: 't1', lines: 1 }),
       { message: { id: 'done', role: 'assistant', content: 'done' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: trustFolder(defaultSettings(), root),
-      model,
-      extraTools: terminalTools(sessions, { profiles: () => [] }),
-      approve: async () => 'always',
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: trustFolder(defaultSettings(), root),
+        model,
+        extraTools: terminalTools(sessions, { profiles: () => [] }),
+        approve: async () => 'always',
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.harness.run('type it');
     assert.deepEqual(sent, [line(value)]);
@@ -616,17 +630,19 @@ test('terminal_profile_save asks like a write and routes the save', async (t) =>
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
   const asked: string[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    extraTools: terminalTools(port, { profiles: () => profiles }),
-    approve: async (call) => {
-      asked.push(call.name);
-      return 'always';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      extraTools: terminalTools(port, { profiles: () => profiles }),
+      approve: async (call) => {
+        asked.push(call.name);
+        return 'always';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('save the device');
   // A write: the person sees a card for it, as for any tool that changes state
@@ -673,25 +689,27 @@ test('where the host asks about secrets, a saved password is typed into a Telnet
   const agreed = new Set<string>();
   const asked: [string[], string][] = [];
   const answers = [false, true];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: trustFolder(defaultSettings(), root),
-    model,
-    askBeforeSecrets: true,
-    extraTools: terminalTools(port, {
-      secretHosts: {
-        agreed: (name, host) => agreed.has(name + '@' + host),
-        ask: async (names, host) => {
-          asked.push([[...names], host]);
-          const yes = answers.shift() ?? false;
-          if (yes) for (const name of names) agreed.add(name + '@' + host);
-          return yes;
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: trustFolder(defaultSettings(), root),
+      model,
+      askBeforeSecrets: true,
+      extraTools: terminalTools(port, {
+        secretHosts: {
+          agreed: (name, host) => agreed.has(name + '@' + host),
+          ask: async (names, host) => {
+            asked.push([[...names], host]);
+            const yes = answers.shift() ?? false;
+            if (yes) for (const name of names) agreed.add(name + '@' + host);
+            return yes;
+          },
         },
-      },
+      }),
+      approve: async () => 'approve',
     }),
-    approve: async () => 'approve',
-  });
+  );
   cleanup(t, () => runtime.close());
   runtime.setMode('auto');
   await runtime.harness.run('use the consoles');

@@ -33,7 +33,7 @@ import type {
   CommandLauncher,
   CommandLaunchRequest,
 } from '../src/command_process.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { signalProcessGroup } from '../src/process_group.js';
 
 const exec = promisify(execFile);
@@ -403,18 +403,20 @@ test('approved Runtime transports use the actual tool identity and keep expanded
     { message: { id: 'done', role: 'assistant', content: 'received' } },
   ]);
   const approvals: string[] = [];
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    commandLauncher: transport.launcher,
-    onCommandExecution: (state) => snapshots.push(state),
-    approve: async (call) => {
-      approvals.push(String(call.args.command));
-      return 'approve';
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      commandLauncher: transport.launcher,
+      onCommandExecution: (state) => snapshots.push(state),
+      approve: async (call) => {
+        approvals.push(String(call.args.command));
+        return 'approve';
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('run the owned command');
   assert.equal(transport.launches.length, 1);
@@ -656,14 +658,16 @@ for (const mode of ['reject', 'plan'] as const)
       },
       { message: { id: 'done', role: 'assistant', content: 'blocked' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      commandLauncher: transport.launcher,
-      approve: async () => 'reject',
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        commandLauncher: transport.launcher,
+        approve: async () => 'reject',
+      }),
+    );
     cleanup(t, () => runtime.close());
     if (mode === 'plan') runtime.harness.planMode = true;
     await runtime.harness.run('attempt the command');
@@ -1055,17 +1059,19 @@ test('an actual ScriptedModel background launch cancelled before ready cannot sp
     },
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    commandLauncher: async (request) => {
-      requested = true;
-      return transport.launcher(request);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      commandLauncher: async (request) => {
+        requested = true;
+        return transport.launcher(request);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   const running = runtime.harness.run('start a background command');
@@ -1260,15 +1266,17 @@ test('a real scripted child tool keeps its execution session separate from the o
       },
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    commandLauncher: transport.launcher,
-    onCommandExecution: (state) => snapshots.push(state),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      commandLauncher: transport.launcher,
+      onCommandExecution: (state) => snapshots.push(state),
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   const result = await runtime.harness.run('delegate one command');
@@ -1336,14 +1344,16 @@ test("a background command is named by the model's description, or else by its c
     },
     { message: { id: 'done', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    commandLauncher: transport.launcher,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      commandLauncher: transport.launcher,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.policy.setYolo(runtime.session.id, true);
   await runtime.harness.run('start two background commands');
@@ -1400,14 +1410,16 @@ test("a background command is listed as the model wrote it, with and without a t
       poll('twice'),
       { message: { id: 'done', role: 'assistant', content: 'started' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      ...(transport ? { commandLauncher: transport.launcher } : {}),
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        ...(transport ? { commandLauncher: transport.launcher } : {}),
+      }),
+    );
     cleanup(t, () => runtime.close());
     const events: unknown[] = [];
     runtime.bus.subscribe((event) => events.push(event));

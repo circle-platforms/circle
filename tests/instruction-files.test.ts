@@ -28,7 +28,7 @@ import {
 } from '../src/settings.js';
 import type { ProcessConfinement } from '../src/confinement.js';
 import { folderInventory } from '../src/tui/folder_inventory.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function write(path: string, text: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -171,14 +171,16 @@ test('a session opened in a folder of a repository goes by the repository too, a
     const model = new ScriptedModel([
       { message: { id: 'one', role: 'assistant', content: 'ok' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace,
-      home,
-      userHome: user,
-      settings: trustFolder(defaultSettings(), workspace),
-      model,
-      ...(confinement ? { confinement } : {}),
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace,
+        home,
+        userHome: user,
+        settings: trustFolder(defaultSettings(), workspace),
+        model,
+        ...(confinement ? { confinement } : {}),
+      }),
+    );
     cleanup(t, () => runtime.close());
     return { model, runtime };
   };
@@ -431,13 +433,15 @@ test('instructionExcludes leaves out the files whose whole path matches, your ow
     { message: { id: 'one', role: 'assistant', content: 'ok' } },
     { message: { id: 'two', role: 'assistant', content: 'ok' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: user,
-    settings: run.settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: user,
+      settings: run.settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hello');
   const first = model.requests[0]!.system;
@@ -521,13 +525,15 @@ test('a person is told once for a conversation of instruction files cut short or
     { message: { id: 'two', role: 'assistant', content: 'ok' } },
     { message: { id: 'three', role: 'assistant', content: 'ok' } },
   ]);
-  const runtime = new AgentRuntime({
-    workspace,
-    home,
-    userHome: user,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace,
+      home,
+      userHome: user,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const told: string[] = [];
   runtime.bus.subscribe((event) => {

@@ -12,7 +12,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 import { mcpStub, type StubOptions } from './mcp-stub.js';
 
 // What the model is given of an MCP call: a result too large for it is kept in a file, and a call of the conversation
@@ -52,14 +52,16 @@ async function setup(
   settings.mcpServers = { files: { type: 'http', url: server.url } };
   const replies: Partial<ModelResponse>[] = [];
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    model,
-    userHome: join(root, 'user'),
-    ...(options.headless ? { headless: true, integrations: true } : {}),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      model,
+      userHome: join(root, 'user'),
+      ...(options.headless ? { headless: true, integrations: true } : {}),
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   assert.equal(runtime.mcp.status[0]?.error, '', runtime.mcp.describe());
@@ -123,10 +125,12 @@ test('a result kept in a file is the own of each conversation that was given it,
     const [path] = /\/large_tool_results\/[0-9a-f]+\.txt/.exec(content)!;
     return told.sandbox.resolvePath(path);
   };
-  const other = new AgentRuntime({
-    ...runtime.options,
-    model: new ScriptedModel([calling('again', 'big'), assistant('done')]),
-  });
+  const other = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      ...runtime.options,
+      model: new ScriptedModel([calling('again', 'big'), assistant('done')]),
+    }),
+  );
   cleanup(t, () => other.close());
   await other.initialize();
   await other.harness.run('get it too');

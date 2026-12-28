@@ -5,6 +5,14 @@ import { join } from 'node:path';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { fileURLToPath } from 'node:url';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { REQUEST_PARTS } from 'circle-design/components/permission-request';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbOverview = sel(WB_PARTS.overview);
+const overviewTwo = sel(OVERVIEW_PARTS.two);
+const requestFrom = sel(REQUEST_PARTS.from);
 
 // The overview's cards as the conversation's state makes them, in both languages. The
 // conversation's state is changed through its runtime, as the live app's snapshots do.
@@ -117,7 +125,7 @@ try {
     await page.goto(
       `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
     );
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page.locator(`${wbOverview} .overview-card`).first().waitFor();
     const settle = () =>
       page.evaluate(
         () =>
@@ -258,7 +266,7 @@ try {
     assert(jobText.output.size < jobText.title.size, JSON.stringify(jobText));
     assert.deepEqual(errors, []);
     await page.reload();
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page.locator(`${wbOverview} .overview-card`).first().waitFor();
     // A step that reports nothing for minutes sends no snapshot: the window counts its time,
     // in the overview, on the run's card and on the row of the agent at work.
     await page.evaluate(() =>
@@ -327,7 +335,7 @@ try {
     await counts('.jobs-card .agent-row-time');
     assert.deepEqual(errors, []);
     await page.reload();
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page.locator(`${wbOverview} .overview-card`).first().waitFor();
     // A workflow's run is a job too. Its row says how many of its agents are done and the
     // phase it is in; in the mode its card has the run's bar, then its phases, each folding,
     // with a phase's agents as a subagent's rows: those running first, then failed, waiting, done.
@@ -465,12 +473,14 @@ try {
     assert.deepEqual(
       await progress
         .locator('.overview-agent')
-        .evaluateAll((rows) =>
-          rows.map((row) => [
-            row.querySelector('.overview-name').textContent,
-            row.querySelector('small').textContent,
-            !!row.querySelector('.ch-overview-two'),
-          ]),
+        .evaluateAll(
+          (rows, twoSel) =>
+            rows.map((row) => [
+              row.querySelector('.overview-name').textContent,
+              row.querySelector('small').textContent,
+              !!row.querySelector(twoSel),
+            ]),
+          overviewTwo,
         ),
       [
         ['write 2 #2', 'compile › Write', true],
@@ -622,7 +632,7 @@ try {
       ['wait', 'npm test'],
     );
     // Its request says whose it is, where it is answered
-    assert.deepEqual(await page.locator('.ch-request-from').allTextContents(), [
+    assert.deepEqual(await page.locator(requestFrom).allTextContents(), [
       'compile › Write · write 2 #2',
     ]);
     // A run that ended long ago, under many jobs, comes into view from its row of the card, and the keyboard with it
@@ -674,7 +684,7 @@ try {
     );
     assert.deepEqual(errors, []);
     await page.reload();
-    await page.locator('.ch-wb-overview .overview-card').first().waitFor();
+    await page.locator(`${wbOverview} .overview-card`).first().waitFor();
     await setJobs([]);
     await jobsCard.waitFor({ state: 'detached' });
 

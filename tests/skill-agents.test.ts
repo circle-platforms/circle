@@ -6,7 +6,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message, ModelResponse } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 // Subagents an installed pack defines in its `agents` folder (#552): there from the start, named `<pack>:<name>`
 const reply = (
@@ -61,13 +61,15 @@ function runtimeFor(
   replies: Partial<ModelResponse>[],
 ) {
   const model = new ScriptedModel(replies);
-  const runtime = new AgentRuntime({
-    home: paths.home,
-    workspace: paths.workspace,
-    userHome: paths.user,
-    settings: defaultSettings(),
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: paths.home,
+      workspace: paths.workspace,
+      userHome: paths.user,
+      settings: defaultSettings(),
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   return { runtime, model };
 }

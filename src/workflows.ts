@@ -328,11 +328,30 @@ export type JournalEvent =
       error?: string;
       ts?: string;
     };
+const SHARE_VIOLATIONS = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const WAIT_CELL = new Int32Array(new SharedArrayBuffer(4));
+/** Reads a UTF-8 file, retrying briefly when Windows reports a transient share violation. */
+function readTextRetry(path: string): string {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return readFileSync(path, 'utf8');
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (
+        process.platform !== 'win32' ||
+        !SHARE_VIOLATIONS.has(code) ||
+        attempt >= 10
+      )
+        throw error;
+      Atomics.wait(WAIT_CELL, 0, 0, 10 * attempt);
+    }
+  }
+}
 /** The journal a run kept, line by line; a line cut short at the end is left out. */
 export function readJournal(path: string): JournalEvent[] {
   let text: string;
   try {
-    text = readFileSync(path, 'utf8');
+    text = readTextRetry(path);
   } catch {
     return [];
   }
@@ -363,7 +382,7 @@ export interface RunRecord extends WorkflowRunView {
 export function readRunRecord(folder: string): RunRecord | undefined {
   try {
     const record = JSON.parse(
-      readFileSync(join(folder, 'run.json'), 'utf8'),
+      readTextRetry(join(folder, 'run.json')),
     ) as RunRecord;
     return typeof record.id === 'string' && typeof record.sessionId === 'string'
       ? record
@@ -384,8 +403,7 @@ async function replaceFile(path: string, text: string): Promise<void> {
       return await rename(temporary, path);
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code ?? '';
-      if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt >= 10)
-        throw error;
+      if (!SHARE_VIOLATIONS.has(code) || attempt >= 10) throw error;
       await delay(10 * attempt);
     }
 }

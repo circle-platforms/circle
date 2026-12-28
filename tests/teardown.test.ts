@@ -11,7 +11,7 @@ import {
 } from '../src/tui/terminal_write.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 test('shutdown keeps raw input until the main-screen write actually completes', async (t) => {
   const root = scratch(t);
@@ -107,13 +107,15 @@ test('a failed restore write still restores input and closes the actual session 
   const root = scratch(t);
   const settings = defaultSettings();
   const app = new SessionApp(root, root, settings);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   app.runtime = runtime;
   let restoredInput = false;
   app.terminal.input = (enabled) => {
@@ -154,13 +156,15 @@ test('a repaint that comes after the runtime closed reads nothing from the close
     if (ui.flashTimer) clearTimeout(ui.flashTimer);
     ui.input.close();
   });
-  app.runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings,
-    model: new ScriptedModel(),
-    headless: true,
-  });
+  app.runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings,
+      model: new ScriptedModel(),
+      headless: true,
+    }),
+  );
   ui.repaint();
   assert.equal(painted, 1);
   // a stopped job or a late reply settles after leaving and asks for a repaint

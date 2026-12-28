@@ -10,6 +10,8 @@ import {
   sessionMenuTipOpen,
   shouldOpenSession,
 } from '../src/model/session-row.ts';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
 
 const row = {
   left: 10,
@@ -85,9 +87,9 @@ test('the first row and the side column top are the sidebar chrome, the session 
     const at = (...matches: string[]) =>
       pointerOnSidebarChrome(new Probe(matches) as unknown as EventTarget);
     // The top's own room counts, not only its navs, as the navs add no box of their own
-    assert.equal(at('.ch-wb-side-top'), true);
-    assert.equal(at('.ch-wb-side-chrome'), true);
-    assert.equal(at('.ch-wb-side-scroll', '.project-list'), false);
+    assert.equal(at(sel(WB_PARTS.sideTop)), true);
+    assert.equal(at(sel(WB_PARTS.sideChrome)), true);
+    assert.equal(at(sel(WB_PARTS.sideScroll), '.project-list'), false);
   } finally {
     scope.Element = saved;
   }

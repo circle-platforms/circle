@@ -7,6 +7,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TerminalManager } from '../../desktop/src/workspace/terminal.ts';
 import { journeyNodeCommand } from '../../desktop/test/helpers/native-journey-platform.mjs';
+import { SPLIT_PARTS } from 'circle-design/components/split-pane';
+import { TERM_PARTS } from 'circle-design/components/terminal';
+import { WB_PARTS, wbClass } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const termScreen = sel(TERM_PARTS.screen);
+const wbFull = sel(wbClass({ full: true }));
+const wbMode = sel(WB_PARTS.mode);
+const wbDrawer = sel(WB_PARTS.drawer);
+const splitRow = sel(SPLIT_PARTS.row);
 // The drawer's terminal mode. Its view stays mounted while the drawer is closed.
 const terminalMode = '[data-inspector-resource="terminal"]';
 /** Open the terminal mode from the top bar, without closing it when it is already open. */
@@ -199,53 +209,56 @@ try {
         for (let frame = 0; frame < 90; frame++) {
           await page.evaluate(() => new Promise(requestAnimationFrame));
           if (frame % 10 === 0) {
-            const geometry = await page.evaluate((id) => {
-              // The terminal's screen is its tab's panel, and xterm opens straight in it.
-              const screen = document.getElementById('terminal-' + id);
-              const selectors = [
-                '.inspector',
-                '[data-inspector-resource="terminal"]',
-                '.native-terminal',
-                '.ch-term-screen',
-                '.xterm',
-                '.xterm-screen',
-              ];
-              const bounds = Object.fromEntries(
-                selectors.map((selector) => {
-                  const node =
-                      selector === '.ch-term-screen'
-                        ? screen
-                        : ['.xterm', '.xterm-screen'].includes(selector)
-                          ? screen.querySelector(selector)
-                          : document.querySelector(selector),
-                    r = node.getBoundingClientRect();
-                  return [
-                    selector,
-                    {
-                      height: r.height,
-                      width: r.width,
-                      top: r.top,
-                      bottom: r.bottom,
-                      left: r.left,
-                      right: r.right,
-                      clientHeight: node.clientHeight,
-                      scrollHeight: node.scrollHeight,
-                    },
-                  ];
-                }),
-              );
-              // The rows' room: xterm's box inside its own padding, the screen's inset.
-              const xterm = screen.querySelector('.xterm'),
-                box = xterm.getBoundingClientRect(),
-                style = getComputedStyle(xterm);
-              bounds['rows room'] = {
-                top: box.top + parseFloat(style.paddingTop),
-                bottom: box.bottom - parseFloat(style.paddingBottom),
-                left: box.left + parseFloat(style.paddingLeft),
-                right: box.right - parseFloat(style.paddingRight),
-              };
-              return { viewport: innerHeight, bounds };
-            }, id);
+            const geometry = await page.evaluate(
+              ({ id, termScreen }) => {
+                // The terminal's screen is its tab's panel, and xterm opens straight in it.
+                const screen = document.getElementById('terminal-' + id);
+                const selectors = [
+                  '.inspector',
+                  '[data-inspector-resource="terminal"]',
+                  '.native-terminal',
+                  termScreen,
+                  '.xterm',
+                  '.xterm-screen',
+                ];
+                const bounds = Object.fromEntries(
+                  selectors.map((selector) => {
+                    const node =
+                        selector === termScreen
+                          ? screen
+                          : ['.xterm', '.xterm-screen'].includes(selector)
+                            ? screen.querySelector(selector)
+                            : document.querySelector(selector),
+                      r = node.getBoundingClientRect();
+                    return [
+                      selector,
+                      {
+                        height: r.height,
+                        width: r.width,
+                        top: r.top,
+                        bottom: r.bottom,
+                        left: r.left,
+                        right: r.right,
+                        clientHeight: node.clientHeight,
+                        scrollHeight: node.scrollHeight,
+                      },
+                    ];
+                  }),
+                );
+                // The rows' room: xterm's box inside its own padding, the screen's inset.
+                const xterm = screen.querySelector('.xterm'),
+                  box = xterm.getBoundingClientRect(),
+                  style = getComputedStyle(xterm);
+                bounds['rows room'] = {
+                  top: box.top + parseFloat(style.paddingTop),
+                  bottom: box.bottom - parseFloat(style.paddingBottom),
+                  left: box.left + parseFloat(style.paddingLeft),
+                  right: box.right - parseFloat(style.paddingRight),
+                };
+                return { viewport: innerHeight, bounds };
+              },
+              { id, termScreen },
+            );
             const terminal = (await manager.list('session1')).find(
               (item) => item.id === id,
             );
@@ -299,15 +312,13 @@ try {
           'the complete terminal canvas must fit inside the screen inset',
         );
         assert.ok(
-          last.bounds['.xterm'].bottom <=
-            last.bounds['.ch-term-screen'].bottom + 1 &&
-            last.bounds['.xterm'].right <=
-              last.bounds['.ch-term-screen'].right + 1,
+          last.bounds['.xterm'].bottom <= last.bounds[termScreen].bottom + 1 &&
+            last.bounds['.xterm'].right <= last.bounds[termScreen].right + 1,
           'xterm, its inset included, must fit its screen',
         );
         assert.ok(
           last.bounds['.xterm-screen'].height <=
-            last.bounds['.ch-term-screen'].height + 1,
+            last.bounds[termScreen].height + 1,
           'real xterm CSS screen must fit its visible parent',
         );
         assert.ok(
@@ -373,9 +384,7 @@ try {
             await page
               .getByRole('button', { name: 'full view', exact: true })
               .click();
-            await page
-              .locator('.ch-wb.is-full .ch-wb-mode > .inspector')
-              .waitFor();
+            await page.locator(`${wbFull} ${wbMode} > .inspector`).waitFor();
             assert.equal(
               await page.locator('.inspector').count(),
               1,
@@ -410,7 +419,7 @@ try {
             );
             assert.equal(
               await page
-                .locator('.ch-wb.is-full .ch-wb-drawer > .ch-split-row')
+                .locator(`${wbFull} ${wbDrawer} > ${splitRow}`)
                 .evaluate((node) => node === document.activeElement),
               true,
               'full view receives focus for Escape',
@@ -419,7 +428,7 @@ try {
               path: join(output, `${width}-${theme}-full-${turn}.png`),
             });
             const full = await page
-              .locator('.ch-wb.is-full .ch-wb-drawer')
+              .locator(`${wbFull} ${wbDrawer}`)
               .boundingBox();
             assert.ok(
               full.width > 600 && full.height > 100,
@@ -432,7 +441,7 @@ try {
             assert.equal(current.pid, pid);
             assert.equal(current.status, 'running');
             await page.keyboard.press('Escape');
-            await page.locator('.ch-wb.is-full').waitFor({ state: 'detached' });
+            await page.locator(wbFull).waitFor({ state: 'detached' });
             assert.equal(
               await original.evaluate((node) => node.isConnected),
               true,

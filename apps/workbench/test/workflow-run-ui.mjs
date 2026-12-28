@@ -6,6 +6,16 @@ import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
 import { settledLayout } from './helpers/settled-layout.mjs';
 import { fileURLToPath } from 'node:url';
+import { OVERVIEW_PARTS } from 'circle-design/components/overview-panel';
+import { tooltipClass } from 'circle-design/components/tooltip';
+import { WB_PARTS } from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbMain = sel(WB_PARTS.main);
+const wbOverview = sel(WB_PARTS.overview);
+const wbNav = sel(WB_PARTS.nav);
+const tooltipSel = sel(tooltipClass());
+const overviewTwo = sel(OVERVIEW_PARTS.two);
 
 // An agent of a workflow's run, opened beside the run in the background jobs mode, in both
 // languages: the drawer widens and the row stays under the pointer, the heading says whose
@@ -270,8 +280,8 @@ const longRun = () => {
 
 // What moves when the drawer changes its width, and a row of either list
 const LAID_OUT = [
-  '.ch-wb-main',
-  '.ch-wb-overview',
+  wbMain,
+  wbOverview,
   '.work-drawer',
   '.jobs-side',
   '.agent-detail',
@@ -289,7 +299,7 @@ async function visit({ language, theme, width = 1600 }, state) {
   await page.goto(
     `${server.resolvedUrls.local[0]}test/response-readability-ui.html?language=${language}&theme=${theme}#/session/session1`,
   );
-  const overview = page.locator('.ch-wb-overview');
+  const overview = page.locator(wbOverview);
   await overview.locator('.overview-card').first().waitFor();
   const jobs = page.locator('[data-drawer-mode="jobs"]');
   const subagents = page.locator('[data-drawer-mode="subagents"]');
@@ -459,7 +469,7 @@ async function visit({ language, theme, width = 1600 }, state) {
       await settle();
     },
     dialog: page.getByRole('dialog', { name: words.stop, exact: true }),
-    tip: page.locator('.ch-tooltip'),
+    tip: page.locator(tooltipSel),
     /** A button over the open agent. */
     headingButton: (name) =>
       jobs.locator('.agent-detail > header').getByRole('button', {
@@ -469,7 +479,7 @@ async function visit({ language, theme, width = 1600 }, state) {
     /** Rests on a button until its tip shows, then presses it: it acts on the press then. */
     async pressWithTip(button, name) {
       await button.hover();
-      await page.locator('.ch-tooltip').getByText(name).first().waitFor();
+      await page.locator(tooltipSel).getByText(name).first().waitFor();
       await page.mouse.down();
       await page.mouse.up();
     },
@@ -1328,10 +1338,12 @@ async function fromTheOverview(how) {
       );
       // What the row cuts is whole in its tooltips, and what the agent was sent to do shows there
       assert.deepEqual(
-        await chosen.evaluate((node) =>
-          [node, ...node.querySelectorAll('.ch-overview-two > *')].map(
-            ({ title }) => title,
-          ),
+        await chosen.evaluate(
+          (node, twoSel) =>
+            [node, ...node.querySelectorAll(`${twoSel} > *`)].map(
+              ({ title }) => title,
+            ),
+          overviewTwo,
         ),
         [`${PLACE} · write the file`, 'write 2 #2', PLACE],
       );
@@ -1548,7 +1560,7 @@ async function theSidebarFolds(how) {
   const { page, row } = at;
   const sidebar = () =>
     page
-      .locator('.ch-wb-nav')
+      .locator(wbNav)
       .first()
       .evaluate((node) => Math.round(node.getBoundingClientRect().width));
   await at.showRun();

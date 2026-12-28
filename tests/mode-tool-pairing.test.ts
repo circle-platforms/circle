@@ -15,7 +15,7 @@ import { pairingGateway, pairingRows } from './tool-pairing-fixture.js';
 import { orderModeToolResults } from '../src/tool_history.js';
 import { TITLE_MAX_TOKENS } from '../src/session_title.js';
 import { CheckpointStore } from '../src/checkpoint_store.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 import type { Message } from '../src/types.js';
 
 for (const protocol of ['anthropic', 'openai'] as const)
@@ -47,21 +47,23 @@ for (const protocol of ['anthropic', 'openai'] as const)
       saveCredentials({ api_key: 'fixture' }, home);
       saveSettings(settings, home);
       const model = new GatewayModel(settings, home);
-      const runtime = new AgentRuntime({
-        home,
-        workspace,
-        settings,
-        model,
-        headless: true,
-        question: async () =>
-          JSON.stringify([
-            [
-              direction === 'exit-auto'
-                ? 'implement in auto mode'
-                : 'implement with manual approval',
-            ],
-          ]),
-      });
+      const runtime = new AgentRuntime(
+        isolatedRuntimeOptions(t, {
+          home,
+          workspace,
+          settings,
+          model,
+          headless: true,
+          question: async () =>
+            JSON.stringify([
+              [
+                direction === 'exit-auto'
+                  ? 'implement in auto mode'
+                  : 'implement with manual approval',
+              ],
+            ]),
+        }),
+      );
       t.after(() => runtime.close());
       if (direction !== 'enter') runtime.setMode('plan');
       const result = await runtime.harness.run(

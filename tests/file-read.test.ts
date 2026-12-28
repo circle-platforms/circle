@@ -11,7 +11,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { prepareToolCall } from '../src/tool_call_compat.js';
 import { buildTools } from '../src/tools.js';
 import { resultRows } from '../src/tui/tool_rows.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 test('file pagination skips zero-based source lines and accepts CRLF, CR and EOF without a phantom row', async (t) => {
   const root = scratch(t);
@@ -104,12 +104,12 @@ test('paged file results reach the next model request and remain identical after
     },
     { message: { id: 'answer', role: 'assistant', content: 'done' } },
   ]);
-  const options = {
+  const options = isolatedRuntimeOptions(t, {
     workspace: root,
     home: join(root, 'home'),
     settings: defaultSettings(),
     model,
-  };
+  });
   const runtime = new AgentRuntime(options);
   cleanup(t, () => runtime.close());
   const harness = runtime.harness;

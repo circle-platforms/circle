@@ -25,7 +25,7 @@ import {
   trustFolder,
 } from '../src/settings.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 // What the home folder of whoever runs these tests holds is not theirs to read: every runtime here is given a home of
 // its own. The one the process sees meanwhile has instructions that would change what the tests look for.
@@ -77,13 +77,15 @@ test('SYSTEM.md and APPEND_SYSTEM.md in the data folder reach the model; the pro
   const settings = trustFolder(defaultSettings(), workspace);
   saveSettings(settings, home);
   const model = new ScriptedModel([reply('one'), reply('two'), reply('three')]);
-  const runtime = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('hi');
   let system = model.requests[0]!.system;
@@ -117,14 +119,16 @@ test('SYSTEM.md and APPEND_SYSTEM.md in the data folder reach the model; the pro
   run.system_prompt = 'FLAG SYSTEM';
   run.append_system_prompt = ['FLAG APPEND'];
   const flagged = new ScriptedModel([reply('flag')]);
-  const second = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model: flagged,
-    run,
-  });
+  const second = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model: flagged,
+      run,
+    }),
+  );
   cleanup(t, () => second.close());
   await second.harness.run('hi');
   system = flagged.requests[0]!.system;
@@ -191,15 +195,17 @@ test('skills are read again on every rebuild, and the list and the skill tool su
   saveSettings(settings, home);
   saveCredentials({ api_key: 'test-key' }, home);
   skill(skills, 'early-skill', 'early skill marker');
-  const runtime = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings: loadSettings(home),
-    catalog: new ModelCatalog(home, {
-      env: { CIRCLE_NO_MODELS_REFRESH: '1' },
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings: loadSettings(home),
+      catalog: new ModelCatalog(home, {
+        env: { CIRCLE_NO_MODELS_REFRESH: '1' },
+      }),
     }),
-  });
+  );
   cleanup(t, () => runtime.close());
   const system = () => {
     const first = bodies.at(-1)!.messages[0];
@@ -277,13 +283,15 @@ test('/mcp reload and /extensions reload rebuild the extension tool list instead
   const model = new ScriptedModel(
     Array.from({ length: 4 }, (_, index) => reply(String(index))),
   );
-  const runtime = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('one');
   await runtime.reloadIntegrations();
@@ -372,14 +380,16 @@ test('a runtime that can connect GitHub tells the model where the user sets it u
     ConstructorParameters<typeof AgentRuntime>[0]['githubConnection']
   >;
   const desktopModel = new ScriptedModel([reply('one')]);
-  const desktop = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model: desktopModel,
-    githubConnection,
-  });
+  const desktop = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model: desktopModel,
+      githubConnection,
+    }),
+  );
   cleanup(t, () => desktop.close());
   await desktop.harness.run('open a pull request');
   const system = desktopModel.requests[0]!.system;
@@ -387,13 +397,15 @@ test('a runtime that can connect GitHub tells the model where the user sets it u
   assert.match(system, /Settings → Capabilities → Extensions → GitHub/);
   assert.match(system, /设置 → 能力 → 扩展 → GitHub/);
   const terminalModel = new ScriptedModel([reply('one')]);
-  const terminal = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model: terminalModel,
-  });
+  const terminal = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model: terminalModel,
+    }),
+  );
   cleanup(t, () => terminal.close());
   await terminal.harness.run('open a pull request');
   assert.equal(count(terminalModel.requests[0]!.system, '<github>'), 0);
@@ -419,14 +431,16 @@ test('a runtime whose file reads stop at the workspace names a folder for comman
     },
   };
   const desktopModel = new ScriptedModel([reply('one')]);
-  const desktop = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model: desktopModel,
-    fileMutations,
-  });
+  const desktop = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model: desktopModel,
+      fileMutations,
+    }),
+  );
   cleanup(t, () => desktop.close());
   await desktop.harness.run('run the tests and read the log');
   const folder = desktop.jobs.scratchFolder;
@@ -444,13 +458,15 @@ test('a runtime whose file reads stop at the workspace names a folder for comman
     true,
   );
   const terminalModel = new ScriptedModel([reply('one')]);
-  const terminal = new AgentRuntime({
-    home,
-    userHome: join(root, 'user'),
-    workspace,
-    settings,
-    model: terminalModel,
-  });
+  const terminal = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      userHome: join(root, 'user'),
+      workspace,
+      settings,
+      model: terminalModel,
+    }),
+  );
   cleanup(t, () => terminal.close());
   await terminal.harness.run('run the tests and read the log');
   assert.equal(terminalModel.requests[0]!.system.includes('not /tmp'), false);

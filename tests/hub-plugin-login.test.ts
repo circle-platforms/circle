@@ -20,7 +20,12 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { submitAnswer } from '../src/secret_prompt.js';
 import { ScriptedModel } from '../src/testing.js';
-import { cleanup, cleanupServer, scratch } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 interface LoginStubOptions {
   validTokens?: Set<string>;
@@ -388,34 +393,36 @@ test('/hub login connects with direct token and falls back to OAuth on must_chan
     saveSettings(settings, home);
 
     const answers = ['alice', password];
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      settings,
-      model: new ScriptedModel([
-        {
-          message: {
-            id: 'm1',
-            role: 'assistant',
-            content: '',
-            tool_calls: [
-              {
-                id: 'tc1',
-                name: mcpToolName(HUB_SERVER, 'list_task_packs'),
-                args: {},
-              },
-            ],
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings,
+        model: new ScriptedModel([
+          {
+            message: {
+              id: 'm1',
+              role: 'assistant',
+              content: '',
+              tool_calls: [
+                {
+                  id: 'tc1',
+                  name: mcpToolName(HUB_SERVER, 'list_task_packs'),
+                  args: {},
+                },
+              ],
+            },
           },
+          { message: { id: 'm2', role: 'assistant', content: 'done' } },
+        ]),
+        approve: async () => 'approve',
+        secret: async (req) => {
+          const next = answers.shift();
+          assert.ok(next !== undefined, `unexpected prompt: ${req.question}`);
+          await submitAnswer(home, req.id, next);
         },
-        { message: { id: 'm2', role: 'assistant', content: 'done' } },
-      ]),
-      approve: async () => 'approve',
-      secret: async (req) => {
-        const next = answers.shift();
-        assert.ok(next !== undefined, `unexpected prompt: ${req.question}`);
-        await submitAnswer(home, req.id, next);
-      },
-    });
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.initialize();
 
@@ -467,21 +474,23 @@ test('/hub login connects with direct token and falls back to OAuth on must_chan
     const urlOpened = new Promise<string>((resolve) => {
       notifyOpened = resolve;
     });
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      settings,
-      model: new ScriptedModel([]),
-      openUrl: async (url) => {
-        openedUrls.push(url);
-        notifyOpened(url);
-      },
-      secret: async (req) => {
-        const next = answers.shift();
-        assert.ok(next !== undefined);
-        await submitAnswer(home, req.id, next);
-      },
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        settings,
+        model: new ScriptedModel([]),
+        openUrl: async (url) => {
+          openedUrls.push(url);
+          notifyOpened(url);
+        },
+        secret: async (req) => {
+          const next = answers.shift();
+          assert.ok(next !== undefined);
+          await submitAnswer(home, req.id, next);
+        },
+      }),
+    );
     cleanup(t, () => runtime.close());
     await runtime.initialize();
 

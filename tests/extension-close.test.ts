@@ -1,4 +1,4 @@
-import { scratch, cleanup, until } from './helpers.js';
+import { scratch, cleanup, until, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -179,20 +179,22 @@ test('deletion retains history and its lease until slow extension cleanup finish
   // A failed test must not leave the extension's cleanup waiting.
   cleanup(t, () => writeFileSync(join(workspace, 'gate'), ''));
   let externalCleanup = false;
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: defaultSettings(),
-    model: new ScriptedModel(),
-    headless: true,
-    integrations: true,
-    bundledExtensions: false,
-    localContext: false,
-    beforeDelete: async () => {
-      assert.equal(existsSync(join(workspace, 'cleanup')), true);
-      externalCleanup = true;
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: defaultSettings(),
+      model: new ScriptedModel(),
+      headless: true,
+      integrations: true,
+      bundledExtensions: false,
+      localContext: false,
+      beforeDelete: async () => {
+        assert.equal(existsSync(join(workspace, 'cleanup')), true);
+        externalCleanup = true;
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const id = runtime.session.id;
@@ -303,13 +305,15 @@ test('the runtime closes its extensions before loading them again and when it le
       api.registerTool('probe', 'probe', ${schema}, () => ({ aborted: api.signal.aborted }), { readOnly: true });
     }`,
   );
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: trustFolder(defaultSettings(), workspace),
-    model: new ScriptedModel([]),
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: trustFolder(defaultSettings(), workspace),
+      model: new ScriptedModel([]),
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.initialize();
   const first = runtime.extensions;

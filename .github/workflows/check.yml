@@ -19,6 +19,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # The format, type and knowledge-sync checks, first and on their own: inside check they ran
+  # after the suite and the build, so a misformatted file failed a pull request late (#670).
+  format:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.21.0'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run format:check
+      - run: npm run typecheck
+      - run: npx tsx scripts/verify-knowledge-sync.ts
   check:
     # A draft pull request is not checked; a skipped job counts as passed, and a draft cannot merge
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -79,11 +95,6 @@ jobs:
         run: npm test -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=test-results.xml 2>&1 | tee test-output.log
       - run: npm run build
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
-      # Formatting does not depend on the system
-      - if: runner.os == 'Linux'
-        run: npm run format:check
-      - if: runner.os == 'Linux'
-        run: npx tsx scripts/verify-knowledge-sync.ts
       - run: node dist/cli.js --version
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
       # The slowest test files, so that one file holding up the suite shows (on CI a failing

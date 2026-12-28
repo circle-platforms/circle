@@ -21,7 +21,12 @@ import { compactionPoint } from '../src/middleware/context_notice.js';
 import { jsonEvent } from '../src/headless.js';
 import { compactionRow } from '../src/tui/status_rows.js';
 import { stripAnsi } from '../src/ink/string_width.js';
-import { scratch, cleanup, summaryOf } from './helpers.js';
+import {
+  scratch,
+  cleanup,
+  summaryOf,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 
 test('manual compaction consumes a queued user input once after the complete summary is installed', async (t) => {
   const root = scratch(t);
@@ -53,14 +58,16 @@ test('manual compaction consumes a queued user input once after the complete sum
       };
     },
   ]);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   runtime.bus.subscribe((event) => {
     if (event.kind === 'run_end') answered();
   });
@@ -399,13 +406,15 @@ test('manual compaction owns busy and cancellation; no other turn or session swi
       };
     },
   };
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.store.append(runtime.session.id, history());
   const before = digest(runtime.harness.messages);
@@ -528,14 +537,16 @@ test('repeated summary usage and prices survive restart exactly once without mod
     })),
   );
   model.model = 'priced';
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model,
-    catalog,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model,
+      catalog,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.store.append(runtime.session.id, history());
   const before = digest(runtime.harness.messages);
@@ -552,37 +563,41 @@ test('repeated summary usage and prices survive restart exactly once without mod
   assert.equal(digest(runtime.harness.messages.slice(0, 10)), before);
   const id = runtime.session.id;
   await runtime.close();
-  const resumed = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: endpoint,
-    model: new ScriptedModel(),
-    session: id,
-    headless: true,
-  });
+  const resumed = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: endpoint,
+      model: new ScriptedModel(),
+      session: id,
+      headless: true,
+    }),
+  );
   cleanup(t, () => resumed.close());
   assert.deepEqual(resumed.stats().usage, stats.usage);
   assert.deepEqual(resumed.stats().costs, stats.costs);
 });
 test('compaction history is read once while nothing writes; a stored running operation is read every time', async (t) => {
   const root = scratch(t);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home: root,
-    settings: defaultSettings(),
-    model: new ScriptedModel([
-      {
-        message: {
-          id: 'summary',
-          role: 'assistant',
-          content: summaryOf('summary'),
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home: root,
+      settings: defaultSettings(),
+      model: new ScriptedModel([
+        {
+          message: {
+            id: 'summary',
+            role: 'assistant',
+            content: summaryOf('summary'),
+          },
+          usage: emptyUsage(),
         },
-        usage: emptyUsage(),
-      },
-    ]),
-    headless: true,
-    bundledExtensions: false,
-  });
+      ]),
+      headless: true,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   runtime.store.append(runtime.session.id, history());
   await runtime.compact();

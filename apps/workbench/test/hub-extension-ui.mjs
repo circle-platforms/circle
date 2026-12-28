@@ -9,6 +9,8 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { kvClass } from 'circle-design/components/description-list';
+import { sel } from './helpers/design.mjs';
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -260,7 +262,7 @@ try {
         await filesRow.locator('.record-main').click();
         await page
           .getByRole('dialog')
-          .locator('.ch-kv dd')
+          .locator(`${sel(kvClass())} dd`)
           .getByText('connected', { exact: true })
           .waitFor();
         await open('/page/extensions?plugin=hub');

@@ -2929,9 +2929,9 @@ export class AgentRuntime {
       | undefined;
     if (resume) {
       const live = this.workflowRuns.get(resume)?.run.view;
-      // The record of a run that has just begun may not be written yet
+      // The live view is authoritative while this runtime owns the run; on disk the record may be stale or replacing
       const record = RUN_ID.test(resume)
-        ? (readRunRecord(join(this.workflowRunsFolder, resume)) ?? live)
+        ? (live ?? readRunRecord(join(this.workflowRunsFolder, resume)))
         : undefined;
       if (!record || record.sessionId !== context.sessionId)
         throw new Error(

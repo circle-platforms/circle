@@ -11,6 +11,8 @@ import {
   workbenchCleanup,
   workbenchServer,
 } from './helpers/workbench-server.ts';
+import { pageHeadClass } from 'circle-design/components/page-header';
+import { sel } from './helpers/design.mjs';
 
 const browserOptions = testBrowserOptions(chromium.executablePath());
 
@@ -159,7 +161,7 @@ test(
       await page.getByRole('link', { name: 'all sessions' }).click();
       await composer.waitFor({ state: 'detached' });
       await page
-        .locator('.ch-page-head')
+        .locator(sel(pageHeadClass()))
         .getByRole('button', { name: 'new session', exact: true })
         .click();
       await page.waitForFunction(() =>

@@ -14,7 +14,12 @@ import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings, trustFolder } from '../src/settings.js';
 import type { CertificateApproval } from '../src/browser/protocol.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, cleanupServer, scratch as made } from './helpers.js';
+import {
+  cleanup,
+  cleanupServer,
+  scratch as made,
+  isolatedRuntimeOptions,
+} from './helpers.js';
 import {
   executable,
   skip,
@@ -178,17 +183,19 @@ test(
         };
       },
     ]);
-    runtime = new AgentRuntime({
-      workspace: root,
-      home: root,
-      settings: defaultSettings(),
-      model,
-      headless: true,
-      extraTools: browserTools(
-        chrome,
-        runtimeBrowserOptions(() => runtime),
-      ),
-    });
+    runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: root,
+        home: root,
+        settings: defaultSettings(),
+        model,
+        headless: true,
+        extraTools: browserTools(
+          chrome,
+          runtimeBrowserOptions(() => runtime),
+        ),
+      }),
+    );
     cleanup(t, () => runtime.close());
     runtime.policy.setYolo(runtime.session.id, true);
     await runtime.harness.run('fill and then clear both inputs');
@@ -367,21 +374,23 @@ test(
       },
       { message: { id: '5', role: 'assistant', content: 'signed in' } },
     ]);
-    const runtime = new AgentRuntime({
-      workspace: temp,
-      home: temp,
-      settings,
-      model,
-      extraTools: browserTools(chrome, {
-        confirm: async (_session, approval) => {
-          const certificate = approval as CertificateApproval;
-          asked.push(
-            `${certificate.host} ${certificate.subject} ${certificate.privateHost}`,
-          );
-          return 'once';
-        },
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        workspace: temp,
+        home: temp,
+        settings,
+        model,
+        extraTools: browserTools(chrome, {
+          confirm: async (_session, approval) => {
+            const certificate = approval as CertificateApproval;
+            asked.push(
+              `${certificate.host} ${certificate.subject} ${certificate.privateHost}`,
+            );
+            return 'once';
+          },
+        }),
       }),
-    });
+    );
     cleanup(t, () => runtime.close());
     runtime.policy.setYolo(runtime.session.id, true);
     await runtime.harness.run('sign in to the device');

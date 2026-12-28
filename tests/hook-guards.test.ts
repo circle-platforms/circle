@@ -24,7 +24,7 @@ import { defaultSettings, trustFolder } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { buildTools } from '../src/tools.js';
 import type { Message, ToolCall } from '../src/types.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 // The edges of the hook rules: where a hook could slip past what it guards, or what it says could reach the wrong one
 const assistant = (
@@ -357,14 +357,16 @@ test('a hook moved from the format before this one keeps its input fields and wh
     { message: assistant('done 2') },
     { message: assistant('done 3') },
   ]);
-  const runtime = new AgentRuntime({
-    home: dirs.home,
-    workspace: dirs.workspace,
-    userHome: dirs.userHome,
-    settings: trustFolder(defaultSettings(), dirs.workspace),
-    model,
-    approve: async () => 'approve',
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: dirs.home,
+      workspace: dirs.workspace,
+      userHome: dirs.userHome,
+      settings: trustFolder(defaultSettings(), dirs.workspace),
+      model,
+      approve: async () => 'approve',
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('go');
   const result = (id: string) =>

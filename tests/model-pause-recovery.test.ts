@@ -23,7 +23,7 @@ import {
 } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import { SessionApp } from '../src/tui/session_app.js';
-import { cleanup, scratch, until } from './helpers.js';
+import { cleanup, scratch, until, isolatedRuntimeOptions } from './helpers.js';
 
 interface GatewayHit {
   url: string;
@@ -601,15 +601,17 @@ test('12-5 RPC set_model auto-resumes a recoverable rate-limit pause', async (t)
   saveSettings(settings, home);
   saveCredentials({ api_key: 'tok' }, home);
 
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings,
-    headless: true,
-    model: new GatewayModel(settings, home, undefined, {
-      wait: async () => {},
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings,
+      headless: true,
+      model: new GatewayModel(settings, home, undefined, {
+        wait: async () => {},
+      }),
     }),
-  });
+  );
   cleanup(t, () => runtime.close());
   const input = new PassThrough();
   cleanup(t, () => {

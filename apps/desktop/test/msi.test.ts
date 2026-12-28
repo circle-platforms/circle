@@ -1,7 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +24,7 @@ import {
   msiName,
   msiVersion,
   refuseOtherHosts,
+  stageMsiInputs,
   withMsiArtifact,
   wixBuildArgs,
   wixValidateArgs,
@@ -136,6 +144,7 @@ test('the package installs for all users and replaces older and same versions', 
     Language: '1033',
   });
   const upgrade = only(pkg, 'MajorUpgrade');
+  assert.equal(upgrade.attributes.Schedule, 'afterInstallExecute');
   assert.match(upgrade.attributes.DowngradeErrorMessage ?? '', /newer version/);
   assert.equal(upgrade.attributes.AllowSameVersionUpgrades, 'yes');
   assert.equal(upgrade.attributes.AllowDowngrades, undefined);
@@ -166,7 +175,7 @@ test('the whole packaged folder goes to Program Files\\Circle', () => {
   // Nothing is installed into the data folder, so uninstalling leaves it
   for (const element of all(pkg, 'StandardDirectory'))
     assert.ok(
-      ['ProgramFiles64Folder', 'ProgramMenuFolder'].includes(
+      ['ProgramFiles64Folder', 'ProgramMenuFolder', 'DesktopFolder'].includes(
         element.attributes.Id!,
       ),
       `${element.attributes.Id} is not installed into`,
@@ -177,15 +186,23 @@ test('the whole packaged folder goes to Program Files\\Circle', () => {
   );
 });
 
-test('the Start menu entry starts Circle.exe with the application user model ID', async () => {
+test('the Start menu entry lives in a Circle folder and starts Circle.exe with icon and app user model ID', async () => {
   const menu = directory(pkg, 'ProgramMenuFolder');
-  const component = only(menu, 'Component');
+  const folder = only(menu, 'Directory');
+  assert.deepEqual(folder.attributes, {
+    Id: 'ApplicationProgramsFolder',
+    Name: 'Circle',
+  });
+  const component = only(folder, 'Component');
+  assert.equal(component.attributes.Id, 'StartMenuShortcut');
   const shortcut = only(component, 'Shortcut');
   assert.deepEqual(shortcut.attributes, {
     Id: 'CircleShortcut',
     Name: 'Circle',
     Target: '[INSTALLFOLDER]Circle.exe',
     WorkingDirectory: 'INSTALLFOLDER',
+    Icon: 'circle.ico',
+    IconIndex: '0',
   });
   assert.deepEqual(
     shortcut.children.map((child) => [child.name, child.attributes]),
@@ -196,6 +213,13 @@ test('the Start menu entry starts Circle.exe with the application user model ID'
       ],
     ],
   );
+  // ICE64: remove the created Start menu folder on uninstall
+  const removeFolder = only(component, 'RemoveFolder');
+  assert.deepEqual(removeFolder.attributes, {
+    Id: 'RemoveApplicationProgramsFolder',
+    Directory: 'ApplicationProgramsFolder',
+    On: 'uninstall',
+  });
   // The same ID the release gives itself on Windows and is packaged with
   assert.equal(RELEASE.id, 'com.qingshanfeihu.circle');
   const main = await readFile(join(desktop, 'src/main.ts'), 'utf8');
@@ -211,6 +235,40 @@ test('the Start menu entry starts Circle.exe with the application user model ID'
   assert.equal(key.attributes.KeyPath, 'yes');
 });
 
+test('the Desktop shortcut starts Circle.exe with icon and app user model ID', () => {
+  const desktopDir = directory(pkg, 'DesktopFolder');
+  const component = only(desktopDir, 'Component');
+  assert.equal(component.attributes.Id, 'DesktopShortcut');
+  const shortcut = only(component, 'Shortcut');
+  assert.deepEqual(shortcut.attributes, {
+    Id: 'CircleDesktopShortcut',
+    Name: 'Circle',
+    Target: '[INSTALLFOLDER]Circle.exe',
+    WorkingDirectory: 'INSTALLFOLDER',
+    Icon: 'circle.ico',
+    IconIndex: '0',
+  });
+  assert.deepEqual(
+    shortcut.children.map((child) => [child.name, child.attributes]),
+    [
+      [
+        'ShortcutProperty',
+        { Key: 'System.AppUserModel.ID', Value: 'com.qingshanfeihu.circle' },
+      ],
+    ],
+  );
+  const key = only(component, 'RegistryValue');
+  assert.equal(key.attributes.Root, 'HKCU');
+  assert.equal(key.attributes.Name, 'DesktopShortcut');
+  assert.equal(key.attributes.KeyPath, 'yes');
+  const feature = only(pkg, 'Feature');
+  assert.ok(
+    all(feature, 'ComponentRef').some(
+      (element) => element.attributes.Id === 'DesktopShortcut',
+    ),
+  );
+});
+
 test('Installed apps shows the icon and the project page', () => {
   const icon = only(pkg, 'Icon');
   assert.equal(icon.attributes.SourceFile, '$(var.Icon)');
@@ -221,6 +279,13 @@ test('Installed apps shows the icon and the project page', () => {
     ]),
   );
   assert.equal(properties.ARPPRODUCTICON, icon.attributes.Id);
+  assert.equal(properties.ARPINSTALLLOCATION, undefined);
+  assert.deepEqual(only(pkg, 'SetProperty').attributes, {
+    Id: 'ARPINSTALLLOCATION',
+    Value: '[INSTALLFOLDER]',
+    After: 'CostFinalize',
+    Sequence: 'execute',
+  });
   assert.equal(
     properties.ARPURLINFOABOUT,
     'https://github.com/circle-platforms/circle',
@@ -475,3 +540,45 @@ test(
     }
   },
 );
+
+test('stageMsiInputs exposes deep source folders through short temp paths without deleting the source', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'circle-msi-stage-'));
+  const work = await mkdtemp(join(tmpdir(), 'circle-msi-work-'));
+  try {
+    const deep = join(
+      root,
+      'a'.repeat(40),
+      'b'.repeat(40),
+      'c'.repeat(40),
+      'Circle-win32-x64',
+    );
+    const nested = join(deep, 'resources', 'nested');
+    const icon = join(root, 'circle.ico');
+    await mkdir(nested, { recursive: true });
+    await writeFile(join(nested, 'payload.txt'), 'kept');
+    await writeFile(icon, 'ico-bytes');
+
+    const staged = await stageMsiInputs({
+      work,
+      app: deep,
+      icon,
+      name: msiName('1.2.3'),
+    });
+    assert.ok(staged.app.length < deep.length);
+    assert.equal(
+      await readFile(
+        join(staged.app, 'resources', 'nested', 'payload.txt'),
+        'utf8',
+      ),
+      'kept',
+    );
+    assert.equal(await readFile(staged.icon, 'utf8'), 'ico-bytes');
+    assert.equal(staged.output, join(work, msiName('1.2.3')));
+
+    await rm(work, { recursive: true, force: true });
+    assert.equal(await readFile(join(nested, 'payload.txt'), 'utf8'), 'kept');
+  } finally {
+    await rm(work, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
+});

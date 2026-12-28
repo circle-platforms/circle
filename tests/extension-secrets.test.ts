@@ -1,4 +1,4 @@
-import { scratch, cleanup } from './helpers.js';
+import { scratch, cleanup, isolatedRuntimeOptions } from './helpers.js';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -138,20 +138,22 @@ test('askSecret shows a masked card, hands the value only to the extension, and 
     { message: assistant('', [{ id: 'one', name: 'sign_in', args: {} }]) },
     { message: assistant('done') },
   ]);
-  const runtime = new AgentRuntime({
-    home,
-    workspace,
-    settings: trustFolder(defaultSettings(), workspace),
-    model,
-    secret: async (request) => {
-      presented.push(request);
-      assert.deepEqual(
-        listPending(home).map((item) => item.id),
-        [request.id],
-      );
-      await submitAnswer(home, request.id, VALUE);
-    },
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home,
+      workspace,
+      settings: trustFolder(defaultSettings(), workspace),
+      model,
+      secret: async (request) => {
+        presented.push(request);
+        assert.deepEqual(
+          listPending(home).map((item) => item.id),
+          [request.id],
+        );
+        await submitAnswer(home, request.id, VALUE);
+      },
+    }),
+  );
   cleanup(t, () => runtime.close());
   await runtime.harness.run('sign in to the lab');
   assert.equal(presented.length, 1);

@@ -13,6 +13,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { defaultSettings, saveCredentials } from '../src/settings.js';
 import { validateMessages } from '../src/session_graph.js';
 import type { Message } from '../src/types.js';
+import { isolatedRuntimeOptions } from './helpers.js';
 
 // A stand-in for Gemini's OpenAI-compatible route as Google documents it and as the
 // endpoint streams it: each call arrives whole in one delta without `index`, only the
@@ -155,15 +156,17 @@ test('a Gemini tool step keeps its thought signature, so the next request of the
   writeFileSync(join(root, 'one.txt'), 'first file');
   const settings = geminiSettings(base);
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   let stored: Message[];
   try {
     assert.equal((await runtime.harness.run('read one.txt')).answer, 'read it');
@@ -320,15 +323,17 @@ test('index-less parallel Gemini calls stay separate and only the signed call se
   writeFileSync(join(root, 'two.txt'), 'second file');
   const settings = geminiSettings(base);
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   try {
     assert.equal(
       (await runtime.harness.run('read both files')).answer,
@@ -414,15 +419,17 @@ test('a step Circle rewrites for privacy is not replayed with its thought, and s
   writeFileSync(join(root, 'one.txt'), 'first file');
   const settings = geminiSettings(base);
   saveCredentials({ api_key: 'test-key' }, home);
-  const runtime = new AgentRuntime({
-    workspace: root,
-    home,
-    userHome: root,
-    localContext: true,
-    headless: true,
-    model: new GatewayModel(settings, home),
-    settings,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: root,
+      home,
+      userHome: root,
+      localContext: true,
+      headless: true,
+      model: new GatewayModel(settings, home),
+      settings,
+    }),
+  );
   let stored: Message[];
   try {
     assert.equal(

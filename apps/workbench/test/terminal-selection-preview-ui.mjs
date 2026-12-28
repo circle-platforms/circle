@@ -5,6 +5,10 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { sel } from './helpers/design.mjs';
+
+const dialogBody = sel(DIALOG_PARTS.body);
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -69,20 +73,17 @@ try {
         await raw.locator('summary').click();
         // The selection is one part of the attachment dialog's body: where it came from stays with
         // its text at the note's own margin, and the dialog's gap between parts adds nothing to it
-        const spacing = await page
-          .locator('.ch-dialog-body')
-          .evaluate((body) => {
-            const caption = body.querySelector('.panel-note');
-            const text = body
-              .querySelector('.terminal-selection-text')
-              .closest('figure');
-            return {
-              parts: body.children.length,
-              between:
-                text.offsetTop - caption.offsetTop - caption.offsetHeight,
-              margin: Number.parseFloat(getComputedStyle(caption).marginBottom),
-            };
-          });
+        const spacing = await page.locator(dialogBody).evaluate((body) => {
+          const caption = body.querySelector('.panel-note');
+          const text = body
+            .querySelector('.terminal-selection-text')
+            .closest('figure');
+          return {
+            parts: body.children.length,
+            between: text.offsetTop - caption.offsetTop - caption.offsetHeight,
+            margin: Number.parseFloat(getComputedStyle(caption).marginBottom),
+          };
+        });
         assert.equal(spacing.parts, 1, JSON.stringify(spacing));
         assert.ok(
           Math.abs(spacing.between - spacing.margin) <= 1,
@@ -92,9 +93,7 @@ try {
           .locator('.terminal-selection-text')
           .evaluate((el) => (el.scrollTop = 0));
         // The picture starts where the dialog does: where the selection came from, over its text
-        await page
-          .locator('.ch-dialog-body')
-          .evaluate((el) => (el.scrollTop = 0));
+        await page.locator(dialogBody).evaluate((el) => (el.scrollTop = 0));
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.screenshot({
           path: `${output}/${language}-${theme}-${width}.png`,

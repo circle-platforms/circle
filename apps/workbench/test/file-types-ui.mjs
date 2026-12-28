@@ -3,6 +3,8 @@ import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { launchTestBrowser } from './helpers/browser.mjs';
+import { DRAWER_PARTS } from 'circle-design/components/drawer';
+import { sel } from './helpers/design.mjs';
 
 // A linked file opens by its type: a picture is drawn, never put in the text editor; a file
 // that is not text says so in the interface language, with the folder it is in a click away;
@@ -77,7 +79,7 @@ try {
       word('blob.bin is not a text file', 'blob.bin 不是文本文件'),
     );
     const text = await page
-      .locator('[data-drawer-mode="files"] .ch-drawer-file')
+      .locator(`[data-drawer-mode="files"] ${sel(DRAWER_PARTS.file)}`)
       .textContent();
     assert.doesNotMatch(text, /not valid for encoding|file not found|未找到/);
     await alert

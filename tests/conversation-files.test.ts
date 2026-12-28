@@ -15,7 +15,7 @@ import { newGoal, PAUSE_REASONS, pausedGoal } from '../src/session_goal.js';
 import { defaultSettings } from '../src/settings.js';
 import { ScriptedModel } from '../src/testing.js';
 import type { Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const FOLDERS = ['large_tool_results', 'conversation_history'];
 const signal = new AbortController().signal;
@@ -30,15 +30,17 @@ function setup(t: TestContext) {
     Array.from({ length: 8 }, () => ({ message: { ...summary } as Message })),
   );
   const open = (session?: string, run?: RunOptions) => {
-    const runtime = new AgentRuntime({
-      home,
-      workspace,
-      ...(session ? { session } : {}),
-      ...(run ? { run } : {}),
-      settings: defaultSettings(),
-      model,
-      headless: true,
-    });
+    const runtime = new AgentRuntime(
+      isolatedRuntimeOptions(t, {
+        home,
+        workspace,
+        ...(session ? { session } : {}),
+        ...(run ? { run } : {}),
+        settings: defaultSettings(),
+        model,
+        headless: true,
+      }),
+    );
     cleanup(t, () => runtime.close());
     return runtime;
   };

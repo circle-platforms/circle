@@ -15,7 +15,7 @@ import {
   readSearchableFile,
 } from '../src/grep_tool.js';
 import { MAX_LINE_CHARS } from '../src/file_read.js';
-import { cleanup, scratch } from './helpers.js';
+import { cleanup, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 function project(t: { after(fn: () => void): void }): string {
   const root = realpathSync(scratch(t));
@@ -485,13 +485,15 @@ test('task requires subagent_type, and a call without it starts nothing', async 
     },
     { message: { id: 'end', role: 'assistant', content: 'done' } },
   ]);
-  const runtime = new AgentRuntime({
-    home: root,
-    workspace: root,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      home: root,
+      workspace: root,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+    }),
+  );
   cleanup(t, () => runtime.close());
   const task = runtime.harness.tools.find((tool) => tool.name === 'task')!;
   assert.deepEqual((task.parameters as { required: string[] }).required, [

@@ -5,6 +5,10 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { CODE_PARTS } from 'circle-design/components/code-block';
+import { sel } from './helpers/design.mjs';
+
+const codeLine = sel(CODE_PARTS.line);
 const server = await createServer({
   root: fileURLToPath(new URL('..', import.meta.url)),
   server: { host: '127.0.0.1', port: 0 },
@@ -48,13 +52,16 @@ try {
         assert.equal(await pre.locator('img,a,script').count(), 0);
         // A log's lines keep their own breaks and scroll sideways: each line of the design
         // library's code block keeps its white space.
-        const geometry = await pre.evaluate((n) => ({
-          width: n.clientWidth,
-          full: n.scrollWidth,
-          whiteSpace: getComputedStyle(n.querySelector('.ch-code-line') ?? n)
-            .whiteSpace,
-          scrolling: getComputedStyle(n).overflowX,
-        }));
+        const geometry = await pre.evaluate(
+          (n, lineSel) => ({
+            width: n.clientWidth,
+            full: n.scrollWidth,
+            whiteSpace: getComputedStyle(n.querySelector(lineSel) ?? n)
+              .whiteSpace,
+            scrolling: getComputedStyle(n).overflowX,
+          }),
+          codeLine,
+        );
         assert.equal(geometry.whiteSpace, 'pre');
         assert(geometry.full > geometry.width);
         assert.equal(

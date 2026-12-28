@@ -5,7 +5,7 @@ import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, follow, scratch } from './helpers.js';
+import { cleanup, follow, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 const REVIEW = 'data-source="circle-goal-review"';
 const reply = (content: string, input = 2, cached = 0) => ({
@@ -29,15 +29,17 @@ function scripted(
   over: Partial<GatewayModel> = {},
 ) {
   const model = Object.assign(new ScriptedModel(replies), over);
-  const runtime = new AgentRuntime({
-    model,
-    home: scratch(t),
-    workspace: scratch(t),
-    settings: defaultSettings(),
-    headless: true,
-    localContext: false,
-    bundledExtensions: false,
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      model,
+      home: scratch(t),
+      workspace: scratch(t),
+      settings: defaultSettings(),
+      headless: true,
+      localContext: false,
+      bundledExtensions: false,
+    }),
+  );
   cleanup(t, () => runtime.close());
   return {
     runtime,

@@ -9,7 +9,7 @@ import { ScriptedModel } from '../src/testing.js';
 import { Watch } from '../src/watch.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage } from '../src/types.js';
-import { cleanup, follow, scratch } from './helpers.js';
+import { cleanup, follow, scratch, isolatedRuntimeOptions } from './helpers.js';
 
 type Replies = ConstructorParameters<typeof ScriptedModel>[0];
 const reply = (content: string, tokens = 2) => ({
@@ -22,14 +22,16 @@ const verdict = (status: string, reason: string) =>
 function printer(t: TestContext, home = scratch(t), session?: string) {
   const script: NonNullable<Replies> = [];
   const model = new ScriptedModel(script);
-  const runtime = new AgentRuntime({
-    workspace: home,
-    home,
-    settings: defaultSettings(),
-    model,
-    headless: true,
-    ...(session ? { session } : {}),
-  });
+  const runtime = new AgentRuntime(
+    isolatedRuntimeOptions(t, {
+      workspace: home,
+      home,
+      settings: defaultSettings(),
+      model,
+      headless: true,
+      ...(session ? { session } : {}),
+    }),
+  );
   cleanup(t, () => runtime.close());
   return {
     runtime,

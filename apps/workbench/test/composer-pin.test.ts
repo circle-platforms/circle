@@ -11,6 +11,14 @@ import {
   workbenchCleanup,
   workbenchServer,
 } from './helpers/workbench-server.ts';
+import {
+  wbClass,
+  wbComposeClass,
+} from 'circle-design/components/workbench-shell';
+import { sel } from './helpers/design.mjs';
+
+const wbSel = sel(wbClass());
+const homeCompose = sel(wbComposeClass({ home: true }));
 
 const browserOptions = testBrowserOptions(chromium.executablePath());
 
@@ -61,10 +69,13 @@ test(
           box.y + box.height <= 521,
           `composer bottom ${box.y + box.height}`,
         );
-        const shifted = await page.evaluate(() => ({
-          scroll: document.scrollingElement?.scrollTop ?? 0,
-          top: document.querySelector('.ch-wb')?.getBoundingClientRect().top,
-        }));
+        const shifted = await page.evaluate(
+          (rootSel) => ({
+            scroll: document.scrollingElement?.scrollTop ?? 0,
+            top: document.querySelector(rootSel)?.getBoundingClientRect().top,
+          }),
+          wbSel,
+        );
         assert.equal(shifted.scroll, 0);
         assert.ok(
           shifted.top !== undefined && shifted.top >= -1 && shifted.top <= 1,
@@ -84,8 +95,8 @@ test(
           .locator('nav.sidebar-primary')
           .getByRole('button', { name: 'new session', exact: true })
           .click();
-        await page.locator('.ch-wb-compose--home').waitFor();
-        await inside('.ch-wb-compose--home');
+        await page.locator(homeCompose).waitFor();
+        await inside(homeCompose);
       }
       const rows = await page.locator('.session-link').count();
       assert.ok(rows >= 6, `expected several sessions, saw ${rows}`);

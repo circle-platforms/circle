@@ -12,6 +12,10 @@ import {
   openTerminalMode,
 } from './helpers/terminal-mode.mjs';
 import { journeyNodeCommand } from '../../desktop/test/helpers/native-journey-platform.mjs';
+import { TERM_PARTS } from 'circle-design/components/terminal';
+import { sel } from './helpers/design.mjs';
+
+const termScreen = sel(TERM_PARTS.screen);
 const root = await mkdtemp(join(tmpdir(), 'circle-terminal-fit-'));
 const workspace = join(root, 'workspace');
 await mkdir(workspace);
@@ -188,7 +192,7 @@ try {
           await page.evaluate(() => new Promise(requestAnimationFrame));
           if (frame % 10 === 0) {
             const geometry = await page.evaluate(
-              ({ id, mode }) => {
+              ({ id, mode, termScreen }) => {
                 // The drawer, its terminal mode, and the terminal inside it.
                 const drawer = {
                   '.work-drawer': '.work-drawer',
@@ -199,7 +203,7 @@ try {
                 const screen = document.getElementById('terminal-' + id);
                 const selectors = [
                   ...Object.keys(drawer),
-                  '.ch-term-screen',
+                  termScreen,
                   '.xterm',
                   '.xterm-screen',
                 ];
@@ -207,7 +211,7 @@ try {
                   selectors.map((selector) => {
                     const node = drawer[selector]
                         ? document.querySelector(drawer[selector])
-                        : selector === '.ch-term-screen'
+                        : selector === termScreen
                           ? screen
                           : screen.querySelector(selector),
                       r = node.getBoundingClientRect();
@@ -238,7 +242,7 @@ try {
                 };
                 return { viewport: innerHeight, bounds };
               },
-              { id, mode: TERMINAL_MODE },
+              { id, mode: TERMINAL_MODE, termScreen },
             );
             const terminal = (await manager.list('session1')).find(
               (item) => item.id === id,
@@ -293,15 +297,13 @@ try {
           'the complete terminal canvas must fit inside the screen inset',
         );
         assert.ok(
-          last.bounds['.xterm'].bottom <=
-            last.bounds['.ch-term-screen'].bottom + 1 &&
-            last.bounds['.xterm'].right <=
-              last.bounds['.ch-term-screen'].right + 1,
+          last.bounds['.xterm'].bottom <= last.bounds[termScreen].bottom + 1 &&
+            last.bounds['.xterm'].right <= last.bounds[termScreen].right + 1,
           'xterm, its inset included, must fit its screen',
         );
         assert.ok(
           last.bounds['.xterm-screen'].height <=
-            last.bounds['.ch-term-screen'].height + 1,
+            last.bounds[termScreen].height + 1,
           'real xterm CSS screen must fit its visible parent',
         );
         assert.ok(

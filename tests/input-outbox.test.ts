@@ -12,7 +12,12 @@ import { ScriptedModel } from '../src/testing.js';
 import { makeAttachment } from '../src/media.js';
 import { defaultSettings } from '../src/settings.js';
 import { emptyUsage, type Message } from '../src/types.js';
-import { cleanup, scratch } from './helpers.js';
+import {
+  cleanup,
+  instructionCeilingFor,
+  isolatedRuntimeOptions,
+  scratch,
+} from './helpers.js';
 const answer = (content = 'done'): Message => ({
   id: randomUUID(),
   role: 'assistant',
@@ -40,6 +45,7 @@ function runtime(
   return new AgentRuntime({
     home,
     userHome: home,
+    instructionCeiling: instructionCeilingFor(workspace),
     workspace,
     model,
     sessionId,
@@ -402,7 +408,7 @@ test('SIGKILL retains acknowledged input bytes and recovers to a list without ex
     join(process.cwd(), 'src/settings.ts'),
   ).href;
   const testingUrl = pathToFileURL(join(process.cwd(), 'src/testing.ts')).href;
-  const script = `import {AgentRuntime} from ${JSON.stringify(runtimeUrl)};import {defaultSettings} from ${JSON.stringify(settingsUrl)};import {ScriptedModel} from ${JSON.stringify(testingUrl)};const r=new AgentRuntime({home:${JSON.stringify(home)},userHome:${JSON.stringify(home)},workspace:${JSON.stringify(workspace)},settings:defaultSettings(),model:new ScriptedModel(),headless:true,bundledExtensions:false,screenshot:false});r.harness.queue('acknowledged before crash');process.send({sessionId:r.session.id,id:r.store.inputs.list(r.session.id)[0].id});setInterval(()=>{},1000);`;
+  const script = `import {AgentRuntime} from ${JSON.stringify(runtimeUrl)};import {defaultSettings} from ${JSON.stringify(settingsUrl)};import {ScriptedModel} from ${JSON.stringify(testingUrl)};const r=new AgentRuntime({home:${JSON.stringify(home)},userHome:${JSON.stringify(home)},instructionCeiling:${JSON.stringify(instructionCeilingFor(workspace))},workspace:${JSON.stringify(workspace)},settings:defaultSettings(),model:new ScriptedModel(),headless:true,bundledExtensions:false,screenshot:false});r.harness.queue('acknowledged before crash');process.send({sessionId:r.session.id,id:r.store.inputs.list(r.session.id)[0].id});setInterval(()=>{},1000);`;
   const child = spawn(
     process.execPath,
     ['--import', 'tsx', '--input-type=module', '-e', script],
