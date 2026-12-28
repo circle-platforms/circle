@@ -2,13 +2,23 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
-## Unreleased
+## 1.29.0 - 2026-12-28
+
+### Added
+- **Formulas in replies are set.** The desktop application draws TeX, and the terminal writes it in Unicode, or as it stood where Unicode has no form for it. Amounts of money, variables and code are left alone.
+- **The code font can be chosen** under settings › appearance: IBM Plex Mono, the system's, JetBrains Mono, Geist Mono or Source Code Pro, for code blocks, terminals, diffs and the editor of the desktop application.
+- **Circle for Windows has a shortcut on the desktop and a folder in the Start menu**, and its icon is sharp at every size.
 
 ### Changed
+- **Headings in replies are closer to the size of the text.** One of the first level was twice as large.
+- **Accessibility support is one switch** under settings › appearance, in the place of `terminal screen reader`. Until you set it, it follows what the system reports.
 - **Commands may name a certificate or key in a folder of the run's own.** `openssl req … -keyout key.pem -out cert.pem` was refused everywhere for the names alone, and a script for a TLS server could not be tried. The refusal says now where that folder is; it is made empty, only you can read it, and it goes when the run ends. Everywhere else, `/tmp` included, these names stay refused, and so does every other credential name. macOS and Linux only. See [Credential files](docs/security.md#credential-files).
 
 ### Fixed
 - **A subagent whose response is cut at the output limit goes on.** The cut ended it, and a file it was writing at that moment was lost with its work so far. It is told now that the response was cut, and goes on in its own conversation; the fourth cut response in a row still ends it. In a conversation of yours nothing changes: you send a message to go on.
+- **`<br>`, `<kbd>`, `<sub>`, `<sup>` and footnotes in replies are read.** A line of dashes under a paragraph no longer makes a heading of it, a task in a list has one mark, and the page of a skill no longer shows its front matter as a heading.
+- **Turning the Hub extension on or off comes to an end.** The window stayed at `enabling extension`, and the extension could not be turned off right after a start.
+- **On Windows a workflow can be resumed right after it was stopped**, and an upgrade puts the new files in place before it removes the old ones.
 - **The desktop application checks a file of the workspace again once it is open**, before it reads it: a folder that is changed for a link at that moment gives nothing from outside.
 
 ## 1.28.2 - 2026-12-28
