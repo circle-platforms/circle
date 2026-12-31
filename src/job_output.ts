@@ -1,4 +1,10 @@
-import { appendFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import {
+  appendFileSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+} from 'node:fs';
 import { readFile, readdir, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mayStillRun, processExists } from './process_alive.js';
@@ -16,6 +22,7 @@ export const KEY_FOLDER = 'keys';
 /** In a run's folder: `<n> <conversation>` for each command. */
 const OWNERS = 'owners';
 const DAY = 86_400_000;
+const RETENTION = 7 * DAY;
 const WHOLE = { recursive: true, force: true };
 
 /** The runs that are open in this process, each with the names of the files it still needs. */
@@ -41,16 +48,44 @@ export function outputFile(
   return join(folder, `run-${n}.log`);
 }
 
-/** The folders that runs left whose process is gone, a day after each began. */
+function latestEnded(folder: string, fallback: number): number {
+  let files: string[];
+  try {
+    files = readdirSync(folder);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    // Unreadable folder: never delete what cannot be proven old enough.
+    return Infinity;
+  }
+  let latest: number | undefined;
+  for (const file of files) {
+    if (!/^run-\d+(?:\.stderr)?\.log$/.test(file)) continue;
+    try {
+      const mtime = statSync(join(folder, file)).mtimeMs;
+      latest = latest === undefined ? mtime : Math.max(latest, mtime);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return Infinity;
+    }
+  }
+  return latest ?? fallback;
+}
+
+/** The folders that runs left whose process is gone, 7 days after their last command ended. */
 export function endedRuns(dataFolder: string): string[] {
+  const seen = new Map<string, { name: string; pid: number; began: number }>();
+  for (const parent of [OUTPUT_FOLDER, SCRATCH_FOLDER, KEY_FOLDER])
+    for (const run of runsIn(join(dataFolder, parent)))
+      if (!seen.has(run.name)) seen.set(run.name, run);
+  const eligible = new Set<string>();
+  for (const { name, pid, began } of seen.values()) {
+    if (openRuns.has(name) || processExists(pid)) continue;
+    const ended = latestEnded(join(dataFolder, OUTPUT_FOLDER, name), began);
+    if (Date.now() - ended > RETENTION) eligible.add(name);
+  }
   return [OUTPUT_FOLDER, SCRATCH_FOLDER, KEY_FOLDER].flatMap((parent) =>
     runsIn(join(dataFolder, parent))
-      .filter(
-        ({ name, pid, began }) =>
-          Date.now() - began > DAY &&
-          !openRuns.has(name) &&
-          !processExists(pid),
-      )
+      .filter(({ name }) => eligible.has(name))
       .map(({ name }) => join(dataFolder, parent, name)),
   );
 }
@@ -93,7 +128,7 @@ export async function discardOutput(
         continue;
       let left = false;
       for (const file of await readdir(folder)) {
-        const n = /^run-(\d+)\.log$/.exec(file)?.[1];
+        const n = /^run-(\d+)(?:\.stderr)?\.log$/.exec(file)?.[1];
         if (!n) continue;
         const path = join(folder, file);
         try {
@@ -122,8 +157,8 @@ export async function discardOutput(
 
 /**
  * Removes the output of deleted conversations, from every project since one can move. No run
- * works for them any more. What cannot be removed goes with the rest of its run, a day after
- * that began.
+ * works for them any more. What cannot be removed goes with the rest of its run, 7 days after
+ * its last command ended.
  */
 export async function discardOutputOf(
   conversations: readonly string[],

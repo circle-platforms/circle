@@ -87,10 +87,10 @@ const digest = (value: string) =>
   createHash('sha256').update(value).digest('hex');
 function fingerprint(operation: OperationIdentity): string {
   if (
-    !/^[A-Za-z0-9:_-]{1,200}$/.test(operation.id) ||
-    !/^[A-Za-z0-9:_-]{1,200}$/.test(operation.sessionId) ||
-    !/^[a-z][a-z0-9_-]{0,63}$/i.test(operation.service) ||
-    !/^[a-z][a-z0-9_-]{0,63}$/i.test(operation.method) ||
+    !/^[A-Za-z0-9:_-]+$/.test(operation.id) ||
+    !/^[A-Za-z0-9:_-]+$/.test(operation.sessionId) ||
+    !/^[a-z][a-z0-9_-]*$/i.test(operation.service) ||
+    !/^[a-z][a-z0-9_-]*$/i.test(operation.method) ||
     !/^[a-f0-9]{64}$/.test(operation.paramsHash)
   )
     throw Error('valid operation identity and parameter SHA256 are required');
@@ -455,7 +455,6 @@ export class OperationLedger {
     if (
       !Number.isInteger(limit) ||
       limit < 1 ||
-      limit > 500 ||
       (options.before !== undefined &&
         (!Number.isSafeInteger(options.before) || options.before < 1))
     )
@@ -463,7 +462,7 @@ export class OperationLedger {
     const filters: string[] = [],
       values: (string | number)[] = [];
     if (options.sessionId !== undefined) {
-      if (!/^[A-Za-z0-9:_-]{1,200}$/.test(options.sessionId))
+      if (!/^[A-Za-z0-9:_-]+$/.test(options.sessionId))
         throw Error('valid session id is required');
       filters.push('session_id=?');
       values.push(options.sessionId);
@@ -515,11 +514,7 @@ export class OperationLedger {
   /** Acknowledgement never repeats the original effect or authorizes a new one. */
   acknowledgeUnknown(id: string, input: { note: string }): OperationMetadata {
     if (this.closed || this.closing) throw Error('operation ledger is closed');
-    if (
-      typeof input.note !== 'string' ||
-      !input.note.trim() ||
-      input.note.length > 4096
-    )
+    if (typeof input.note !== 'string' || !input.note.trim())
       throw Error('a non-empty review note is required');
     const row = this.db
       .prepare('SELECT state FROM operations WHERE id=?')

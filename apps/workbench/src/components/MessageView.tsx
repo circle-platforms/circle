@@ -9,6 +9,7 @@ import {
   describeFailureCause,
   formatRuntimeNotice,
 } from '../model/runtime-notice';
+import { pickIndexedLine } from '../model/indexed-line';
 import { FailureRow } from './FailureRow';
 import { CompactionOutcome } from '../features/CompactionStatus';
 import { Brain, ChevronRight } from 'lucide-react';
@@ -16,7 +17,7 @@ import type { Message } from '../model/types';
 import { elapsedText } from '../model/elapsed';
 import { formatBusyElapsed } from '../model/format';
 import { fullTime, shownTime } from '../model/time';
-import { Button, CopyButton, FileChip } from './common';
+import { Button, CopyButton, FileChip, TechDetails } from './common';
 import {
   cleanThinking,
   thinkingHasBody,
@@ -207,7 +208,7 @@ export const MessageView = memo(function MessageView({
           </footer>
         )}
         {message.text && (
-          <CopyButton text={message.text} label={t('copy message')} />
+          <CopyButton text={message.text} label={t('copy message')} xs />
         )}
         {footer}
       </div>
@@ -249,11 +250,25 @@ export function RuntimeNotice({
   /** The turn was asked to go on and has not started yet. */
   continuing?: boolean;
 }) {
+  const line = pickIndexedLine(message.resultLine, message.resultLineZh);
+  const failed = message.id.startsWith('failure-') || message.completionFailure;
+  if (line && (!failed || message.compaction))
+    return (
+      <TechDetails summary={line}>
+        <RuntimeNotice
+          message={{
+            ...message,
+            resultLine: undefined,
+            resultLineZh: undefined,
+          }}
+        />
+      </TechDetails>
+    );
   // A compaction's outcome sits on the line where it ran
   if (message.compaction && message.compaction.status !== 'running')
     return <CompactionOutcome state={message.compaction} text={message.text} />;
   // A failed turn, as it happened or as restored from the history, is one failure line
-  if (!message.id.startsWith('failure-') && !message.completionFailure)
+  if (!failed)
     return (
       <div
         className={`${message.planCompleted === undefined ? STREAM_PARTS.note : PLAN_PARTS.done} transcript-notice`}
@@ -281,10 +296,14 @@ export function RuntimeNotice({
   return (
     <FailureRow
       label={t('action failed')}
-      cause={guidance ? `✖ ${guidance.headline}` : rawCause}
-      detail={detail}
+      cause={line ?? (guidance ? `✖ ${guidance.headline}` : rawCause)}
+      detail={
+        line
+          ? [message.text, guidance?.note].filter(Boolean).join('\n')
+          : detail
+      }
       copy={message.text}
-      note={guidance?.note}
+      note={line ? undefined : guidance?.note}
       actions={
         (onContinue || connection) && (
           <>

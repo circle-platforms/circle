@@ -240,7 +240,7 @@ export async function toolCacheMismatch(destination, expected) {
       .map((path) => `+${path}`),
   ];
   if (!changed.length) return '';
-  return `files differ: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}`;
+  return `files differ: ${changed.join(', ')}`;
 }
 export async function prepareDeveloperTools(
   dist,

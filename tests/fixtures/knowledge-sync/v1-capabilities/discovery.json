@@ -8,7 +8,15 @@
         "base_url": "https://192.0.2.10/api/sync/v1",
         "capabilities": [
           "error-detail",
+          "first-sync-notice",
           "purge-confirmation"
+        ],
+        "object_kinds": [
+          "bytes",
+          "deletion",
+          "inventory_page",
+          "pack_manifest",
+          "snapshot"
         ]
       }
     ]
@@ -24,23 +32,6 @@
     "base_url": "https://192.0.2.10/local-tools"
   },
   "mcp": {
-    "endpoint": "https://192.0.2.10/mcp",
-    "capabilities": {
-      "entry-share": {
-        "tool": "upload_file",
-        "argument": "share_entry"
-      },
-      "memory-share": {
-        "tool": "upload_file",
-        "argument": "memory_share"
-      },
-      "team-memory-read": {
-        "tool": "get_nodes",
-        "argument": "memory",
-        "fixed": {
-          "scope": "team"
-        }
-      }
-    }
+    "endpoint": "https://192.0.2.10/mcp"
   }
 }

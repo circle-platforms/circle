@@ -10,21 +10,14 @@ export function planTail(todos: Todo[]): string {
   );
   const first = items.findIndex((todo) => todo.status !== 'completed');
   if (first < 0) return '';
-  const start =
-    items.length > 15 ? Math.max(0, Math.min(first - 2, items.length - 15)) : 0;
-  const window = items.slice(start, start + 15);
   const markers = { completed: '[x]', in_progress: '[>]', pending: '[ ]' };
   return [
     '<system-reminder data-source="circle-plan">',
     'This is a Circle automatically added reminder, not a user message. This is your current write_todos plan; privately update each step with write_todos when you finish it. Do not reply to this reminder.',
-    ...(start ? [`… ${start} earlier steps`] : []),
-    ...window.map((todo) => {
+    ...items.map((todo) => {
       const content = todo.content.replace(/\s+/gu, ' ').trim();
-      return `${markers[todo.status]} ${Array.from(content).length > 96 ? Array.from(content).slice(0, 95).join('') + '…' : content}`;
+      return `${markers[todo.status]} ${content}`;
     }),
-    ...(start + window.length < items.length
-      ? [`… ${items.length - start - window.length} later steps`]
-      : []),
     '</system-reminder>',
   ].join('\n');
 }

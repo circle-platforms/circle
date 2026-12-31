@@ -51,6 +51,8 @@ export interface Replay {
 class StepFailed extends Error {}
 // How often a step looks again for its element or text
 const POLL = 400;
+// Node.js timers cap a single delay at a signed 32-bit integer (2^31 - 1 ms, ~24.85 days).
+const MAX_TIMER_MS = 2_147_483_647;
 // An action that may go once the page has settled: tried again until the step's timeout
 const AGAIN =
   /covered by|ref is stale|is hidden|outside the viewport|is disabled|could not be focused|focus changed/;
@@ -118,9 +120,12 @@ export async function replay(replay: Replay): Promise<string> {
   const snapshotOf = (text: string) =>
     resultSections(text).get('Snapshot') ?? '';
   const pause = async (deadline: number) =>
-    delay(Math.max(0, Math.min(POLL, deadline - Date.now())), undefined, {
-      signal,
-    });
+    // POLL (400 ms) is below Node.js MAX_TIMER_MS.
+    delay(
+      Math.max(0, Math.min(POLL, MAX_TIMER_MS, deadline - Date.now())),
+      undefined,
+      { signal },
+    );
   // The element a step acts on, looked for until it shows or the step's time is up
   const locate = async (
     pick: (elements: SnapshotElement[]) => SnapshotElement | undefined,
@@ -347,7 +352,17 @@ export async function replay(replay: Replay): Promise<string> {
       }
     }
     if ('wait' in step) {
-      await delay(step.wait * 1000, undefined, { signal });
+      let remaining = step.wait * 1000;
+      // JS IEEE-754 safe integer precision cap on milliseconds (~285,616 years): larger waits cannot decrement cleanly by MAX_TIMER_MS.
+      if (!Number.isFinite(remaining) || remaining > Number.MAX_SAFE_INTEGER)
+        throw new StepFailed(
+          'wait in milliseconds exceeds Number.MAX_SAFE_INTEGER',
+        );
+      while (remaining > 0) {
+        const chunk = Math.min(remaining, MAX_TIMER_MS);
+        await delay(chunk, undefined, { signal });
+        remaining -= chunk;
+      }
       return `Waited ${step.wait} s.`;
     }
     throw new StepFailed(`a ${stepAction(step)} step cannot be done here`);

@@ -22,10 +22,10 @@ import {
   type PurgeConfirmation,
 } from './sync-http.js';
 import type { ModeImpact, SyncCondition } from './sync-types.js';
-import { TeamMemoryUnsupported, type MemoryReader } from './session-memory.js';
 import {
   discoverServer,
   mcpOperation,
+  syncedItemKinds,
   type ServerDiscovery,
 } from '../server_resolution.js';
 import { tlsAwareFetch } from '../tls_trust.js';
@@ -124,6 +124,8 @@ export interface KnowledgeConnectionStatus {
   confirmation?: PurgeConfirmation | null;
   discovery?: ServerDiscovery['source'] | null;
   syncing?: boolean;
+  syncedKinds?: readonly string[];
+  mcpCapabilities?: readonly string[];
 }
 export class KnowledgeConnection {
   private client?: KnowledgeSync;
@@ -142,6 +144,7 @@ export class KnowledgeConnection {
     private readonly onDiscovery?: (discovery: ServerDiscovery) => void,
   ) {}
   status(): KnowledgeConnectionStatus {
+    const discovered = this.http?.discovery;
     return {
       ...(this.client?.status ?? {
         condition: this.unavailable,
@@ -152,8 +155,12 @@ export class KnowledgeConnection {
         confirmation: null,
       }),
       server: this.settings().knowledge_sync.server,
-      discovery: this.http?.discovery?.source ?? null,
+      discovery: discovered?.source ?? null,
       syncing: this.client?.busy ?? false,
+      ...(discovered ? { syncedKinds: syncedItemKinds(discovered) } : {}),
+      ...(discovered
+        ? { mcpCapabilities: Object.freeze(Object.keys(discovered.mcp).sort()) }
+        : {}),
     };
   }
   async discovery(signal: AbortSignal): Promise<ServerDiscovery> {
@@ -245,7 +252,10 @@ export class KnowledgeConnection {
     this.selected = { name, port };
     this.http = mcpSyncHttp(
       { ...port, assertActive: assertCurrent },
-      this.onDiscovery,
+      (discovery) => {
+        this.onDiscovery?.(discovery);
+        this.changed();
+      },
       this.home,
     );
     this.client = new KnowledgeSync(this.home, this.http, {
@@ -373,33 +383,6 @@ export class KnowledgeConnection {
     );
     if (!call) return null;
     return this.callForPerson(call.tool, call.args, signal, write);
-  }
-  reader(): MemoryReader | undefined {
-    const saved = this.settings().knowledge_sync;
-    if (!saved.server) return undefined;
-    const read: MemoryReader = async (members, signal) => {
-      if (!this.client || !this.http) throw new McpLoginRequired();
-      const call = mcpOperation(
-        await this.http.resolve(signal),
-        'team-memory-read',
-        members,
-      );
-      if (!call) throw new TeamMemoryUnsupported();
-      const port = this.port(saved.server);
-      if (port.binding !== saved.binding) throw new McpLoginRequired();
-      const result = await this.mcp.readOnly(
-        saved.server,
-        call.tool,
-        call.args,
-        signal,
-      );
-      port.assertActive();
-      if (!this.client) throw new McpLoginRequired();
-      return result;
-    };
-    read.inspectText = (text) =>
-      this.mcp.assertNoCredentials(saved.server, text);
-    return read;
   }
   checkAuthorization(): void {
     if (!this.selected || !this.client) return;

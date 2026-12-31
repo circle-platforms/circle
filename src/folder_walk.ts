@@ -1,32 +1,12 @@
-import { readdir, type Dirent } from 'node:fs';
 import { setImmediate as turn } from 'node:timers/promises';
-import { glob } from 'glob';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 
-/** How far a search goes through folders: names that it reads, and time. */
-export interface WalkLimits {
-  entries: number;
-  ms: number;
-}
-/**
- * Ordinary projects stay far below both: the sources of Linux are some 100,000 names. A home folder
- * can hold tens of millions, and their names alone do not fit into memory.
- */
-export const WALK_LIMITS: WalkLimits = { entries: 200_000, ms: 60_000 };
-
-/** The time of one search, and its turns: other work goes on while it reads. */
+/** Lets other work run now and then while scanning files, and throws once stopped. */
 export class SearchClock {
-  private readonly until: number;
   private last = performance.now();
-  constructor(
-    readonly limits: WalkLimits,
-    private readonly signal: AbortSignal,
-  ) {
-    this.until = performance.now() + limits.ms;
-  }
-  get over(): boolean {
-    return performance.now() >= this.until;
-  }
-  /** Between two files: lets other work run now and then, and throws once the search is stopped. */
+  constructor(private readonly signal: AbortSignal) {}
+  /** Between two files: yields to the event loop every 20 ms, and throws once stopped. */
   async pause(): Promise<void> {
     this.signal.throwIfAborted();
     if (performance.now() - this.last < 20) return;
@@ -36,57 +16,85 @@ export class SearchClock {
   }
 }
 
+function walkWorkerPath(): string {
+  const base =
+    typeof __filename === 'string'
+      ? pathToFileURL(__filename).href
+      : import.meta.url;
+  const resolved = fileURLToPath(new URL('./folder_walk_worker.mjs', base));
+  return resolved.replace(/([\\/])app\.asar([\\/])/, '$1app.asar.unpacked$2');
+}
+
+type WorkerMessage =
+  | { ok: true; files: string[] }
+  | {
+      ok: false;
+      error: {
+        name?: string;
+        message?: string;
+        code?: unknown;
+        stack?: string;
+      };
+    };
+
 /**
- * The files under a folder that match a pattern, `.git` and `node_modules` left out. `stopped`
- * says that there is more in the folder than the limits let it go through.
+ * The files under a folder that match a pattern, `.git` and `node_modules` left out.
+ * Runs the directory walk and sort in a worker thread so concurrent scans do not block
+ * the main event loop.
  */
-export async function filesUnder(
+export function filesUnder(
   pattern: string,
   cwd: string,
-  clock: SearchClock,
   signal: AbortSignal,
   posix = false,
 ): Promise<{ files: string[]; stopped: boolean }> {
-  let left = clock.limits.entries;
-  let stopped = false;
-  const counted = (
-    path: string,
-    options: { withFileTypes: true },
-    done: (error: NodeJS.ErrnoException | null, entries?: Dirent[]) => void,
-  ): void => {
-    if (left <= 0 || clock.over || signal.aborted) {
-      stopped = true;
-      done(null, []);
-      return;
-    }
-    readdir(path, options, (error, entries) => {
-      if (error) return done(error);
-      if (entries.length > left) {
-        stopped = true;
-        entries.length = Math.max(0, left);
-      }
-      left -= entries.length;
-      done(null, entries);
-    });
-  };
-  const files = await glob(pattern, {
-    cwd,
-    nodir: true,
-    dot: true,
-    ignore: ['**/.git/**', '**/node_modules/**'],
-    follow: false,
-    ...(posix ? { posix } : {}),
-    fs: { readdir: counted as typeof readdir },
-  });
   signal.throwIfAborted();
-  return { files: files.sort(), stopped };
-}
-/** What a search says when it did not go through everything. */
-export function partNote(clock: SearchClock): string {
-  const { entries, ms } = clock.limits;
-  return (
-    `Note: only a part was searched. A search ends after ${entries.toLocaleString('en-US')} files and folders ` +
-    `or ${ms / 1000} seconds, and this one came to that. What is above is valid but incomplete: ` +
-    'give a more specific path to search the rest.'
-  );
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(walkWorkerPath(), {
+      workerData: { pattern, cwd, posix },
+      execArgv: [],
+    });
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void worker.terminate();
+      reject(signal.reason);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    worker.once('message', (msg: WorkerMessage) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void worker.terminate();
+      if (msg.ok) {
+        resolve({ files: msg.files, stopped: false });
+      } else {
+        const err = new Error(
+          msg.error.message ?? 'folder walk failed',
+        ) as NodeJS.ErrnoException;
+        if (msg.error.name) err.name = msg.error.name;
+        if (typeof msg.error.code === 'string') err.code = msg.error.code;
+        if (msg.error.stack) err.stack = msg.error.stack;
+        reject(err);
+      }
+    });
+    worker.once('error', (error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void worker.terminate();
+      reject(error);
+    });
+    worker.once('exit', (code) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`folder walk worker exited unexpectedly (${code})`));
+    });
+  });
 }

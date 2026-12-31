@@ -237,8 +237,3 @@ export async function prepareMemberSecrets(
   const key = readMemberSecretKey(home);
   return key ? encodeMemberSecretKey(key) : undefined;
 }
-
-/** Forgets what this process did for this home, so that the next call makes the copies match again. */
-export function forgetMemberSecretSyncs(): void {
-  states.clear();
-}

@@ -142,15 +142,17 @@ export function browserPage(command: string, args: Record<string, any>) {
    */
   const captureState = (record = false) => {
     const boxes = new Map<Element, Box>();
-    const roots = (root: Document | ShadowRoot, depth = 0) => {
-      if (depth > 20) return;
+    const visited = new WeakSet<Document | ShadowRoot>();
+    const roots = (root: Document | ShadowRoot) => {
+      if (visited.has(root)) return;
+      visited.add(root);
       const view =
         root.nodeType === Node.DOCUMENT_NODE
           ? (root as Document).defaultView
           : (root as ShadowRoot).host.ownerDocument.defaultView;
-      for (const el of Array.from(root.querySelectorAll('*')).slice(0, 15000)) {
+      for (const el of Array.from(root.querySelectorAll('*'))) {
         if (el.hasAttribute('data-circle-browser-overlay')) continue;
-        if (record && view && boxes.size < 20000) {
+        if (record && view) {
           const rect = el.getBoundingClientRect();
           if (
             rect.right > 0 &&
@@ -188,7 +190,7 @@ export function browserPage(command: string, args: Record<string, any>) {
             );
           state.revision++;
         }
-        roots(child, depth + 1);
+        roots(child);
       }
     };
     roots(document);
@@ -213,8 +215,10 @@ export function browserPage(command: string, args: Record<string, any>) {
   // Settled: no change for a moment and no animation that ends on its own still running
   if (command === 'settled') {
     observe(state.observer!.takeRecords());
-    const running = (doc: Document, depth = 0): boolean => {
-      if (depth > 5) return false;
+    const seenDocs = new WeakSet<Document>();
+    const running = (doc: Document): boolean => {
+      if (seenDocs.has(doc)) return false;
+      seenDocs.add(doc);
       try {
         if (
           doc.getAnimations().some((animation) => {
@@ -239,7 +243,7 @@ export function browserPage(command: string, args: Record<string, any>) {
           return true;
         for (const frame of Array.from(doc.querySelectorAll('iframe, frame'))) {
           const child = (frame as HTMLIFrameElement).contentDocument;
-          if (child && running(child, depth + 1)) return true;
+          if (child && running(child)) return true;
         }
       } catch {
         /* a frame from another site keeps its animations to itself */
@@ -248,10 +252,8 @@ export function browserPage(command: string, args: Record<string, any>) {
     };
     return { revision: state.revision, animating: running(document) };
   }
-  const deadline = performance.now() + 2000;
-  let visited = 0;
   const clean = (value: string | null | undefined) =>
-    (value ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
+    (value ?? '').replace(/\s+/g, ' ').trim();
   const parent = (el: Element): Element | null => {
     if (el.assignedSlot) return el.assignedSlot;
     if (el.parentElement) return el.parentElement;
@@ -323,17 +325,17 @@ export function browserPage(command: string, args: Record<string, any>) {
         (el as HTMLElement).innerText ||
         el.textContent,
     );
-    if (own) return own.slice(0, 500);
+    if (own) return own;
     // A control drawn with an icon only: the name its picture or icon element gives
     for (const inner of Array.from(
       el.querySelectorAll('[aria-label], img[alt], [title]'),
-    ).slice(0, 20)) {
+    )) {
       const text = clean(
         inner.getAttribute('aria-label') ||
           inner.getAttribute('alt') ||
           inner.getAttribute('title'),
       );
-      if (text) return text.slice(0, 500);
+      if (text) return text;
     }
     return '';
   };
@@ -342,7 +344,7 @@ export function browserPage(command: string, args: Record<string, any>) {
     /^(?:el-icon|anticon|ivu-icon|layui-icon|glyphicon|fa[srbl]?|bi|mdi|ri|ti|icon|iconfont|ion|ionicon|feather|lucide|material-icons|i)-(?!(?:lg|xs|sm|[1-9]?x|fw|spin|pulse|solid|regular|light|brands|duotone|inverse|border|fixed-width|pull-[a-z]+|rotate-[a-z0-9]+|flip-[a-z]+|stack(?:-[a-z0-9]+)?)$)([a-z0-9][a-z0-9_-]*)$/i;
   const icon = (el: Element): string => {
     for (const node of [
-      ...Array.from(el.querySelectorAll('i, span, svg, use, img')).slice(0, 12),
+      ...Array.from(el.querySelectorAll('i, span, svg, use, img')),
       el,
     ]) {
       const sprite = (
@@ -355,7 +357,7 @@ export function browserPage(command: string, args: Record<string, any>) {
         node.localName === 'use' ? sprite : '',
       ]) {
         const found = token.match(ICON)?.[1];
-        if (found) return found.slice(0, 40);
+        if (found) return found;
       }
       const src =
         node.localName === 'img' ? (node.getAttribute('src') ?? '') : '';
@@ -368,7 +370,7 @@ export function browserPage(command: string, args: Record<string, any>) {
               .pop()
               ?.replace(/\.[a-z0-9]+$/i, '') ?? '')
           : '');
-      if (named) return named.replace(/[^\w.-]+/g, '-').slice(0, 40);
+      if (named) return named.replace(/[^\w.-]+/g, '-');
     }
     return '';
   };
@@ -751,7 +753,7 @@ export function browserPage(command: string, args: Record<string, any>) {
           .join(' ') ||
         dialog.querySelector('h1, h2, h3, h4, h5, h6, [class*="title"]')
           ?.textContent,
-    ).slice(0, 80);
+    );
   };
   // Whether something on top would take a click meant for the element
   const covered = (el: Element): boolean => {
@@ -788,14 +790,16 @@ export function browserPage(command: string, args: Record<string, any>) {
       );
   };
   const focused = (): Element | null => {
+    const seen = new WeakSet<Element>();
     let el: Element | null = document.activeElement;
-    for (let depth = 0; el && depth < 20; depth++) {
+    while (el) {
+      seen.add(el);
       const next: Element | null =
         el.shadowRoot?.activeElement ||
         (['iframe', 'frame'].includes(el.localName)
           ? ((el as HTMLIFrameElement).contentDocument?.activeElement ?? null)
           : null);
-      if (!next || next === el) break;
+      if (!next || seen.has(next)) break;
       el = next;
     }
     return el;
@@ -832,18 +836,17 @@ export function browserPage(command: string, args: Record<string, any>) {
     // The point in each document the pointer goes through, and the frames on the way
     const at = new Map<Document, [number, number]>([[document, [x, y]]]);
     const frames: Element[] = [];
+    const seenDocs = new WeakSet<Document>([document]);
     let el = hit(doc, localX, localY);
-    for (
-      let depth = 0;
-      el && ['iframe', 'frame'].includes(el.localName) && depth < 20;
-      depth++
-    ) {
+    while (el && ['iframe', 'frame'].includes(el.localName)) {
       const frame = el as HTMLIFrameElement;
       const child = frame.contentDocument;
       if (!child)
         throw Error(
           'a cross-origin frame at these coordinates cannot be read; open its address as a page first',
         );
+      if (seenDocs.has(child)) break;
+      seenDocs.add(child);
       const rect = frame.getBoundingClientRect();
       localX =
         (localX - rect.left) /
@@ -891,10 +894,7 @@ export function browserPage(command: string, args: Record<string, any>) {
       name: name(target),
       known: actionable(target),
       tag: target.localName,
-      text: (target.textContent ?? '')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 160),
+      text: (target.textContent ?? '').replace(/\s+/g, ' ').trim(),
       disabled: target.matches(':disabled') || !!target.closest('[inert]'),
       box: area
         ? {
@@ -912,71 +912,16 @@ export function browserPage(command: string, args: Record<string, any>) {
     const fresh = state.snapshots++ > 0;
     // Elements that got their ref in this snapshot
     const added = new WeakSet<Element>();
-    const assigned: Element[] = [];
-    type Out = {
-      lines: string[];
-      length: number;
-      limit: number;
-      truncated: boolean;
-    };
-    let out: Out = { lines: [], length: 0, limit: 30000, truncated: false };
-    let stop = deadline;
+    const out: string[] = [];
     const add = (line: string) => {
-      const remaining = out.limit - out.length;
-      if (remaining <= 0) {
-        out.truncated = true;
-        return;
-      }
-      if (line.length + 1 > remaining) out.truncated = true;
-      const text = line.slice(0, Math.max(0, remaining - 1));
-      out.lines.push(text);
-      out.length += text.length + 1;
+      out.push(line);
     };
-    // What may lie on top of the page (dialogs, drawers, menus, popups a page puts at the
-    // end of its body): a long page must not leave them out
-    const all = document.getElementsByTagName('*').length;
-    const layers = new Set<Element>();
-    if (document.body) {
-      const found = [
-        ...Array.from(
-          document.querySelectorAll(
-            'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]',
-          ),
-        ).filter((el) => visible(el)),
-        ...Array.from(document.body.children).filter(
-          (el) =>
-            !['script', 'style', 'noscript', 'template'].includes(
-              el.localName,
-            ) &&
-            ['fixed', 'absolute'].includes(getComputedStyle(el).position) &&
-            !hidden(el),
-        ),
-        ...[coverLayer()].filter((el): el is Element => !!el),
-      ];
-      for (const el of found)
-        if (
-          // The app's own frame is the page, not something on top of it
-          el.getElementsByTagName('*').length <= all / 2 &&
-          !found.some((other) => other !== el && composedContains(other, el))
-        )
-          layers.add(el);
-    }
-    const finished = new WeakSet<Element>();
-    let skip = new Set<Element>();
     const walk = (
       node: Node,
       indent = '',
       suppressText = false,
       inAction = false,
     ) => {
-      if (
-        ++visited > 15000 ||
-        performance.now() > stop ||
-        out.length >= out.limit
-      ) {
-        out.truncated = true;
-        return;
-      }
       if (node.nodeType === Node.TEXT_NODE) {
         const root = node.getRootNode();
         const container =
@@ -1000,7 +945,6 @@ export function browserPage(command: string, args: Record<string, any>) {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
       const el = node as Element;
       if (
-        skip.has(el) ||
         ['script', 'style', 'noscript', 'template'].includes(el.localName) ||
         hidden(el)
       )
@@ -1014,7 +958,6 @@ export function browserPage(command: string, args: Record<string, any>) {
         if (!ref) {
           ref = `e${++state.next}`;
           state.ids.set(el, ref);
-          assigned.push(el);
           if (fresh) added.add(el);
         }
         state.refs.set(ref, el);
@@ -1074,23 +1017,19 @@ export function browserPage(command: string, args: Record<string, any>) {
           indent +
             '  options: ' +
             Array.from(options)
-              .slice(0, 500)
               .map(
                 (option) =>
                   `${JSON.stringify(clean(option.value))}=${JSON.stringify(clean(option.text))}${option.selected ? ' selected' : ''}${option.disabled || (option.parentElement?.localName === 'optgroup' && (option.parentElement as HTMLOptGroupElement).disabled) ? ' disabled' : ''}`,
               )
               .join(', '),
         );
-        if (options.length > 500) add(indent + '  … options truncated');
         return;
       }
       if (el.localName === 'tr') {
-        const start = out.lines.length;
-        const before = out.length;
+        const start = out.length;
         for (const child of Array.from(el.childNodes))
           walk(child, '', false, inAction);
-        const cells = out.lines.splice(start);
-        out.length = before;
+        const cells = out.splice(start);
         add(indent + '| ' + cells.join(' | ') + ' |');
         return;
       }
@@ -1106,42 +1045,11 @@ export function browserPage(command: string, args: Record<string, any>) {
       for (const child of nodes) {
         walk(child, indent, suppressText || isAction, inAction || isAction);
       }
-      if (layers.has(el) && !out.truncated) finished.add(el);
     };
     const page = document.body || document.documentElement;
     state.refs.clear();
     walk(page);
-    let lines = out.lines;
-    let truncated = out.truncated;
-    // Cut short before what lies on top was read: that first, then the page with the room left
-    const pending = [...layers].filter((el) => !finished.has(el));
-    if (truncated && pending.length) {
-      state.refs.clear();
-      visited = 0;
-      stop = performance.now() + 1000;
-      out = { lines: [], length: 0, limit: 15000, truncated: false };
-      for (const layer of pending) walk(layer);
-      const top = out;
-      skip = new Set(pending);
-      visited = 0;
-      out = {
-        lines: [],
-        length: 0,
-        limit: 30000 - top.length - 100,
-        truncated: false,
-      };
-      walk(page);
-      lines = [
-        ...out.lines,
-        '… the rest of the page is left out; what lies on top of it follows',
-        ...top.lines,
-      ];
-      truncated = true;
-      // An element the first reading gave a ref and this one left out is new when it shows
-      const kept = new Set(state.refs.values());
-      for (const el of assigned) if (!kept.has(el)) state.ids.delete(el);
-    }
-    return lines.join('\n') + (truncated ? '\n… snapshot truncated' : '');
+    return out.join('\n');
   }
   if (command === 'point') {
     const capture = (args.capture ?? {}) as Record<string, unknown>;
@@ -1204,18 +1112,22 @@ export function browserPage(command: string, args: Record<string, any>) {
       )
     )
       throw stale(': what is at these coordinates moved or is new');
-    // Inside the control (or, for a large one, the element hit), any change since
-    const small = (node: Element) =>
-      node.getElementsByTagName('*').length <= 1000;
-    const region = small(target) ? target : small(el) ? el : null;
-    let count = 0;
-    const changedIn = (node: Element | ShadowRoot): boolean => {
-      if (++count > 3000 || changed(node)) return true;
-      const shadow = (node as Element).shadowRoot;
-      if (shadow && changedIn(shadow)) return true;
-      return Array.from(node.children).some(changedIn);
+    // Inside the control, any change since
+    const visited = new WeakSet<Node>();
+    const changedIn = (root: Element | ShadowRoot): boolean => {
+      const stack: (Element | ShadowRoot)[] = [root];
+      while (stack.length) {
+        const node = stack.pop()!;
+        if (visited.has(node)) continue;
+        visited.add(node);
+        if (changed(node)) return true;
+        const shadow = (node as Element).shadowRoot;
+        if (shadow) stack.push(shadow);
+        for (const child of Array.from(node.children)) stack.push(child);
+      }
+      return false;
     };
-    if (chain.some(changed) || (region && changedIn(region)))
+    if (chain.some(changed) || changedIn(target))
       throw stale(': what is at these coordinates changed');
     // What could be seen and clicked at the point then and is not on the way to the element
     // now (a mask, a message, a menu): gone, moved, hidden or changed, the click would reach
@@ -1315,7 +1227,7 @@ export function browserPage(command: string, args: Record<string, any>) {
       throw Error('the element is outside the viewport');
     const describe = (obstruction: Element | null) =>
       obstruction
-        ? `${role(obstruction)} ${JSON.stringify(name(obstruction).slice(0, 80))}`
+        ? `${role(obstruction)} ${JSON.stringify(name(obstruction))}`
         : 'another element';
     // The first point where a click reaches the element, through the frames it is in
     let blocked = '';

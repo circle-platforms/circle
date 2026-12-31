@@ -1,7 +1,5 @@
 // The shape of one memory line, with no Node.js import: the desktop renderer
 // shows the line it would write, and a bundled page cannot read node:fs.
-export const MEMORY_LINE_MAX = 240;
-
 export const entryLine = (date: string, note: string): string =>
   `- ${date} · ${note}`;
 

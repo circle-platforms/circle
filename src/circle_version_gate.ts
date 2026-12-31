@@ -15,6 +15,7 @@ export interface CircleVersionRequirement {
 
 export interface TerminalUpgradeResult {
   status: 'upgraded' | 'unmanaged' | 'failed';
+  cancelled?: boolean;
   message: string;
   restartRequired: boolean;
 }
@@ -54,6 +55,10 @@ function packItems(candidate: unknown): Record<string, unknown>[] {
   if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate))
     return [];
   const record = candidate as Record<string, unknown>;
+  if (typeof record.state === 'string') {
+    if (record.state !== 'complete') return [];
+    return packItems(record.value);
+  }
   if (Array.isArray(record.packs))
     return record.packs.filter(
       (item): item is Record<string, unknown> =>
@@ -70,9 +75,20 @@ function packItems(candidate: unknown): Record<string, unknown>[] {
 }
 
 function extractPackPayloads(result: {
+  isError?: boolean;
   content?: unknown;
   structuredContent?: unknown;
 }): Record<string, unknown>[] {
+  if (result.isError === true) return [];
+  if (
+    result.structuredContent &&
+    typeof result.structuredContent === 'object' &&
+    !Array.isArray(result.structuredContent) &&
+    typeof (result.structuredContent as Record<string, unknown>).state ===
+      'string'
+  ) {
+    return packItems(result.structuredContent);
+  }
   const structured = packItems(result.structuredContent);
   if (structured.length) return structured;
   if (!Array.isArray(result.content)) return [];
@@ -96,7 +112,7 @@ function extractPackPayloads(result: {
 }
 
 export function requirementFromTaskPacksResult(
-  result: { content?: unknown; structuredContent?: unknown },
+  result: { isError?: boolean; content?: unknown; structuredContent?: unknown },
   serverName: string,
   currentVersion = VERSION,
 ): CircleVersionRequirement | undefined {

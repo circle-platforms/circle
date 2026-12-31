@@ -58,10 +58,10 @@ const BATCH_BACKOFF_BASE_MS = 1000;
 const BATCH_BACKOFF_MAX_MS = 60_000;
 const MAX_CONCURRENT_DOWNLOADS = 2;
 const STAGING_PART_MAX_AGE_MS = 15 * 60_000;
-const DEFAULT_MAX_STAGING_BYTES = 512 * 1024 * 1024;
-const DEFAULT_MAX_STAGING_FILES = 128;
-const DEFAULT_MAX_SENDER_STAGING_BYTES = 128 * 1024 * 1024;
-const DEFAULT_MAX_STAGING_AGE_MS = 2 * 60 * 60_000;
+const DEFAULT_MAX_STAGING_BYTES = Infinity;
+const DEFAULT_MAX_STAGING_FILES = Infinity;
+const DEFAULT_MAX_SENDER_STAGING_BYTES = Infinity;
+const DEFAULT_MAX_STAGING_AGE_MS = Infinity;
 const REJECTION_NOTICE_WINDOW_MS = 5 * 60_000;
 const MAX_HUB_INBOUND_TEXT_CHARS = 16000;
 const MAX_HUB_INBOUND_FILES = 8;
@@ -107,7 +107,7 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
   model_unreachable: '无法连接模型服务或请求超时，请稍后重试。',
   model_quota_exceeded: '模型配额或余额不足，请联系管理员检查配置或额度。',
   model_invalid_reply: '模型未返回有效应答，请稍后重试。',
-  attachment_integrity_failed: '附件完整性校验失败，请重新上传后再试。',
+  attachment_integrity_failed: '附件完整性验证失败，请重新上传后再试。',
   invalid_attachment_digest: '附件摘要无效，请重新上传后再试。',
   attachment_unavailable: '附件无法读取，请重新上传后再试。',
   reply_interrupted: '模型回复已中断，结果未知，请按需重试。',
@@ -123,52 +123,6 @@ const CHANNEL_NOTICE_MESSAGES: Record<string, string> = {
     '这次请求里机器人用不了 Hub 组件的工具。稍后重新发送请求，可能就能用上了。',
   commands_unavailable:
     '机器人宿主所在的系统无法为机器人启动的程序提供沙箱隔离，这次请求里的命令都没有执行。请联系管理员检查。',
-};
-
-const LEGACY_ENGLISH_NOTICE_TEXTS: Record<string, string> = {
-  'send text or files to chat with your personal bot. send /new for a new conversation, or /stop to cancel the active reply.':
-    CHANNEL_NOTICE_MESSAGES.help!,
-  'started a new conversation': CHANNEL_NOTICE_MESSAGES.conversation_started!,
-  'requested stop for active reply': CHANNEL_NOTICE_MESSAGES.stop_requested!,
-  'no active reply to stop': CHANNEL_NOTICE_MESSAGES.stop_idle!,
-  'bot model is disabled; queued message was not executed':
-    CHANNEL_NOTICE_MESSAGES.disabled_queued!,
-  'bot model was disabled; active reply stopped':
-    CHANNEL_NOTICE_MESSAGES.bot_disabled_aborted!,
-  'message cannot contain bot credentials':
-    CHANNEL_NOTICE_MESSAGES.credential_blocked!,
-  'reply stopped': CHANNEL_NOTICE_MESSAGES.reply_stopped!,
-  'host restarted while queued; message not executed':
-    '机器人宿主已重启，排队的请求未执行。',
-  'host restarted while queued; message runs again':
-    CHANNEL_NOTICE_MESSAGES.host_restarted_queued!,
-  'host restarted; previous request outcome unknown':
-    CHANNEL_NOTICE_MESSAGES.host_restarted_interrupted!,
-  'bot model is not enabled': CHANNEL_NOTICE_MESSAGES.bot_not_enabled!,
-  'model did not provide a valid question':
-    CHANNEL_NOTICE_MESSAGES.model_invalid_question!,
-  'model reply contained credentials':
-    CHANNEL_NOTICE_MESSAGES.model_credentials_blocked!,
-  'model returned an empty reply': CHANNEL_NOTICE_MESSAGES.model_empty_reply!,
-  'model endpoint rejected credentials':
-    CHANNEL_NOTICE_MESSAGES.model_auth_failed!,
-  'model id is unavailable': CHANNEL_NOTICE_MESSAGES.model_id_unavailable!,
-  'endpoint or model not found': CHANNEL_NOTICE_MESSAGES.model_not_found!,
-  'model endpoint unreachable or timed out':
-    CHANNEL_NOTICE_MESSAGES.model_unreachable!,
-  'model quota exceeded': CHANNEL_NOTICE_MESSAGES.model_quota_exceeded!,
-  'model did not return a valid reply':
-    CHANNEL_NOTICE_MESSAGES.model_invalid_reply!,
-  'attachment integrity check failed':
-    CHANNEL_NOTICE_MESSAGES.attachment_integrity_failed!,
-  'invalid attachment digest':
-    CHANNEL_NOTICE_MESSAGES.invalid_attachment_digest!,
-  'attachment could not be read':
-    CHANNEL_NOTICE_MESSAGES.attachment_unavailable!,
-  'model reply interrupted; outcome unknown':
-    CHANNEL_NOTICE_MESSAGES.reply_interrupted!,
-  'message was not processed; you can resend it':
-    CHANNEL_NOTICE_MESSAGES.message_not_processed!,
 };
 
 // The host writes the approval and the conversation it waits in: the Hub takes the member's answer for both. What is asked can run over
@@ -256,10 +210,22 @@ const HOST_STEP_NAMES: Record<string, string> = {
 const STEP_PHRASES = new Map<string, string>(
   (
     [
-      [['get_nodes', 'resolve_reference'], '查阅手册'],
-      [['list_task_packs'], '查看可用的工作流'],
+      [
+        [
+          'list_nodes',
+          'read_reference',
+          'search_knowledge',
+          'resolve_reference',
+          'list_builds',
+          'list_calls',
+          'get_booking_documents',
+        ],
+        '查阅手册',
+      ],
+      [['list_packs'], '查看可用的工作流'],
       [['start_run'], '启动工作流'],
       [['submit_result'], '提交结果'],
+      [['get_operation'], '查询状态'],
       [['upload_file'], '上传文件'],
       [
         ['grep', 'glob', 'read_file', 'list_dir', 'ls', 'search_files'],
@@ -328,27 +294,27 @@ export function formatChannelNotice(
   if (code === 'approval_required') {
     const parsed = parseApprovalPrompt(trimmed);
     if (parsed) {
-      return `需要审批后才能继续使用工具「${parsed.toolName}」：${approvalSummaryInChinese(parsed.toolName, parsed.summary)}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
+      return `需要审批后才能继续使用工具“${parsed.toolName}”：${approvalSummaryInChinese(parsed.toolName, parsed.summary)}\n请直接回复：\n1. 同意（本次）\n2. 始终同意（本会话）\n3. 拒绝`;
     }
     return CHANNEL_NOTICE_MESSAGES.approval_required!;
   }
   if (code === 'approval_granted') {
     const match = trimmed.match(/^approval granted for (.+)$/);
     if (match?.[1]) {
-      return `已同意工具「${match[1]}」的执行。`;
+      return `已同意工具“${match[1]}”的执行。`;
     }
     return CHANNEL_NOTICE_MESSAGES.approval_granted!;
   }
   if (code === 'approval_rejected') {
     const match = trimmed.match(/^approval rejected for (.+)$/);
     if (match?.[1]) {
-      return `已拒绝工具「${match[1]}」的执行。`;
+      return `已拒绝工具“${match[1]}”的执行。`;
     }
     return CHANNEL_NOTICE_MESSAGES.approval_rejected!;
   }
   if (code === 'reply_stopped') {
     const match = trimmed.match(REPLY_STOPPED_RE);
-    const parts = match ? stepParts(match, '停在步骤「', '」') : [];
+    const parts = match ? stepParts(match, '停在步骤“', '”') : [];
     if (parts.length) return `已停止回复（${parts.join('，')}）。`;
     return CHANNEL_NOTICE_MESSAGES.reply_stopped!;
   }
@@ -361,9 +327,6 @@ export function formatChannelNotice(
   if (code && Object.hasOwn(CHANNEL_NOTICE_MESSAGES, code)) {
     return CHANNEL_NOTICE_MESSAGES[code]!;
   }
-  if (trimmed && Object.hasOwn(LEGACY_ENGLISH_NOTICE_TEXTS, trimmed)) {
-    return LEGACY_ENGLISH_NOTICE_TEXTS[trimmed]!;
-  }
   if (!trimmed) return '系统提示：处理状态已更新。';
   if (/[\u4e00-\u9fff]/.test(trimmed)) return trimmed;
   return '系统提示：' + trimmed;
@@ -372,7 +335,6 @@ export function formatChannelNotice(
 export function sanitizeLogError(
   error: unknown,
   secrets: readonly string[] = [],
-  maxLength = 200,
 ): string {
   let text =
     error instanceof Error
@@ -392,12 +354,9 @@ export function sanitizeLogError(
       text = text.replaceAll(escaped, '[REDACTED]');
     }
   }
-  text = text
-    .replace(/Bearer\s+[^\s"',;}\]]+/gi, 'Bearer [REDACTED]')
-    .replace(/[\r\n]+/g, ' ')
-    .trim();
+  text = text.replace(/[\r\n]+/g, ' ').trim();
   if (!text) return 'inbound failed';
-  return maxLength > 0 ? text.slice(0, maxLength) : text;
+  return text;
 }
 
 class TransientInboundError extends Error {
@@ -589,7 +548,7 @@ function splitInboundChunks(
   for (let i = 0; i < rawCount; i++) {
     const chunkText = textChunks[i] ?? '';
     const chunkFiles = fileChunks[i] ?? [];
-    if (!chunkText.trim() && chunkFiles.length === 0) continue;
+    if (!chunkText && chunkFiles.length === 0) continue;
     chunks.push({ text: chunkText, files: chunkFiles });
   }
   return chunks.length > 0 ? chunks : [{ text, files }];
@@ -631,8 +590,6 @@ function splitChunkPlatformId(
 
 type RejectionReason =
   | number
-  | 'text_too_long'
-  | 'too_many_files'
   | 'insecure_media_url'
   | 'staging_limit'
   | 'staging_expired'
@@ -1686,19 +1643,6 @@ export class ChannelSession {
     key: string;
     content: string;
   } {
-    if (reason === 'text_too_long') {
-      return {
-        key: 'text_too_long',
-        content:
-          '消息未送达：单条文本长度超出 16000 字上限，请分段后重新发送。',
-      };
-    }
-    if (reason === 'too_many_files') {
-      return {
-        key: 'too_many_files',
-        content: '消息未送达：单条消息附件数量超出 8 个上限，请分批发送。',
-      };
-    }
     if (reason === 'insecure_media_url') {
       return {
         key: 'insecure_media_url',
@@ -1736,7 +1680,7 @@ export class ChannelSession {
       );
       return {
         key: 'unbound_code',
-        content: `这个企业微信账号还没有绑定控制台账户。请在控制台「设置 › 个人设置 › 企业微信」填写绑定码 ${bindCode.code}（${minutes} 分钟内有效）。`,
+        content: `这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人设置 › 企业微信”填写绑定码 ${bindCode.code}（${minutes} 分钟内有效）。`,
       };
     }
     if (reason === 403) {
@@ -1756,12 +1700,12 @@ export class ChannelSession {
       return {
         key: '0',
         content:
-          '消息未送达：暂无法核对您的企业成员身份，请稍后重试或联系管理员。',
+          '消息未送达：暂无法核对您的企业用户身份，请稍后重试或联系管理员。',
       };
     }
     return {
       key: 'invalid',
-      content: '消息未送达：请求内容或附件校验未通过，请检查后重新发送。',
+      content: '消息未送达：请求内容或附件验证未通过，请检查后重新发送。',
     };
   }
 
@@ -1882,9 +1826,10 @@ export class ChannelSession {
 
   private async flushInbound(run: NonNullable<typeof this.current>) {
     const expireNow = this.now();
-    const expiredBatches = this.db
-      .prepare(
-        `SELECT DISTINCT b.seq, b.sender
+    const expiredBatches = Number.isFinite(this.maxStagingAgeMs)
+      ? (this.db
+          .prepare(
+            `SELECT DISTINCT b.seq, b.sender
          FROM batch b
          JOIN part p ON p.batch=b.seq
          WHERE b.scope=?
@@ -1895,11 +1840,12 @@ export class ChannelSession {
            AND p.files<>'[]'
            AND NOT EXISTS(SELECT 1 FROM part pending_p WHERE pending_p.batch=b.seq AND pending_p.files IS NULL)
          ORDER BY b.seq`,
-      )
-      .all(run.scope, expireNow, this.maxStagingAgeMs) as Array<{
-      seq: number;
-      sender: string;
-    }>;
+          )
+          .all(run.scope, expireNow, this.maxStagingAgeMs) as Array<{
+          seq: number;
+          sender: string;
+        }>)
+      : [];
     let clearedExpired = false;
     for (const expired of expiredBatches) {
       if (run !== this.current) break;

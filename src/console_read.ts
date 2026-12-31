@@ -15,8 +15,6 @@ import type { TerminalPort } from './terminal/tools.js';
 export const OUTPUT_HEADING = '\n### Output\n';
 export const PROMPT_HEADING = '\n### Prompt\n';
 const NEXT_HEADING = /\n### /;
-// A terminal_read answers with at most this many of the last lines of the screen
-const SCREEN_LINES = 2000;
 // The lines two reads of a screen that slid must share before they are taken for the same screen
 const MIN_OVERLAP = 20;
 // How long a read waits for a device to rest, how long at most, and how many times it looks again before it says it could
@@ -98,9 +96,14 @@ export async function readThroughConsole(
     args: Record<string, unknown>,
   ) =>
     terminal.request(conversation, action, { session: name, ...args }, signal);
-  const before = screenOf(await ask('read', { lines: SCREEN_LINES }));
+  const before = screenOf(
+    await ask('read', { lines: Number.MAX_SAFE_INTEGER }),
+  );
   if (!before?.prompt || before.lines.at(-1)?.trimEnd() !== before.prompt)
-    return { unknown: '读之前看不出设备停在哪个提示符上' };
+    return {
+      unknown:
+        'cannot tell which prompt the device was resting at before reading',
+    };
   await ask('send', { text: command, enter: true });
   // The device may print for a while: wait until it rests, and look again until it is back at its prompt
   let after: Screen | undefined;
@@ -109,16 +112,16 @@ export async function readThroughConsole(
       idle_ms: CONSOLE_QUIET_MS,
       timeout_ms: CONSOLE_PATIENCE_MS,
     });
-    after = screenOf(await ask('read', { lines: SCREEN_LINES }));
+    after = screenOf(await ask('read', { lines: Number.MAX_SAFE_INTEGER }));
     if (!after || after.prompt === before.prompt) break;
     // A device that does not rest within the patience given is not going to: no point in waiting that long again
     if (/still going after/.test(waited.text)) break;
   }
-  if (!after) return { unknown: '读不到设备的屏幕' };
+  if (!after) return { unknown: 'could not read the device screen' };
   if (after.prompt !== before.prompt)
     return {
       unknown:
-        '命令发出去以后设备没有回到原来的提示符（输出没打完，或者停在翻页上，或者提示符每次都在变），读到的不完整',
+        'the device did not return to its original prompt after sending the command (output incomplete, stopped at a pager, or changing prompt)',
     };
   const fresh = linesSince(before.lines, after.lines);
   const echoed = fresh?.[0]?.trimEnd() ?? '';
@@ -130,9 +133,7 @@ export async function readThroughConsole(
   )
     return {
       unknown:
-        '屏幕上没有看到这条命令的完整输出（屏幕被清过，或者输出多得把前面的内容挤出了屏幕的 ' +
-        SCREEN_LINES +
-        ' 行记录；重新连一个这台设备的终端再读）',
+        'full output for this command was not visible on screen (the screen was cleared, or earlier lines were no longer in the screen buffer; reconnect a fresh terminal to this device and read again)',
     };
   // The device echoes what was typed behind its prompt; one that does not echo prints the first line of its answer there
   const first = collapse(echoed.slice(before.prompt.length));
@@ -143,8 +144,8 @@ export async function readThroughConsole(
     return {
       unknown:
         options.allowEmpty && !shown
-          ? '设备没有回显这条命令，看不出它有没有执行'
-          : '这条命令没有打出任何内容',
+          ? 'the device did not echo this command, so it is unknown whether it ran'
+          : 'this command printed nothing',
     };
   }
   return { printed, echoed: shown };

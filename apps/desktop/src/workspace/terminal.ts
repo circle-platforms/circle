@@ -38,7 +38,6 @@ import {
 import { linesOf } from './event-stream.ts';
 
 const exec = promisify(execFile);
-const INPUT_LIMIT = 256 * 1024;
 const OUTPUT_CHUNK = 8192;
 const SIGNALS = new Set(['SIGINT', 'SIGTERM', 'SIGKILL']);
 
@@ -213,11 +212,17 @@ export interface ManagedTerminalCommandHandle {
 interface ManagedCommand {
   source: NonNullable<TerminalSnapshot['managedCommand']>;
   outputPath: string;
+  outputOffset: number;
   stop: ManagedTerminalCommandOptions['stop'];
   signal: AbortSignal;
   exit: (value: { exitCode: number; signal?: number }) => void;
   failure: Promise<never>;
   fail: (error: Error) => void;
+}
+interface OutputLocation {
+  path: string;
+  offset: number;
+  length: number;
 }
 
 export interface TerminalReplay {
@@ -405,6 +410,7 @@ export class TerminalManager {
     const managed: ManagedCommand = {
       source,
       outputPath: options.outputPath,
+      outputOffset: 0,
       stop: options.stop,
       signal: options.signal,
       exit,
@@ -486,7 +492,7 @@ export class TerminalManager {
     const active = [...this.#entries.values()].filter(
       (entry) => entry.pty && entry !== replaced,
     ).length;
-    if (active + this.#creating >= (this.#options.maxActive ?? 32))
+    if (active + this.#creating >= (this.#options.maxActive ?? Infinity))
       throw Error('too many active terminals');
     this.#creating++;
     try {
@@ -534,14 +540,10 @@ export class TerminalManager {
       const actualArgs =
         command?.args ?? validateShellArgs(shell, options.args ?? []);
       const args = managedLaunch ? [] : actualArgs;
-      const cols = dimension(options.cols ?? 80);
-      const rows = dimension(options.rows ?? 24);
+      const cols = dimension(options.cols ?? 80, 2);
+      const rows = dimension(options.rows ?? 24, 1);
       const label = options.label ?? basename(shell);
-      if (
-        typeof label !== 'string' ||
-        label.length > 200 ||
-        /[\x00-\x1f]/.test(label)
-      )
+      if (typeof label !== 'string' || /[\x00-\x1f]/.test(label))
         throw Error('invalid terminal label');
       if (this.#disposed) throw Error('terminal manager is closed');
       const id = randomUUID();
@@ -611,8 +613,12 @@ export class TerminalManager {
       }
       let exitHooked = false;
       try {
-        if (entry.managed)
+        if (entry.managed) {
           await Promise.all([entry.events, entry.mirror].map(opened));
+          entry.managed.outputOffset =
+            (await stat(entry.managed.outputPath).catch(() => undefined))
+              ?.size ?? 0;
+        }
         entry.managed?.signal.throwIfAborted();
         entry.pty = spawnPty(
           shell,
@@ -631,8 +637,18 @@ export class TerminalManager {
         this.#append(entry, 'created', undefined, true);
         entry.pty.onData((data) => {
           for (const part of chunks(data)) {
-            this.#write(entry, entry.mirror, part);
-            this.#append(entry, 'data', part);
+            let outputLocation: OutputLocation | undefined;
+            if (entry.managed) {
+              const length = Buffer.byteLength(part, 'utf8');
+              outputLocation = {
+                path: entry.managed.outputPath,
+                offset: entry.managed.outputOffset,
+                length,
+              };
+              entry.managed.outputOffset += length;
+              this.#write(entry, entry.mirror, part);
+            }
+            this.#append(entry, 'data', part, false, outputLocation);
             if (
               snapshot.readiness?.pattern &&
               (snapshot.readiness.state === 'waiting' ||
@@ -641,7 +657,7 @@ export class TerminalManager {
               const combined = entry.readinessTail + part;
               if (combined.includes(snapshot.readiness.pattern))
                 snapshot.readiness.matchedPattern = true;
-              entry.readinessTail = combined.slice(-16384);
+              entry.readinessTail = combined;
             }
           }
         });
@@ -735,8 +751,7 @@ export class TerminalManager {
     const entry = this.#get(owner, id, true);
     if (entry.snapshot.status !== 'running')
       throw Error('terminal is stopping');
-    if (typeof data !== 'string' || Buffer.byteLength(data) > INPUT_LIMIT)
-      throw Error('terminal input is too large');
+    if (typeof data !== 'string') throw Error('terminal input must be text');
     entry.pty!.write(data);
     return clone(entry.snapshot);
   }
@@ -749,8 +764,8 @@ export class TerminalManager {
   ): Promise<TerminalSnapshot> {
     await this.#ready;
     const entry = this.#get(owner, id);
-    cols = dimension(cols);
-    rows = dimension(rows);
+    cols = dimension(cols, 2);
+    rows = dimension(rows, 1);
     // The shell has gone. Fitting the screen to the exited state is not a
     // failed operation, and it must not be reported as one.
     if (!entry.pty || entry.snapshot.status !== 'running')
@@ -932,7 +947,6 @@ export class TerminalManager {
       throw Error('a command Circle runs is named by its command');
     const name = String(label ?? '').trim();
     if (!name) throw Error('the terminal name is empty');
-    if (name.length > 80) throw Error('the terminal name is too long');
     // A restart starts a terminal under this name, and a terminal's name takes no
     // control characters: a pasted tab would leave the restart with no shell at all.
     if (/[\x00-\x1f\x7f-\x9f]/.test(name))
@@ -989,22 +1003,20 @@ export class TerminalManager {
     const entry = this.#get(owner, id);
     if (!Number.isSafeInteger(afterSequence) || afterSequence < 0)
       throw Error('invalid terminal replay cursor');
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 2000)
+    if (!Number.isSafeInteger(limit) || limit < 1)
       throw Error('invalid terminal replay limit');
-    await flush(entry.events);
+    await Promise.all([flush(entry.events), flush(entry.mirror)]);
     const events: TerminalEvent[] = [];
     let hasMore = false;
-    let bytes = 0;
     const first = entry.ring[0]?.sequence;
     if (first !== undefined && afterSequence >= first - 1) {
       for (const event of entry.ring) {
         if (event.sequence <= afterSequence) continue;
-        if (events.length >= limit || bytes > 1024 * 1024) {
+        if (events.length >= limit) {
           hasMore = true;
           break;
         }
         events.push(clone(event));
-        bytes += size(event);
       }
     } else {
       let start = 0;
@@ -1015,27 +1027,63 @@ export class TerminalManager {
         join(this.#options.logRoot, id, 'events.jsonl'),
         'r',
       );
+      const outputHandles = new Map<
+        string,
+        Awaited<ReturnType<typeof open>> | null
+      >();
       try {
         for await (const { text, end } of linesOf(log, start)) {
           const lineOffset = offset;
           offset = end;
-          let event: TerminalEvent;
+          let parsed: TerminalEvent & { outputLocation?: OutputLocation };
           try {
-            event = JSON.parse(text) as TerminalEvent;
+            parsed = JSON.parse(text) as TerminalEvent & {
+              outputLocation?: OutputLocation;
+            };
           } catch {
             continue;
           }
-          if ((event.sequence - 1) % 128 === 0)
-            checkpoint(entry, event.sequence, lineOffset);
-          if (event.sequence <= afterSequence) continue;
-          if (events.length >= limit || bytes > 1024 * 1024) {
+          if ((parsed.sequence - 1) % 128 === 0)
+            checkpoint(entry, parsed.sequence, lineOffset);
+          if (parsed.sequence <= afterSequence) continue;
+          if (events.length >= limit) {
             hasMore = true;
             break;
           }
+          const { outputLocation, ...event } = parsed;
+          if (
+            event.kind === 'data' &&
+            event.data === undefined &&
+            outputLocation &&
+            typeof outputLocation.path === 'string' &&
+            Number.isSafeInteger(outputLocation.offset) &&
+            outputLocation.offset >= 0 &&
+            Number.isSafeInteger(outputLocation.length) &&
+            outputLocation.length >= 0
+          ) {
+            let handle = outputHandles.get(outputLocation.path);
+            if (handle === undefined) {
+              handle = await open(outputLocation.path, 'r').catch(() => null);
+              outputHandles.set(outputLocation.path, handle);
+            }
+            if (handle) {
+              const buffer = Buffer.alloc(outputLocation.length);
+              const { bytesRead } = await handle.read(
+                buffer,
+                0,
+                outputLocation.length,
+                outputLocation.offset,
+              );
+              if (bytesRead === outputLocation.length || bytesRead > 0)
+                event.data = buffer.subarray(0, bytesRead).toString('utf8');
+            }
+          }
           events.push(event);
-          bytes += size(event);
         }
       } finally {
+        await Promise.all(
+          [...outputHandles.values()].map((handle) => handle?.close()),
+        );
         await log.close();
       }
     }
@@ -1157,17 +1205,6 @@ export class TerminalManager {
         /* An incomplete creation has no restorable terminal. */
       }
     }
-    // One that an earlier version restarted does not say which was the first in its tab
-    for (const { snapshot } of this.#entries.values()) {
-      let first = snapshot;
-      for (let step = 0; step < 32 && first.restartOf && !first.first; step++)
-        first = this.#entries.get(first.restartOf)?.snapshot ?? first;
-      if (first !== snapshot)
-        snapshot.first = first.first ?? {
-          id: first.id,
-          startedAt: first.startedAt,
-        };
-    }
   }
 
   #startReadiness(entry: Entry): void {
@@ -1243,6 +1280,7 @@ export class TerminalManager {
     kind: TerminalEvent['kind'],
     data?: string,
     withSnapshot = false,
+    outputLocation?: OutputLocation,
   ): void {
     const s = entry.snapshot;
     const event: TerminalEvent = {
@@ -1256,7 +1294,14 @@ export class TerminalManager {
       ...(data !== undefined ? { data } : {}),
       ...(withSnapshot ? { snapshot: clone(s) } : {}),
     };
-    const line = JSON.stringify(event) + '\n';
+    const persisted =
+      outputLocation && kind === 'data'
+        ? (() => {
+            const { data: _data, ...rest } = event;
+            return { ...rest, outputLocation };
+          })()
+        : event;
+    const line = JSON.stringify(persisted) + '\n';
     if ((event.sequence - 1) % 128 === 0)
       checkpoint(entry, event.sequence, entry.eventBytes);
     entry.eventBytes += Buffer.byteLength(line);
@@ -1522,16 +1567,11 @@ function size(event: TerminalEvent): number {
   return Buffer.byteLength(JSON.stringify(event));
 }
 function identity(value: string, name: string): void {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > 200 ||
-    /[\x00-\x1f]/.test(value)
-  )
+  if (typeof value !== 'string' || !value.trim() || /[\x00-\x1f]/.test(value))
     throw Error(`invalid terminal ${name}`);
 }
-function dimension(value: number): number {
-  if (!Number.isSafeInteger(value) || value < 1 || value > 1000)
+function dimension(value: number, min = 1): number {
+  if (!Number.isSafeInteger(value) || value < min)
     throw Error('invalid terminal dimensions');
   return value;
 }
@@ -1554,11 +1594,7 @@ function validateShellArgs(shell: string, args: string[]): string[] {
           : name === 'bash'
             ? ['-l', '-i', '--noprofile', '--norc']
             : ['-l', '-i'];
-  if (
-    !Array.isArray(args) ||
-    args.length > 8 ||
-    args.some((arg) => !flags.includes(arg))
-  )
+  if (!Array.isArray(args) || args.some((arg) => !flags.includes(arg)))
     throw Error('only shell startup flags are allowed');
   return [...args];
 }
@@ -1666,7 +1702,7 @@ async function processTable(): Promise<
   const { stdout } = await exec(
     '/bin/ps',
     ['-A', '-o', 'pid=,ppid=,lstart=,stat='],
-    { maxBuffer: 8 * 1024 * 1024 },
+    { maxBuffer: Infinity },
   );
   const result = new Map<
     number,
@@ -1692,16 +1728,11 @@ function validateEnvironment(
     throw Error('invalid terminal environment');
   const entries = Object.entries(input);
   if (
-    entries.length > 1024 ||
     entries.some(
       ([name, value]) =>
         !name ||
         /[=\0]/.test(name) ||
-        name.length > 1024 ||
-        (value !== null &&
-          (typeof value !== 'string' ||
-            value.includes('\0') ||
-            value.length > 1024 * 1024)),
+        (value !== null && (typeof value !== 'string' || value.includes('\0'))),
     )
   )
     throw Error('invalid terminal environment');
@@ -1716,9 +1747,7 @@ function validateReadiness(
     throw Error('invalid readiness checks');
   if (
     options.pattern !== undefined &&
-    (typeof options.pattern !== 'string' ||
-      !options.pattern ||
-      options.pattern.length > 512)
+    (typeof options.pattern !== 'string' || !options.pattern)
   )
     throw Error('invalid readiness pattern');
   if (
@@ -1732,7 +1761,7 @@ function validateReadiness(
     options.timeoutMs !== undefined &&
     (!Number.isSafeInteger(options.timeoutMs) ||
       options.timeoutMs < 1 ||
-      options.timeoutMs > 300000)
+      options.timeoutMs > 2_147_483_647)
   )
     throw Error('invalid readiness timeout');
   if (!options.pattern && !options.port)
@@ -1769,18 +1798,13 @@ async function executable(
     !command ||
     typeof command.file !== 'string' ||
     !command.file.trim() ||
-    command.file.length > 4096 ||
     command.file.includes('\0')
   )
     throw Error('invalid service executable');
   const args = command.args ?? [];
   if (
     !Array.isArray(args) ||
-    args.length > 256 ||
-    args.some(
-      (arg) =>
-        typeof arg !== 'string' || arg.length > 65536 || arg.includes('\0'),
-    )
+    args.some((arg) => typeof arg !== 'string' || arg.includes('\0'))
   )
     throw Error('invalid service arguments');
   const paths =

@@ -15,22 +15,6 @@ import { splitFrontmatter } from './skills.js';
 /** The folder of a folder's rules, under the folder itself. */
 export const RULES_FOLDER = join('.claude', 'rules');
 
-/**
- * How far one rules folder is read: this deep, to this many rule files, and through this many
- * names in all. A tree that goes on is not a set of rules, and a link can lead to any tree.
- */
-export const RULE_DEPTH = 12;
-export const RULE_FILES = 500;
-export const RULE_ENTRIES = 4000;
-
-/**
- * How much of a rule's `paths` is read: this many patterns, each this long, from frontmatter
- * of this size at most. Frontmatter that goes on is not read as frontmatter at all.
- */
-export const RULE_PATTERNS = 1000;
-export const RULE_PATTERN_LENGTH = 1024;
-export const RULE_FRONTMATTER = 64 * 1024;
-
 /** A rule file as it was found: by the name it has under its rules folder, and where that leads. */
 export interface RuleFile {
   path: string;
@@ -75,7 +59,6 @@ export function listRuleFiles(
   const files: RuleFile[] = [];
   const folders: RuleFolderLink[] = [];
   const visited = new Set<string>();
-  let entries = 0;
   const leadsTo = (
     path: string,
     from: string | undefined,
@@ -115,13 +98,7 @@ export function listRuleFiles(
   };
   const outsideOf = (real: string): boolean =>
     walk.inside ? !walk.inside(real) : false;
-  const read = (
-    dir: string,
-    real: string,
-    outside: boolean,
-    depth: number,
-  ): void => {
-    if (depth > RULE_DEPTH) return;
+  const read = (dir: string, real: string, outside: boolean): void => {
     let names: string[];
     try {
       names = readdirSync(real).sort();
@@ -129,7 +106,6 @@ export function listRuleFiles(
       return;
     }
     for (const name of names) {
-      if (files.length >= RULE_FILES || ++entries > RULE_ENTRIES) return;
       const path = join(dir, name);
       // From the folder as it was found: only the name itself can be a link here
       const found = leadsTo(join(real, name), real);
@@ -144,7 +120,7 @@ export function listRuleFiles(
           folders.push({ path, real: found.real });
           continue;
         }
-        read(path, found.real, out, depth + 1);
+        read(path, found.real, out);
       } else if (/\.md$/i.test(name))
         files.push({ path, real: found.real, outside: out });
     }
@@ -158,7 +134,7 @@ export function listRuleFiles(
     folders.push({ path: folder, real: top.real });
     return { files, folders };
   }
-  read(folder, top.real, out, 0);
+  read(folder, top.real, out);
   return { files, folders };
 }
 
@@ -191,7 +167,7 @@ function splitPatterns(text: string): string[] {
  * that goes on only the first thousand are read.
  */
 export function rulePaths(block: string | undefined): string[] | undefined {
-  if (block === undefined || block.length > RULE_FRONTMATTER) return undefined;
+  if (block === undefined) return undefined;
   let value: unknown;
   try {
     // A key written twice is read as it stands: looking for such keys takes time that grows
@@ -208,10 +184,7 @@ export function rulePaths(block: string | undefined): string[] | undefined {
       : Array.isArray(raw)
         ? raw.filter((item): item is string => typeof item === 'string')
         : [];
-  const globs = list
-    .map((item) => item.trim())
-    .filter((item) => item && item.length <= RULE_PATTERN_LENGTH)
-    .slice(0, RULE_PATTERNS);
+  const globs = list.map((item) => item.trim()).filter(Boolean);
   return globs.length ? globs : undefined;
 }
 

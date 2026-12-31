@@ -1,6 +1,7 @@
 import { utilityProcess, type UtilityProcess } from 'electron';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { DesktopError } from './desktop-error';
 import { appendDiagnosticLog } from './diagnostic-log';
 import type { WorkspaceServiceEvent } from './workspace-protocol';
 import {
@@ -22,7 +23,6 @@ import type { LocalTerminalRow, RuntimeCommandWait } from './contracts';
 import {
   describeRuntimeExit,
   describeStalledRuntime,
-  redactRuntimeOutput,
   RUNTIME_RESTART_DELAY_MS,
   RUNTIME_RESTART_WINDOW_MS,
 } from './runtime-exit';
@@ -54,29 +54,27 @@ const TERMINAL_TAB_ACTIONS = new Set(['take', 'return', 'stop']);
 const TAB_STATES = new Set(['idle', 'waiting', 'operating', 'held']);
 /** A tab row from the runtime, checked before the window is given it. */
 function tabRows(value: unknown): LocalTerminalRow[] | undefined {
-  if (!Array.isArray(value) || value.length > 256) return undefined;
+  if (!Array.isArray(value)) return undefined;
   const rows: LocalTerminalRow[] = [];
   for (const row of value as Record<string, unknown>[]) {
     if (
       !row ||
       typeof row !== 'object' ||
       typeof row.id !== 'string' ||
-      !/^local:[A-Za-z0-9-]{1,100}$/.test(row.id) ||
+      !/^local:[A-Za-z0-9-]+$/.test(row.id) ||
       typeof row.terminal !== 'string' ||
       row.id !== `local:${row.terminal}` ||
       !Number.isSafeInteger(row.ordinal) ||
       (row.name !== undefined &&
         (typeof row.name !== 'string' ||
           !row.name ||
-          row.name.length > 200 ||
           /[\x00-\x1f\x7f-\x9f]/.test(row.name))) ||
       !TAB_STATES.has(String(row.state)) ||
       typeof row.allowed !== 'boolean' ||
       (row.held !== undefined &&
         row.held !== 'attach' &&
         row.held !== 'handoff') ||
-      (row.reason !== undefined &&
-        (typeof row.reason !== 'string' || row.reason.length > 4000))
+      (row.reason !== undefined && typeof row.reason !== 'string')
     )
       return undefined;
     rows.push({
@@ -111,12 +109,11 @@ function pendingSummary(value: unknown): string {
   const rows = Object.entries(value as Record<string, unknown>)
     .filter(
       ([kind, count]) =>
-        /^[A-Za-z][A-Za-z0-9]{0,63}$/.test(kind) &&
+        /^[A-Za-z][A-Za-z0-9]*$/.test(kind) &&
         Number.isSafeInteger(count) &&
         (count as number) > 0,
     )
-    .sort((a, b) => (b[1] as number) - (a[1] as number))
-    .slice(0, 12);
+    .sort((a, b) => (b[1] as number) - (a[1] as number));
   return rows.length
     ? rows.map(([kind, count]) => `${kind} ${count}`).join(', ')
     : 'nothing';
@@ -124,7 +121,8 @@ function pendingSummary(value: unknown): string {
 
 /** The failure of a command the runtime kept: its name says what must be checked. */
 function commandTimeout(name: string, waitedMs: number): Error {
-  const error = Error(
+  const error = new DesktopError(
+    1001,
     `runtime command timed out; execution state must be checked · ${name} (${Math.round(
       waitedMs / 1000,
     )}s)`,
@@ -184,7 +182,7 @@ export class RuntimeSupervisor {
     {
       resolve: (reply: RuntimeReply) => void;
       reject: (error: Error) => void;
-      timer: ReturnType<typeof setTimeout>;
+      timer?: ReturnType<typeof setTimeout>;
       /** What the runtime was asked, and when it stopped answering it. */
       name: string;
       sessionId?: string;
@@ -359,8 +357,7 @@ export class RuntimeSupervisor {
             this.credentials(message, child);
             return;
           }
-          if (message.type === 'log')
-            this.log(redactRuntimeOutput(String(message.text)));
+          if (message.type === 'log') this.log(String(message.text));
           if (message.type === 'open-url' && typeof message.url === 'string')
             this.openUrl(message.url);
           if (message.type === 'browser') this.browser(message.request);
@@ -407,7 +404,7 @@ export class RuntimeSupervisor {
               }
             }
             if (pending) {
-              clearTimeout(pending.timer);
+              if (pending.timer) clearTimeout(pending.timer);
               this.pending.delete(message.reply.id);
               this.reportWait();
               pending.resolve(message.reply);
@@ -455,7 +452,7 @@ export class RuntimeSupervisor {
     this.terminalTabsHandler?.('gone');
     const error = this.fatalFailure ?? Error(exit.message);
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timer);
+      if (pending.timer) clearTimeout(pending.timer);
       pending.reject(error);
     }
     this.pending.clear();
@@ -472,9 +469,7 @@ export class RuntimeSupervisor {
         [
           `runtime stopped: ${exit.message}${exit.detail ? ` · ${exit.detail}` : ''}`,
           `up ${Math.round((this.stoppedAt - this.startedAt) / 1000)}s · ${restarting ? `restarting in ${Math.round(this.restartDelay / 1000)}s` : this.restarting ? 'restart under way' : 'not restarted automatically'}`,
-          stderr.trim()
-            ? `last stderr:\n${redactRuntimeOutput(stderr.trimEnd())}`
-            : 'no stderr',
+          stderr.trim() ? `last stderr:\n${stderr.trimEnd()}` : 'no stderr',
         ].join('\n'),
       );
     if (this.latest) {
@@ -723,32 +718,19 @@ export class RuntimeSupervisor {
     const id = (message as { id?: unknown })?.id;
     if (
       typeof id !== 'string' ||
-      !/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
+      !/^[a-zA-Z0-9_-]+$/.test(id) ||
       this.credentialRequests.has(id) ||
       this.completedCredentialRequests.has(id)
     )
       return;
-    if (this.credentialRequests.size >= 64) {
-      child.postMessage({
-        type: 'credential-reply',
-        id,
-        ok: false,
-        error: 'native credential operation failed',
-      });
-      return;
-    }
     const operation = executeCredentialRequest(message, this.credentialStore)
       .then((reply) => {
         if (reply && this.child === child) child.postMessage(reply);
       })
       .finally(() => {
-        // Keep a small request ledger so duplicate IDs cannot repeat a put/delete.
+        // Keep a request ledger so duplicate IDs cannot repeat a put/delete.
         this.credentialRequests.delete(id);
         this.completedCredentialRequests.add(id);
-        if (this.completedCredentialRequests.size > 128)
-          this.completedCredentialRequests.delete(
-            this.completedCredentialRequests.values().next().value!,
-          );
       });
     this.credentialRequests.set(id, operation);
   }
@@ -801,7 +783,7 @@ export class RuntimeSupervisor {
     if (
       !rows ||
       typeof message.conversation !== 'string' ||
-      !/^[a-zA-Z0-9_-]{1,100}$/.test(message.conversation)
+      !/^[a-zA-Z0-9_-]+$/.test(message.conversation)
     )
       return;
     if (rows.length) this.terminalTabRows.set(message.conversation, rows);
@@ -830,13 +812,7 @@ export class RuntimeSupervisor {
       );
   }
   private releaseSession(id: unknown, sessionId: unknown) {
-    if (
-      typeof id !== 'string' ||
-      id.length > 200 ||
-      typeof sessionId !== 'string' ||
-      sessionId.length > 200
-    )
-      return;
+    if (typeof id !== 'string' || typeof sessionId !== 'string') return;
     if (!this.latest?.snapshot.sessions.some((row) => row.id === sessionId)) {
       this.reply({
         id,
@@ -866,13 +842,7 @@ export class RuntimeSupervisor {
       );
   }
   private releaseTerminal(id: unknown, sessionId: unknown) {
-    if (
-      typeof id !== 'string' ||
-      id.length > 200 ||
-      typeof sessionId !== 'string' ||
-      sessionId.length > 200
-    )
-      return;
+    if (typeof id !== 'string' || typeof sessionId !== 'string') return;
     if (!this.latest?.snapshot.sessions.some((row) => row.id === sessionId)) {
       this.terminalReply({
         id,
@@ -1079,8 +1049,6 @@ export class RuntimeSupervisor {
   ): Promise<RuntimeReply> {
     if (!this.child) return Promise.reject(Error('runtime disconnected'));
     if (request.operation === 'grant') {
-      if (this.externalGrantRequests.size >= 64)
-        return Promise.reject(Error('too many native file selections'));
       this.externalGrantRequests.set(request.id, request.sessionId);
     }
     return new Promise((resolve, reject) => {
@@ -1098,7 +1066,8 @@ export class RuntimeSupervisor {
       this.child!.postMessage(request);
     });
   }
-  private commandTimeoutFor(name: RuntimeCommand['name']): number {
+  private commandTimeoutFor(name: RuntimeCommand['name']): number | undefined {
+    if (name === 'reload') return undefined;
     if (name === 'remote-bot-native-file') {
       return (
         this.options.botFileCommandTimeoutMs ??
@@ -1108,30 +1077,34 @@ export class RuntimeSupervisor {
     return this.options.commandTimeoutMs ?? RUNTIME_COMMAND_TIMEOUT_MS;
   }
   async command(command: RuntimeCommand): Promise<RuntimeReply> {
-    if (!this.child) throw Error('runtime disconnected');
+    if (!this.child) throw new DesktopError(1002, 'runtime disconnected');
     if (this.pending.has(command.id)) throw Error('duplicate runtime command');
     return new Promise((resolve, reject) => {
       const sentAt = Date.now();
-      const timer = setTimeout(() => {
-        this.pending.delete(command.id);
-        this.reportWait();
-        const waited = Date.now() - sentAt;
-        // A command the runtime never answered is the failure the person cannot
-        // see for themselves: the log says what it was and what it last wrote.
-        this.log(
-          [
-            `runtime command timed out: ${commandLabel(command)} after ` +
-              `${Math.round(waited / 1000)}s`,
-            this.stdoutTail.trim()
-              ? `last stdout:\n${redactRuntimeOutput(this.stdoutTail.trimEnd())}`
-              : 'no stdout',
-            this.stderrTail.trim()
-              ? `last stderr:\n${redactRuntimeOutput(this.stderrTail.trimEnd())}`
-              : 'no stderr',
-          ].join('\n'),
-        );
-        reject(commandTimeout(command.name, waited));
-      }, this.commandTimeoutFor(command.name));
+      const timeoutMs = this.commandTimeoutFor(command.name);
+      const timer =
+        timeoutMs === undefined
+          ? undefined
+          : setTimeout(() => {
+              this.pending.delete(command.id);
+              this.reportWait();
+              const waited = Date.now() - sentAt;
+              // A command the runtime never answered is the failure the person cannot
+              // see for themselves: the log says what it was and what it last wrote.
+              this.log(
+                [
+                  `runtime command timed out: ${commandLabel(command)} after ` +
+                    `${Math.round(waited / 1000)}s`,
+                  this.stdoutTail.trim()
+                    ? `last stdout:\n${this.stdoutTail.trimEnd()}`
+                    : 'no stdout',
+                  this.stderrTail.trim()
+                    ? `last stderr:\n${this.stderrTail.trimEnd()}`
+                    : 'no stderr',
+                ].join('\n'),
+              );
+              reject(commandTimeout(command.name, waited));
+            }, timeoutMs);
       this.pending.set(command.id, {
         resolve,
         reject,

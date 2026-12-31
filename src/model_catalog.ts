@@ -310,7 +310,6 @@ async function fetchCatalog(
   const reader = response.body?.getReader();
   if (!reader) throw Error('empty catalog response');
   const chunks: Uint8Array[] = [];
-  let size = 0;
   const abort = (): void => {
     void reader.cancel(signal.reason).catch(() => {});
   };
@@ -320,8 +319,6 @@ async function fetchCatalog(
       signal.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
-      size += value.byteLength;
-      if (size > 32_000_000) throw new Error('catalog too large');
       chunks.push(value);
     }
   } finally {

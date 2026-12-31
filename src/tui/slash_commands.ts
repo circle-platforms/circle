@@ -163,7 +163,7 @@ export const BUILTIN_SLASH: SlashCommand[] = [
   {
     name: 'memory',
     description:
-      "Memory notes, the instruction files read, the model's own memory, personal and team memory: /memory [add [account] <note>|remove N|open N|auto on|off|personal|write|team|loaded|refresh]",
+      "Memory notes, the instruction files read and the model's own memory: /memory [add [account] <note>|remove N|open N|auto on|off|refresh]",
   },
   {
     name: 'skill',
@@ -486,11 +486,3 @@ export const HOTKEY_ROWS: { key: string; text: string }[] = [
     text: 'over the plan box scrolls it; elsewhere it scrolls the transcript',
   },
 ];
-export function hotkeysText(): string {
-  return [
-    'Keyboard shortcuts:',
-    ...HOTKEY_ROWS.map((row) =>
-      row.key ? `  ${row.key}  ${row.text}` : `  ${row.text}`,
-    ),
-  ].join('\n');
-}

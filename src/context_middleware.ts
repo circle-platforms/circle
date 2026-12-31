@@ -10,7 +10,6 @@ import {
   type PruneOptions,
 } from './middleware/tool_result_prune.js';
 import { planReminder } from './middleware/plan_tail.js';
-import { loopReminder } from './middleware/loop_guard.js';
 import {
   AUTO_COMPACT_SHARE,
   atContextNoticeThreshold,
@@ -135,9 +134,6 @@ export interface ContextOptions {
     sessionId: string,
   ) => { system: string; tools: Tool[] } | undefined;
 }
-export function messageTokens(messages: Message[]): number {
-  return messageTokenEstimate(messages);
-}
 export function restoredTodos(messages: Message[]): Todo[] {
   const completed = new Set(
     messages
@@ -230,6 +226,21 @@ export class ContextManager {
         );
     }
   }
+  private saveOffloaded(sessionId: string, message: Message): string {
+    const name =
+      createHash('sha256')
+        .update(sessionId + ':' + message.id)
+        .digest('hex')
+        .slice(0, 24) + '.txt';
+    const folder = join(this.root, 'large_tool_results');
+    mkdirSync(folder, { recursive: true });
+    const path = join(folder, name);
+    if (existsSync(path)) {
+      if (!readFileSync(path).equals(Buffer.from(message.content)))
+        throw new Error('offloaded tool output does not match raw history');
+    } else writeFileSync(path, message.content, { mode: 0o600, flag: 'wx' });
+    return '/large_tool_results/' + name;
+  }
   private offload(
     messages: Message[],
     state: ContextState,
@@ -245,20 +256,9 @@ export class ContextManager {
         !longerThan(message.content, this.options.offloadChars ?? 80000)
       )
         continue;
-      const name =
-        createHash('sha256')
-          .update(sessionId + ':' + message.id)
-          .digest('hex')
-          .slice(0, 24) + '.txt';
-      const folder = join(this.root, 'large_tool_results');
-      mkdirSync(folder, { recursive: true });
-      const path = join(folder, name);
-      if (existsSync(path)) {
-        if (!readFileSync(path).equals(Buffer.from(message.content)))
-          throw new Error('offloaded tool output does not match raw history');
-      } else writeFileSync(path, message.content, { mode: 0o600, flag: 'wx' });
+      const virtual = this.saveOffloaded(sessionId, message);
       if (next === state) next = structuredClone(state);
-      next.offloaded[message.id] = '/large_tool_results/' + name;
+      next.offloaded[message.id] = virtual;
       changed.push(message.id);
     }
     if (changed.length) {
@@ -274,6 +274,26 @@ export class ContextManager {
             .map((message) => message.id),
         ]),
       ];
+    }
+    return next;
+  }
+  private offloadPruned(
+    messages: Message[],
+    state: ContextState,
+    sessionId: string,
+  ): ContextState {
+    const pruned = new Set(state.prunedIds);
+    let next = state;
+    for (const message of messages) {
+      if (
+        message.role !== 'tool' ||
+        !pruned.has(message.id) ||
+        next.offloaded[message.id]
+      )
+        continue;
+      const virtual = this.saveOffloaded(sessionId, message);
+      if (next === state) next = structuredClone(state);
+      next.offloaded[message.id] = virtual;
     }
     return next;
   }
@@ -302,6 +322,7 @@ export class ContextManager {
   }
   private projectWith(messages: Message[], state: ContextState): Message[] {
     const droppedMedia = new Set(state.droppedMedia ?? []);
+    const pruned = new Set(state.prunedIds);
     // What a summary gave back holds until the next summary gives it back again: an earlier
     // one that the next summary kept in the conversation's last messages keeps its place, one
     // message for one, and says nothing more
@@ -315,7 +336,8 @@ export class ContextManager {
             content: `${message.content}\n\n[${message.attachments.map((item) => item.filename).join(', ')} left out of this request to make room for newer images. Read the file or call the tool again if you need to see it.]`,
           };
         const path = state.offloaded[message.id];
-        if (message.role !== 'tool' || !path) return message;
+        if (message.role !== 'tool' || !path || pruned.has(message.id))
+          return message;
         const start = firstCharacters(message.content, SHOWN_START);
         const end = lastCharacters(
           message.content.slice(start.length),
@@ -345,7 +367,6 @@ export class ContextManager {
     const visible = this.store.projectedMessages(sessionId);
     const reminders = [
       planReminder(raw, visible, restoredTodos(raw), subagent),
-      loopReminder(raw, subagent),
       ...(!subagent
         ? [pollingJobReminder(this.options.runningJobs?.(sessionId) ?? [], raw)]
         : []),
@@ -367,10 +388,10 @@ export class ContextManager {
       cacheWarm: this.cacheWarm(sessionId, model, raw),
       ...this.options.prune,
     };
-    const pruned = nextPruneState(
-      this.projectWith(messages, offloaded),
-      offloaded,
-      prune,
+    const pruned = this.offloadPruned(
+      messages,
+      nextPruneState(this.projectWith(messages, offloaded), offloaded, prune),
+      sessionId,
     );
     const next = nextMediaState(this.projectWith(messages, pruned), pruned);
     if (next !== state) {
@@ -418,10 +439,14 @@ export class ContextManager {
       // old tool output goes now, whatever the endpoint holds of the conversation.
       if (!budget.fits && prune.cacheWarm) {
         const held = this.store.contextState(sessionId);
-        const cut = nextPruneState(
-          this.projectWith(this.store.projectedMessages(sessionId), held),
-          held,
-          { ...prune, cacheWarm: false },
+        const currentMessages = this.store.projectedMessages(sessionId);
+        const cut = this.offloadPruned(
+          currentMessages,
+          nextPruneState(this.projectWith(currentMessages, held), held, {
+            ...prune,
+            cacheWarm: false,
+          }),
+          sessionId,
         );
         if (cut !== held) {
           this.store.setContextState(sessionId, cut);

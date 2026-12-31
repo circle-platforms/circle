@@ -19,12 +19,6 @@ const string = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0;
 const timestamp = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
-export function validateMessages(messages: Message[], balanced = true): void {
-  let pending = new Set<string>();
-  for (const message of messages) pending = validateMessage(message, pending);
-  if (balanced && pending.size)
-    throw new Error('export has pending tool calls');
-}
 function validateMessage(message: Message, previous: Set<string>): Set<string> {
   const pending =
     message?.tool_calls?.length || message?.role === 'tool'

@@ -271,7 +271,7 @@ function wix(args: string[]): string {
   console.log(`wix ${args.join(' ')}`);
   const result = spawnSync('wix', args, {
     encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: Infinity,
   });
   if (result.error)
     throw new Error(

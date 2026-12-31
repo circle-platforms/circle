@@ -7,8 +7,8 @@ export interface ScreenSnapshot {
   shown: Set<string>;
   notices: string[];
   noticeAnchors?: (string | undefined)[];
+  noticeLines?: (string | undefined)[];
 }
-const LIMIT = 40;
 export class UndoHistory {
   private undoStack: ScreenSnapshot[] = [];
   private redoStack: ScreenSnapshot[] = [];
@@ -24,19 +24,19 @@ export class UndoHistory {
     messages: Message[],
     notices: string[],
     noticeAnchors: (string | undefined)[] = [],
+    noticeLines: (string | undefined)[] = [],
   ): ScreenSnapshot {
     return {
       sessionId,
       shown: new Set(this.visible(messages).map((message) => message.id)),
       notices: [...notices],
       noticeAnchors: [...noticeAnchors],
+      noticeLines: [...noticeLines],
     };
   }
   // A turn starts: the screen before it is what /undo goes back to.
   push(snapshot: ScreenSnapshot): void {
     this.undoStack.push(snapshot);
-    if (this.undoStack.length > LIMIT)
-      this.undoStack.splice(0, this.undoStack.length - LIMIT);
     this.redoStack = [];
   }
   undo(current: ScreenSnapshot): ScreenSnapshot | undefined {

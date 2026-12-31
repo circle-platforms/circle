@@ -101,25 +101,6 @@ export function checkoutTarget(
     throw Error('destination branch changed; reopen the worktree menu');
   return checkout;
 }
-export function createCheckout(
-  root: string,
-  folder: string,
-  branch: string,
-  start: string,
-): Checkout {
-  if (
-    !branch ||
-    branch.startsWith('-') ||
-    branch.length > 200 ||
-    !start ||
-    start.startsWith('-') ||
-    start.length > 200
-  )
-    throw Error('invalid worktree branch or starting revision');
-  git(root, 'check-ref-format', '--branch', branch);
-  return addCheckout(root, folder, branch, resolveRevision(root, start));
-}
-
 function resolveRevision(root: string, start: string): string {
   return git(
     root,
@@ -128,19 +109,6 @@ function resolveRevision(root: string, start: string): string {
     '--end-of-options',
     start + '^{commit}',
   );
-}
-
-function addCheckout(
-  root: string,
-  folder: string,
-  branch: string,
-  revision: string,
-): Checkout {
-  mkdirSync(folder, { recursive: true });
-  const path = join(folder, 'checkout-' + randomUUID());
-  git(root, 'worktree', 'add', '-b', branch, path, revision);
-  const canonical = realpathSync.native(path);
-  return { id: identity(canonical), path: canonical, branch, current: false };
 }
 
 /** Pin a local branch for a new conversation or the current execution checkout for a move. */

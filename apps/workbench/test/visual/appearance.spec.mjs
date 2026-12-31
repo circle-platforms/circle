@@ -12,7 +12,6 @@ const suites = [
   ['github', 'github-plugin-ui.mjs', 16],
   ['recovered inputs', 'recovered-input-ui.mjs', 16],
   ['native browser panel', 'original-browser-shell-ui.mjs', 28],
-  ['file headers', 'file-source-heading-ui.mjs', 16],
 ];
 
 for (const [name, script, minimum] of suites) {

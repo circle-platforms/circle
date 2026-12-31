@@ -119,11 +119,6 @@ export function createWindowsTerminalCommandLauncher(
       socket.setEncoding('utf8');
       socket.on('data', (part: string) => {
         buffer += part;
-        if (Buffer.byteLength(buffer) > 65536) {
-          socket.destroy();
-          if (authenticated) fail('Windows command control limit exceeded');
-          return;
-        }
         for (let index; (index = buffer.indexOf('\n')) >= 0;) {
           const line = buffer.slice(0, index);
           buffer = buffer.slice(index + 1);

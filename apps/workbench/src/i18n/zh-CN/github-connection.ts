@@ -47,11 +47,11 @@ export const githubConnection: Record<string, string> = {
 
   'the draft changed; review it before trying the example again':
     '草稿已变化，请检查后再试用示例',
-  'back to plugins': '返回插件',
-  'plugin details': '插件详情',
-  'GitHub plugin': 'GitHub 插件',
+  'back to plugins': '返回连接',
+  'plugin details': '连接详情',
+  'GitHub plugin': 'GitHub 连接',
   'the original conversation changed; return to it before trying the plugin':
-    '原会话已变化，请返回该会话后再试用插件',
+    '原会话已变化，请返回该会话后再试用连接',
   'the example could not be saved; retry to keep it in the same draft':
     '无法保存示例，请重试以保留在同一草稿中',
   'example added to your unsent draft; send it when ready':

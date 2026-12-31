@@ -11,7 +11,6 @@ import { join } from 'node:path';
 import { decodeSyncObject, encodeSyncObject, sha256 } from './canonical.js';
 import {
   assertSuccessor,
-  MAX_LOCAL_SOURCE_BYTES,
   validateGraph,
   type SnapshotGraph,
   type ValidateGraphOptions,
@@ -179,16 +178,37 @@ export class KnowledgeStore {
     return decodeSyncObject(this.readBytes(id), id);
   }
   /** A batch as sync transfers it: within a sync batch's object and byte limits. */
-  putBatch(inputs: readonly unknown[]): string[] {
-    if (inputs.length > SYNC_LIMITS.batchObjects)
-      throw new RangeError('knowledge batch object limit');
+  putBatch(
+    inputs: readonly unknown[],
+    limits?: {
+      batchObjects?: number;
+      batchBytes?: number;
+      objectBytes?: number;
+    },
+  ): string[] {
+    const maxObjects = limits?.batchObjects ?? SYNC_LIMITS.batchObjects;
+    const maxBatchBytes = limits?.batchBytes;
+    const maxObjectBytes = limits?.objectBytes;
+    if (inputs.length > maxObjects)
+      throw new RangeError(
+        `knowledge batch object limit (${maxObjects}, got ${inputs.length})`,
+      );
     let total = 0;
     return this.publish(
       inputs.map((input) => {
         const encoded = this.encode(input);
+        if (
+          maxObjectBytes !== undefined &&
+          encoded.bytes.length > maxObjectBytes
+        )
+          throw new RangeError(
+            `knowledge object byte limit (${maxObjectBytes}, got ${encoded.bytes.length})`,
+          );
         total += encoded.bytes.length;
-        if (total > SYNC_LIMITS.objectBytes)
-          throw new RangeError('knowledge batch byte limit');
+        if (maxBatchBytes !== undefined && total > maxBatchBytes)
+          throw new RangeError(
+            `knowledge batch byte limit (${maxBatchBytes}, got ${total})`,
+          );
         return encoded;
       }),
     );
@@ -530,7 +550,6 @@ export class KnowledgeStore {
     );
     const seenItems = new Set<string>();
     const conflictedIds = new Set(graph.conflicts.map((c) => c.item_id));
-    let indexBytes = 0;
     const observations = new Map(
       this.observations(graph.snapshot).map((row) => [row.object, row]),
     );
@@ -604,9 +623,6 @@ export class KnowledgeStore {
         prevDoc.statement === content.statement &&
         prevDoc.termBytes !== null
       ) {
-        indexBytes += prevDoc.termBytes;
-        if (indexBytes > 64 * 1024 * 1024)
-          throw new RangeError('knowledge space index limit');
         continue;
       }
       if (prevDoc) {
@@ -635,9 +651,6 @@ export class KnowledgeStore {
         ),
       );
       const terms = indexTerms(tokens);
-      indexBytes += Buffer.byteLength(terms);
-      if (indexBytes > 64 * 1024 * 1024)
-        throw new RangeError('knowledge space index limit');
       const result = insertDocStmt.run(
         item.item_id,
         objectId,
@@ -659,17 +672,6 @@ export class KnowledgeStore {
       }
     }
   }
-  rebuildSearch(): void {
-    this.transaction(() => {
-      const head = this.head;
-      if (head) {
-        this.db.exec(
-          'DELETE FROM current_items; DELETE FROM search_terms; DELETE FROM search_documents;',
-        );
-        this.project(this.graph(head));
-      }
-    });
-  }
   items(): (SyncItem & { path: string | null })[] {
     return this.db
       .prepare('SELECT * FROM current_items ORDER BY kind,item_id')
@@ -687,14 +689,15 @@ export class KnowledgeStore {
       .all()
       .map((row) => row.snapshot as string);
   }
-  sourceBytes(source: string, maximumBytes = MAX_LOCAL_SOURCE_BYTES): Buffer {
+  sourceBytes(source: string, maximumBytes?: number): Buffer {
     const object = this.read(source);
     if (object.kind !== 'source_revision')
       throw Error('not a knowledge source');
     if (
-      !Number.isSafeInteger(maximumBytes) ||
-      maximumBytes < 0 ||
-      object.body.size > Math.min(maximumBytes, MAX_LOCAL_SOURCE_BYTES)
+      maximumBytes !== undefined &&
+      (!Number.isSafeInteger(maximumBytes) ||
+        maximumBytes < 0 ||
+        object.body.size > maximumBytes)
     )
       throw new RangeError('knowledge source read limit');
     let total = 0;
@@ -703,7 +706,10 @@ export class KnowledgeStore {
       if (chunk.kind !== 'bytes') throw Error('source chunk type');
       const bytes = decodeBase64(chunk.body.bytes_base64);
       total += bytes.length;
-      if (total > maximumBytes || total > object.body.size)
+      if (
+        (maximumBytes !== undefined && total > maximumBytes) ||
+        total > object.body.size
+      )
         throw new RangeError('knowledge source read limit');
       return bytes;
     });
@@ -721,9 +727,9 @@ export class KnowledgeStore {
   ): { snapshot: string | null; items: SearchHit[]; next: string | null } {
     const limit = options.limit ?? 50,
       path = options.path ?? '/';
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    if (!Number.isInteger(limit) || limit < 1)
       throw new RangeError('knowledge page limit');
-    if (!path.startsWith('/') || path.includes('\0') || path.length > 4000)
+    if (!path.startsWith('/') || path.includes('\0'))
       throw new TypeError('invalid search path');
     if (options.kind && !SYNC_PROTOCOL.entryKinds.includes(options.kind))
       throw new TypeError('invalid entry kind');
@@ -743,8 +749,6 @@ export class KnowledgeStore {
       const snapshot = this.head;
       let offset = 0;
       if (options.cursor) {
-        if (options.cursor.length > 4096)
-          throw Error('knowledge search cursor invalid');
         const cursor = JSON.parse(
           Buffer.from(options.cursor, 'base64url').toString('utf8'),
         );

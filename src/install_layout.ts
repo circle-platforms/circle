@@ -187,17 +187,6 @@ export function installLocation(
 }
 export const validRepo = (repo: string): boolean =>
   /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
-export function activateRelease(
-  root: string,
-  prefix: string,
-  binDir: string,
-  repo = DEFAULT_REPO,
-): ReleaseManifest {
-  if (!validRepo(repo)) throw new Error('invalid release repository');
-  const manifest = stageRelease(root, prefix);
-  pointToRelease(manifest, prefix, binDir, repo);
-  return manifest;
-}
 // Checks the release, runs it once and copies it under versions/. Nothing that selects the
 // running version changes. `say` hears each step.
 export function stageRelease(

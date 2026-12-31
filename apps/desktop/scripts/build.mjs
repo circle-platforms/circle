@@ -46,6 +46,18 @@ await build({
   sourcemap: true,
   external: ['koffi', 'node-pty', ...nativeModules],
 });
+await build({
+  entryPoints: [join(root, '../../src/folder_walk_worker.mjs')],
+  outfile: join(dist, 'folder_walk_worker.mjs'),
+  bundle: true,
+  platform: 'node',
+  target: 'node24',
+  format: 'esm',
+  banner: {
+    js: "import { createRequire as circleCreateRequire } from 'node:module'; const require = circleCreateRequire(import.meta.url);",
+  },
+  sourcemap: true,
+});
 await copyRuntimeAssets(dist);
 await buildBundledExtensions(dist);
 await build({

@@ -12,6 +12,7 @@ import { radioGroupClass } from 'circle-design/components/radio';
 import { checkGroupClass } from 'circle-design/components/checkbox';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
+import { pickIndexedLine } from '../model/indexed-line';
 import {
   TABLE_PARTS,
   tableClass,
@@ -181,6 +182,8 @@ function desktopShortcuts(): [string, string][] {
 // What the runtime's probe-connection answers (src/probe.ts resolveEndpoint): the kind of
 // API, the models it lists and the URL that answered. Never the key.
 interface ConnectionProbe {
+  resultLine?: string;
+  resultLineZh?: string;
   status: 'discovered' | 'empty' | 'failed' | 'preset';
   protocol: Protocol;
   models: string[];
@@ -700,6 +703,7 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
         {actions(t('next'))}
       </form>
     );
+  const dot = <span key="dot" className={dotClass()} aria-hidden="true" />;
   const move = (delta: number) => {
     if (choices.length)
       setFocus((chosenIndex + delta + choices.length) % choices.length);
@@ -708,29 +712,40 @@ function ConnectionWizard({ onClose }: { onClose: () => void }) {
     <form onSubmit={submit}>
       <div className={`${DIALOG_PARTS.body} form-stack`}>
         <div className={`${BLOCK} connection-banner`}>
-          <span>
-            <span className={dotClass()} aria-hidden="true" />
-            {probe.status === 'preset'
-              ? provider.catalogId
-                ? t('provider models · access unverified')
-                : t('provider presets ({date}); unverified', {
-                    date: PROVIDER_PRESET_DATE,
-                  })
-              : manual
-                ? probe.detail
-                  ? t('model discovery failed ({detail})', {
-                      detail: probe.detail,
+          {pickIndexedLine(probe.resultLine, probe.resultLineZh) ? (
+            <TechDetails
+              summary={[
+                dot,
+                pickIndexedLine(probe.resultLine, probe.resultLineZh)!,
+              ]}
+            >
+              {probe.detail || probe.summary}
+            </TechDetails>
+          ) : (
+            <span>
+              {dot}
+              {probe.status === 'preset'
+                ? provider.catalogId
+                  ? t('provider models · access unverified')
+                  : t('provider presets ({date}); unverified', {
+                      date: PROVIDER_PRESET_DATE,
                     })
-                  : t('model discovery failed')
-                : probe.models.length
-                  ? tn(
-                      probe.models.length,
-                      'discovered {n} model ({protocol})',
-                      'discovered {n} models ({protocol})',
-                      { protocol: probe.protocol },
-                    )
-                  : t('the endpoint listed no models')}
-          </span>
+                : manual
+                  ? probe.detail
+                    ? t('model discovery failed ({detail})', {
+                        detail: probe.detail,
+                      })
+                    : t('model discovery failed')
+                  : probe.models.length
+                    ? tn(
+                        probe.models.length,
+                        'discovered {n} model ({protocol})',
+                        'discovered {n} models ({protocol})',
+                        { protocol: probe.protocol },
+                      )
+                    : t('the endpoint listed no models')}
+            </span>
+          )}
           <code className={BASE.meta}>
             {manual ? endpoint.trim() : probe.baseUrl}
           </code>
@@ -1774,7 +1789,6 @@ export function DialogHost({
                 autoFocus
                 type="password"
                 autoComplete="off"
-                maxLength={512}
                 aria-label={t('secret value')}
                 value={secret}
                 onChange={(event) => setSecret(event.target.value)}

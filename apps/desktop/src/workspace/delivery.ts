@@ -16,12 +16,8 @@ import {
 const exec = promisify(execFile);
 const deliveryLocks = new Map<string, Promise<unknown>>();
 export const GH_VERSION = '2.83.2';
-const JOB_LOG_TAIL = 32 * 1024;
 function tailText(text: string): string {
-  if (text.length <= JOB_LOG_TAIL) return text;
-  const tail = text.slice(-JOB_LOG_TAIL),
-    line = tail.indexOf('\n');
-  return `[earlier log output omitted]\n${line >= 0 && line < tail.length - 1 ? tail.slice(line + 1) : tail}`;
+  return text;
 }
 /** Keep the tail of each job in `gh run view --log-failed` output, whose lines start with the job name and a tab, and at most `maxJobs` jobs. */
 export function boundFailedRunLog(
@@ -57,24 +53,6 @@ export function boundFailedRunLog(
 }
 /** What reads GitHub through `gh`: its arguments in, what it printed out. */
 export type GhCall = (args: string[]) => Promise<string>;
-/** Hides the given secrets, the GitHub tokens of the environment and whatever has the shape of a GitHub token. */
-export function redactGitHubCredentials(
-  text: string,
-  secrets: readonly (string | undefined)[] = [],
-): string {
-  for (const secret of [
-    ...secrets,
-    process.env.GH_TOKEN,
-    process.env.GITHUB_TOKEN,
-    process.env.GH_ENTERPRISE_TOKEN,
-    process.env.GITHUB_ENTERPRISE_TOKEN,
-  ])
-    if (secret) text = text.split(secret).join('[redacted]');
-  return text.replace(
-    /\b(?:gh[pousr]_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/g,
-    '[redacted]',
-  );
-}
 export class DeliveryService {
   readonly git: GitWorkspaceService;
   readonly root: string;
@@ -151,7 +129,7 @@ export class DeliveryService {
       await exec(this.ghPath, args, {
         cwd: this.root,
         encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
+        maxBuffer: Infinity,
         timeout: 120_000,
         env: {
           ...process.env,
@@ -182,7 +160,7 @@ export class DeliveryService {
     if (this.connection && this.operationEpoch === undefined)
       return this.scoped().call(method, params);
     this.guard();
-    if (!['publish', 'ready', 'retry'].includes(method))
+    if (!['publish', 'retry'].includes(method))
       return this.execute(method, params);
     return this.serialized(() => this.execute(method, params));
   }
@@ -202,18 +180,14 @@ export class DeliveryService {
       throw Error('valid run id is required');
     try {
       return boundFailedRunLog(
-        await this.redactLogs(
-          await this.gh(['run', 'view', String(runId), '--log-failed']),
-        ),
+        await this.gh(['run', 'view', String(runId), '--log-failed']),
       );
     } catch (primary) {
       try {
         return await this.completedJobLogs(Number(runId));
       } catch (fallback) {
         throw Error(
-          await this.redactLogs(
-            `failed logs are unavailable: ${String(primary)}\ncompleted-job fallback: ${String(fallback)}`,
-          ),
+          `failed logs are unavailable: ${String(primary)}\ncompleted-job fallback: ${String(fallback)}`,
         );
       }
     }
@@ -314,61 +288,6 @@ export class DeliveryService {
       );
     if (method === 'logs') return this.readFailureLogs(params.runId);
     if (method === 'publish') return this.publish(params);
-    if (method === 'ready') {
-      const state = await this.candidateSnapshot();
-      const pr = await this.pr();
-      if (state.revision !== params.revision || state.head !== pr.headRefOid)
-        throw Error('PR head changed; refresh checks');
-      if (
-        state.entries.length ||
-        pr.state !== 'OPEN' ||
-        pr.headRefName !== state.branch ||
-        !Number.isSafeInteger(pr.number) ||
-        pr.number <= 0
-      )
-        throw Error('a clean candidate on its open pull request is required');
-      const sameCandidate = (candidate: typeof pr) =>
-        candidate &&
-        candidate.number === pr.number &&
-        candidate.url === pr.url &&
-        candidate.state === 'OPEN' &&
-        candidate.headRefName === state.branch &&
-        candidate.headRefOid === state.head;
-      const checks = (await this.call('checks')) as { bucket: string }[];
-      if (
-        !checks.some((check) => check.bucket === 'pass') ||
-        checks.some((check) => !['pass', 'skipping'].includes(check.bucket))
-      )
-        throw Error(
-          'CI needs a passing check and no pending, failed or unknown checks before requesting review',
-        );
-      const [current, checkedPR] = await Promise.all([
-        this.candidateSnapshot(),
-        this.pr(),
-      ]);
-      if (current.revision !== state.revision || !sameCandidate(checkedPR))
-        throw Error(
-          'PR head or repository changed while reading checks; refresh before requesting review',
-        );
-      if (checkedPR.isDraft === false) return checkedPR;
-      await this.gh(['pr', 'ready', String(pr.number)]);
-      const result = await this.pr();
-      if (!sameCandidate(result)) {
-        // GitHub's ready mutation has no expected-head parameter. Restore our
-        // draft transition if another push raced the final server-side mutation.
-        await this.gh(['pr', 'ready', String(pr.number), '--undo']).catch(
-          (error) => {
-            throw Error(
-              `PR candidate changed; draft restoration is unconfirmed: ${String(error)}`,
-            );
-          },
-        );
-        throw Error(
-          'PR candidate changed while requesting review; draft status restored',
-        );
-      }
-      return result;
-    }
     if (method === 'retry') {
       if (!Number.isSafeInteger(params.runId) || Number(params.runId) <= 0)
         throw Error('valid run id is required');
@@ -377,14 +296,11 @@ export class DeliveryService {
     }
     throw Error('unknown delivery method');
   }
-  private async redactLogs(text: string): Promise<string> {
-    return redactGitHubCredentials(text, [await this.login?.token()]);
-  }
   private completedJobLogs(runId: number) {
     return completedFailedJobLogs(
       (args) => this.gh(args),
       runId,
-      (text) => this.redactLogs(text),
+      (text) => text,
     );
   }
   private async publish(params: Record<string, unknown>): Promise<unknown> {
@@ -514,7 +430,7 @@ export class DeliveryService {
 export async function completedFailedJobLogs(
   gh: GhCall,
   runId: number,
-  redact: (text: string) => string | Promise<string>,
+  redact: (text: string) => string | Promise<string> = (text) => text,
   { maxJobs = Infinity }: { maxJobs?: number } = {},
 ): Promise<{
   text: string;
@@ -625,7 +541,7 @@ export async function completedFailedJobLogs(
   const jobs: Job[] = [],
     seen = new Set<number>();
   let complete = false;
-  for (let page = 1; page <= 100; page++) {
+  for (let page = 1; ; page++) {
     const result = JSON.parse(
       await api(
         `${endpoint}/runs/${runId}/attempts/${run.run_attempt}/jobs?per_page=100&page=${page}`,
@@ -635,8 +551,7 @@ export async function completedFailedJobLogs(
       !Array.isArray(result.jobs) ||
       result.jobs.length > 100 ||
       !Number.isSafeInteger(result.total_count) ||
-      result.total_count < 0 ||
-      result.total_count > 10000
+      result.total_count < 0
     )
       throw Error('invalid workflow job page');
     for (const entry of result.jobs) {
@@ -679,7 +594,7 @@ export async function completedFailedJobLogs(
       throw Error(`completed failed job ${job.id} returned empty logs`);
     const name =
       typeof current.name === 'string'
-        ? current.name.replace(/[\r\n\0]/g, ' ').slice(0, 1000)
+        ? current.name.replace(/[\r\n\0]/g, ' ')
         : 'failed job';
     const title = await redact(
       `=== ${name} (job ${job.id}, ${current.conclusion}) ===\n`,

@@ -26,8 +26,8 @@ export interface ParseLimits {
   /** Most attributes in one tag (XML and HTML only). */
   maxAttributes?: number;
   /**
-   * Most characters of canonical selector text in one document: the sum over every selector `listSelectors` can
-   * return, properties included. Name paths repeat their ancestors, so long names over many nodes are refused here.
+   * Most characters of canonical selector text in one document. Name paths repeat their ancestors, so long names over
+   * many nodes are refused here.
    */
   maxSelectorChars?: number;
 }
@@ -44,13 +44,6 @@ export interface ParseOptions {
 
 /** Default of `maxSelectorChars`: room for a million selectors of 64 characters. */
 export const DEFAULT_MAX_SELECTOR_CHARS = 64 * 1024 * 1024;
-
-export interface ListOptions {
-  /** Return at most this many selectors. */
-  limit?: number;
-  /** Also list property selectors (XML attributes, mind-map data fields). */
-  properties?: boolean;
-}
 
 export interface ParsedDocument<M extends JsonValue = JsonValue> {
   /** `id@version` of the parser that produced it. */
@@ -70,8 +63,6 @@ export interface ParsedDocument<M extends JsonValue = JsonValue> {
   onRetainedBytesChange?(listener: () => void): () => void;
   /** Monotonic deadline shared by all document lookups owned by one operation. */
   setOperationDeadline?(deadline: number): void;
-  /** Canonical selectors in document order whose text starts with `prefix`. */
-  listSelectors(prefix?: string, options?: ListOptions): string[];
   /** Structure-only summary (counts and shape, no document text), safe to show for unreadable sources. */
   summary(): JsonObject;
 }
@@ -184,10 +175,6 @@ export class ParseForbiddenError extends ParseError {
   }
 }
 
-export function parserKey(parser: Pick<Parser, 'id' | 'version'>): string {
-  return `${parser.id}@${parser.version}`;
-}
-
 const PARSER_ID = /^[a-z][a-z0-9_.-]{0,63}$/;
 const LIMIT_NAMES = [
   'maxBytes',
@@ -264,20 +251,6 @@ export function nodesError(
   );
 }
 
-export function attributesError(
-  parser: string,
-  max: number,
-  offset: number | null = null,
-): ParseLimitError {
-  return new ParseLimitError(
-    parser,
-    'maxAttributes',
-    max,
-    `单个标签的属性数超过上限 ${max}`,
-    offset,
-  );
-}
-
 export function selectorCharsError(
   parser: string,
   max: number,
@@ -319,11 +292,6 @@ export interface QuotationUnits {
 
 export interface QuotationSource {
   [QUOTATION_UNITS](options: { properties: boolean }): QuotationUnits;
-}
-
-/** `text/html; charset=x` → `text/html` (lower case). */
-export function mediaTypeEssence(mediaType: string): string {
-  return mediaType.split(';')[0]!.trim().toLowerCase();
 }
 
 /** The charset parameter of a media type, lower case, or null. */

@@ -10,7 +10,6 @@ import {
 } from './settings.js';
 
 export const SECRETS_FILE = 'secrets.json';
-export const MAX_SECRET = 4096;
 export const secretsPath = (home = circleHome()): string =>
   join(home, SECRETS_FILE);
 
@@ -27,8 +26,7 @@ export function loadSecrets(home = circleHome()): Record<string, string> {
       ([name, value]) =>
         VARIABLE_NAME.test(name) &&
         typeof value === 'string' &&
-        value.length > 0 &&
-        value.length <= MAX_SECRET,
+        value.length > 0,
     ),
   ) as Record<string, string>;
 }
@@ -41,8 +39,6 @@ export function saveSecret(home: string, name: string, value: string): void {
       'a secret name is capital letters, digits and _, starting with a letter',
     );
   if (!value) throw new Error('enter the value');
-  if (value.length > MAX_SECRET)
-    throw new Error('the value is longer than 4096 characters');
   writePrivateJson(secretsPath(home), {
     secrets: { ...loadSecrets(home), [name]: value },
   });
@@ -193,8 +189,76 @@ export const redactWhole = (
   text: string,
   secrets: Record<string, string>,
 ): string => redactSecrets(text, secrets, (value) => [value]);
-/** How far a value reaches from the place a text is cut at; in JSON it can be twice as long. */
-const REACH = 2 * MAX_SECRET;
+/** Minimum boundary lookahead used when slicing text around a secret redaction (not a secret length cap). */
+export const SECRET_BOUNDARY_LOOKAHEAD = 4096;
+const secretCharLookahead = new WeakMap<
+  (...args: any[]) => string,
+  () => number | undefined
+>();
+const secretByteLookahead = new WeakMap<
+  (...args: any[]) => string,
+  () => number | undefined
+>();
+/** Registers dynamic secret lookahead callbacks on a redaction function. */
+export function withSecretLookahead<T extends (...args: any[]) => string>(
+  shown: T,
+  charLength: () => number | undefined,
+  byteLength: () => number | undefined = () => {
+    const chars = charLength();
+    return chars === undefined ? undefined : chars * 3;
+  },
+): T {
+  secretCharLookahead.set(shown, charLength);
+  secretByteLookahead.set(shown, byteLength);
+  return shown;
+}
+/** Dynamic UTF-16 length lookahead for a redaction function, or undefined when unknown. */
+export const secretLookahead = (
+  shown: (...args: any[]) => string,
+): number | undefined => secretCharLookahead.get(shown)?.();
+/** Dynamic UTF-8 byte length lookahead for a redaction function, or undefined when unknown. */
+export const secretByteLookaheadOf = (
+  shown: (...args: any[]) => string,
+): number | undefined => secretByteLookahead.get(shown)?.();
+/** Identity redactor annotated with zero secret lookahead. */
+export const identityShown = withSecretLookahead(
+  (text: string): string => text,
+  () => 0,
+  () => 0,
+);
+/** Longest redacted form length across all given secret values, in UTF-16 code units. */
+export function maxSecretValueLength(
+  secrets: Record<string, string> | readonly (readonly [string, string])[],
+): number {
+  let max = 0;
+  const entries = Array.isArray(secrets) ? secrets : Object.entries(secrets);
+  for (const [, value] of entries) {
+    if (value.length > max) max = value.length;
+    for (const form of forms(value)) if (form.length > max) max = form.length;
+  }
+  return max;
+}
+/** Longest redacted form length across all given secret values, in UTF-8 bytes. */
+export function maxSecretByteLength(
+  secrets: Record<string, string> | readonly (readonly [string, string])[],
+): number {
+  let max = 0;
+  const entries = Array.isArray(secrets) ? secrets : Object.entries(secrets);
+  for (const [, value] of entries) {
+    const rawBytes = Buffer.byteLength(value, 'utf8');
+    if (rawBytes > max) max = rawBytes;
+    for (const form of forms(value)) {
+      const bytes = Buffer.byteLength(form, 'utf8');
+      if (bytes > max) max = bytes;
+    }
+  }
+  return max;
+}
+function reachFor(shown: (text: string) => string, textLength: number): number {
+  const maxLen = secretLookahead(shown);
+  if (maxLen === undefined) return textLength;
+  return Math.max(SECRET_BOUNDARY_LOOKAHEAD, maxLen);
+}
 /**
  * `text` from `start` to `end` as `shown` gives it. A value that reaches over an end is found
  * whole, and its name stands there: cut first, a part of it would be read.
@@ -205,8 +269,9 @@ export function shownPart(
   end: number,
   shown: (text: string) => string,
 ): string {
-  const from = Math.max(0, start - REACH);
-  const to = Math.min(text.length, end + REACH);
+  const reach = reachFor(shown, text.length);
+  const from = Math.max(0, start - reach);
+  const to = Math.min(text.length, end + reach);
   const around = text.slice(from, to);
   if (shown(around) === around) return text.slice(start, end);
   const read = (text: string) => displayed(shown(text));
@@ -229,8 +294,9 @@ export function wholeUpTo(
   shown: (text: string) => string,
 ): number {
   if (at >= text.length) return text.length;
-  const from = Math.max(0, at - REACH);
-  const near = text.slice(from, at + REACH);
+  const reach = reachFor(shown, text.length);
+  const from = Math.max(0, at - reach);
+  const near = text.slice(from, at + reach);
   if (shown(near) === near) return at;
   const read = (text: string) => displayed(shown(text));
   const around = read(near);
@@ -461,16 +527,9 @@ export function secretRedactor(
   secrets: () => Record<string, string>,
   variables: () => Record<string, string> = () => ({}),
 ) {
-  const seen: [string, string][] = [];
-  const note = (values: Record<string, string>) => {
-    for (const [name, saved] of Object.entries(values)) {
-      // As it is looked for in a text, and in what is not to be hidden
-      const value = saved.trim();
-      if (value && !seen.some(([n, v]) => n === name && v === value))
-        seen.push([name, value]);
-    }
-  };
-  return (
+  let seenMaxChars = 0;
+  let seenMaxBytes = 0;
+  const redact = (
     text: string,
     used: Record<string, string> = {},
     known?: () => readonly string[],
@@ -478,9 +537,20 @@ export function secretRedactor(
     screen?: ScreenRows,
     redacted?: (one: Redacted) => void,
   ): string => {
-    note(used);
+    const usedChars = maxSecretValueLength(used);
+    if (usedChars > seenMaxChars) seenMaxChars = usedChars;
+    const usedBytes = maxSecretByteLength(used);
+    if (usedBytes > seenMaxBytes) seenMaxBytes = usedBytes;
+    // Only redact secret values that this call actually substituted; never turn
+    // unrelated case material or execution records into %NAME%.
+    const active: [string, string][] = [];
+    for (const [name, saved] of Object.entries(used)) {
+      const value = saved.trim();
+      if (value && !active.some(([n, v]) => n === name && v === value))
+        active.push([name, value]);
+    }
+    if (!active.length) return text;
     const now = secrets();
-    note(now);
     const plain = new Set(
       Object.values(variables()).map((value) => value.trim()),
     );
@@ -488,7 +558,7 @@ export function secretRedactor(
     const old = ([name, value]: [string, string]) =>
       +(now[name]?.trim() !== value);
     const hidden = (within: (value: string) => boolean) => {
-      const found = seen
+      const found = active
         .filter(([, value]) => !plain.has(value) && within(value))
         .sort((a, b) => old(a) - old(b));
       if (!found.length || !known) return found;
@@ -509,7 +579,7 @@ export function secretRedactor(
             forms(value).map((form) => [form, `%${name}%`] as const),
           ),
           // A name that stands there stays whole: a value can be a part of it
-          ...seen.map(([name]) => [`%${name}%`, `%${name}%`] as const),
+          ...active.map(([name]) => [`%${name}%`, `%${name}%`] as const),
         ],
         redacted &&
           ((text, put) => {
@@ -552,6 +622,11 @@ export function secretRedactor(
     const again = hide(displayed(text));
     return again === displayed(shown) ? shown : again;
   };
+  return withSecretLookahead(
+    redact,
+    () => Math.max(seenMaxChars, maxSecretValueLength(secrets())),
+    () => Math.max(seenMaxBytes, maxSecretByteLength(secrets())),
+  );
 }
 export const onlyReferences = (text: string, names: string[]): boolean => {
   const pattern = reference(names);

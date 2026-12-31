@@ -8,14 +8,14 @@ The knowledge commits were rebased onto #405 head `169bd3cc37f62cb7d5001561fecf4
 
 All retained PNGs were opened after downsampling. [visual-review.json](validation/knowledge/visual-review.json) separates that visual judgment from scripted checks. Each PNG is the original viewport at one pixel per CSS pixel, uniformly averaged from its device pixels without cropping or content changes. The receipt records the saved digest, original digest, pixel dimensions and source run for each image.
 
-| View | Retained samples |
-| --- | --- |
-| Knowledge and Inspector | [中文深色 1440](validation/knowledge/zh-CN-dark-1440-knowledge.png), [中文浅色 1440](validation/knowledge/zh-CN-light-1440-knowledge.png), [English dark 1440](validation/knowledge/en-dark-1440-knowledge.png), [中文浅色 1024](validation/knowledge/zh-CN-light-1024-knowledge.png) |
-| Memory and workflows | [中文记忆](validation/knowledge/zh-CN-dark-1440-memory.png), [中文工作流](validation/knowledge/zh-CN-light-1440-workflows.png) |
-| Local-only sync settings | [中文浅色](validation/knowledge/zh-CN-light-1440-sync.png), [English dark](validation/knowledge/en-dark-1440-sync.png) |
-| Destructive mode confirmation | [中文](validation/knowledge/zh-CN-dark-1440-local-mode-impact.png), [English](validation/knowledge/en-dark-1440-local-mode-impact.png) |
-| Local-only share guidance | The Chinese Inspectors above show the accessible note and settings link; [server refusal](validation/knowledge/zh-CN-light-1024-share-refusal.png) shows the separate unsigned-upload refusal and uploader action |
-| Additional states | [Conflict editor](validation/knowledge/en-dark-1440-conflict-editor.png), [700 px keyboard and reduced motion](validation/knowledge/zh-CN-light-700-keyboard-reduced-motion.png) |
+| View                          | Retained samples                                                                                                                                                                                                                                                                      |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Knowledge and Inspector       | [中文深色 1440](validation/knowledge/zh-CN-dark-1440-knowledge.png), [中文浅色 1440](validation/knowledge/zh-CN-light-1440-knowledge.png), [English dark 1440](validation/knowledge/en-dark-1440-knowledge.png), [中文浅色 1024](validation/knowledge/zh-CN-light-1024-knowledge.png) |
+| Memory and workflows          | [中文记忆](validation/knowledge/zh-CN-dark-1440-memory.png), [中文工作流](validation/knowledge/zh-CN-light-1440-workflows.png)                                                                                                                                                        |
+| Local-only sync settings      | [中文浅色](validation/knowledge/zh-CN-light-1440-sync.png), [English dark](validation/knowledge/en-dark-1440-sync.png)                                                                                                                                                                |
+| Destructive mode confirmation | [中文](validation/knowledge/zh-CN-dark-1440-local-mode-impact.png), [English](validation/knowledge/en-dark-1440-local-mode-impact.png)                                                                                                                                                |
+| Local-only share guidance     | The Chinese Inspectors above show the accessible note and settings link; [server refusal](validation/knowledge/zh-CN-light-1024-share-refusal.png) shows the separate unsigned-upload refusal and uploader action                                                                     |
+| Additional states             | [Conflict editor](validation/knowledge/en-dark-1440-conflict-editor.png), [700 px keyboard and reduced motion](validation/knowledge/zh-CN-light-700-keyboard-reduced-motion.png)                                                                                                      |
 
 The native flow uses the real renderer, restricted preload, main process, worker and separate knowledge database with a loopback contract peer. It verifies exact source bytes and Chinese search; confirmed edits, moves, deletion and conflict resolution; canceled previews and history; separately confirmed workflow registration and file installation; actual sync impact data; disabled local-only sharing; mapped sharing after confirmation; another runtime process reading the journal; and restart persistence. Picker automation selects only scratch originals and is not a manual OS-picker receipt.
 
@@ -25,14 +25,14 @@ The real worker request retained escaped team-then-personal preferences in 851 b
 
 [checks.json](validation/knowledge/checks.json) preserves final results, every platform skip, initial failures and the distinct pre-rebase acceptance summary. These commands ran after the rebase integration corrections, before the storage-only history rewrite:
 
-| Command | Result |
-| --- | --- |
-| `npm run check` | 1,800 passed, zero failed, 10 Windows skips; types and CLI build passed |
-| `npm run check:apps` | Renderer 343, desktop 163, runtime 820 passed; zero failed, 17 Windows skips; types and application build passed |
-| Three package `format:check` commands | Passed |
-| `knowledge-native.mjs`, development | 13 effect groups, 53 original screenshots, zero errors; no skipped steps |
-| `native-terminal-accessibility.mjs`, rebuilt package | Both effect groups passed; no skipped steps |
-| Upstream contract drift check | 46 mirror / 67 upstream comparisons passed against a clean circle-hub `410c9c44` archive (the mirror has since been re-pinned; see [local knowledge](../development/local-knowledge.md#protocol-mirror)) |
+| Command                                              | Result                                                                                                                                                                                                   |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run check`                                      | 1,800 passed, zero failed, 10 Windows skips; types and CLI build passed                                                                                                                                  |
+| `npm run check:apps`                                 | Renderer 343, desktop 163, runtime 820 passed; zero failed, 17 Windows skips; types and application build passed                                                                                         |
+| Three package `format:check` commands                | Passed                                                                                                                                                                                                   |
+| `knowledge-native.mjs`, development                  | 13 effect groups, 53 original screenshots, zero errors; no skipped steps                                                                                                                                 |
+| `native-terminal-accessibility.mjs`, rebuilt package | Both effect groups passed; no skipped steps                                                                                                                                                              |
+| Upstream contract drift check                        | 46 mirror / 67 upstream comparisons passed against a clean circle-hub `410c9c44` archive (the mirror has since been re-pinned; see [local knowledge](../development/local-knowledge.md#protocol-mirror)) |
 
 Two first failures during that integration remain recorded. The terminal AX driver first clicked a sidebar session behind open modal Settings after the former 600-line failure had passed; it now closes Settings through the existing visible control. The knowledge conflict editor first moved outside the window during entry because its independent CSS `translate` compounded #405's animated centring `transform`; the integrated stylesheet uses the exact #405 base rule. Both corrected native flows passed with the original timeouts, visibility and first-frame assertions intact.
 
@@ -101,7 +101,7 @@ CIRCLE_HOME="$(mktemp -d)" CIRCLE_WORKBENCH_DATA_DIR="$(mktemp -d)" \
   CIRCLE_KNOWLEDGE_TEST_METRICS="$knowledge_metrics_dir" \
   CIRCLE_KNOWLEDGE_TEST_STRICT_CLEANUP=1 \
   NODE_OPTIONS="--import=$PWD/scripts/knowledge-test-metrics.mjs" \
-  node --import tsx --test --test-concurrency=1 tests/knowledge*.test.ts
+  CIRCLE_ONLY_ROWS_FILE=mcp-skills-knowledge.json npx tsx --test tests/rows.test.ts
 ```
 
 Each process emits counters and a basename, without arguments, credentials or local paths. BEGIN counts include read transactions; prepared autocommit DML is separate. Scratch counts are `mkdtemp` roots, not every private subdirectory. Explicit fixture children are counted separately from the runner, file workers and transpiler processes. An owned helper deliberately killed after readiness retains its announced startup counters.
@@ -110,7 +110,6 @@ The optional macOS `scripts/knowledge-test-fsync.c` companion can be compiled wi
 
 ## Phase 2: neutral wording and disclosure
 
-Circle's desktop names no Hub: the sidebar and sync settings say “未连接同步服务器” or name the bound connection (“已连接 · Synthetic workspace”), and the mode buttons are “同步到服务器…” / “仅保存在本机…”. Every share refusal shows the server's own message and fix, or says that no reason was given. Confirmation buttons name their action (确认分享到团队, 确认删除, 确认替换, 确认写入 and so on) and successful actions end with a notice of what was done. Knowledge and memory calls in a conversation use the tool list's titles with their arguments under 技术详情; the write approval reads as a change preview without hashes; a memory written by the model brings a notice that opens it; the overview lists the session's memory. Pending verification is the muted hollow dot.
+Circle's desktop names no Hub: the sidebar and sync settings say “未连接同步服务器” or name the bound connection (“已连接 · Synthetic workspace”), and the mode buttons are “同步到服务器…” / “仅保存在本机…”. Every share refusal shows the server's own message and fix, or says that no reason was given. Confirmation buttons name their action (确认分享到公共空间, 确认删除, 确认替换, 确认写入 and so on) and successful actions end with a notice of what was done. Knowledge and memory calls in a conversation use the tool list's titles with their arguments under 技术详情; the write approval reads as a change preview without hashes; a memory written by the model brings a notice that opens it; the overview lists the session's memory. Pending verification is the muted hollow dot.
 
 `knowledge-native.mjs` (development) passed 18 effect groups with 59 captures and zero page, console or request errors, including the no-reason refusal in both languages and the matrix of language × theme × 1440/1024, 700 px keyboard selection with reduced motion, and no bound server. The earlier sections above are records of their own runs.
-

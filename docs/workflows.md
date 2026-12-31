@@ -16,19 +16,24 @@ The call returns at once. The conversation shows `⎿ in background · j3`, and 
 
 ## Approve the run
 
-Before a run starts, the card shows the workflow's name and description, its phases, in the terminal any `commands` and `tools` its `meta` declares (`approves commands: …`, `approves tools: …`), which the run would then run without further prompts, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow *name* for this session**). A script written in the call is new each time, so no yes covers the next one.
+Before a run starts, the card shows the workflow's name and description, its phases, in the terminal any `commands` and `tools` its `meta` declares (`approves commands: …`, `approves tools: …`), which the run would then run without further prompts, where the script comes from (a saved file, a path, or written in the call), the `args` it is given, and the first 40 lines of the script. It offers to allow it once or to reject it. A workflow run by its name, saved or from a pack, can also be allowed for the rest of the conversation (**Allow the workflow _name_ for this session**). A script written in the call is new each time, so no yes covers the next one.
 
-| Mode | When you are asked |
-|---|---|
-| `manual`, `accept-edits` | before every run, unless you allowed that workflow for this session |
-| `auto` | never: the run starts at once |
-| read-only (`/plan`) | before every run, in `auto` mode too, unless a rule allows it. A hook's allow alone does not start it. The run's agents work in read-only mode as well, so they read and plan and change nothing |
-| print, line and RPC mode (`-p`, `--line`, `--mode rpc`) | never: nobody can answer a card, so a run starts only with an allow rule, a `PreToolUse` hook that allows it, or `--yolo`. In read-only mode only a rule starts it |
+| Mode                                                    | When you are asked                                                                                                                                                                               |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `manual`, `accept-edits`                                | before every run, unless you allowed that workflow for this session                                                                                                                              |
+| `auto`                                                  | never: the run starts at once                                                                                                                                                                    |
+| read-only (`/plan`)                                     | before every run, in `auto` mode too, unless a rule allows it. A hook's allow alone does not start it. The run's agents work in read-only mode as well, so they read and plan and change nothing |
+| print, line and RPC mode (`-p`, `--line`, `--mode rpc`) | never: nobody can answer a card, so a run starts only with an allow rule, a `PreToolUse` hook that allows it, or `--yolo`. In read-only mode only a rule starts it                               |
 
 A rule in your `approvals.json` decides as it does for any tool:
 
 ```json
-{ "rules": [{ "tool": "workflow", "pattern": "*", "effect": "allow" }, { "tool": "workflow", "pattern": "release-audit", "effect": "allow" }] }
+{
+  "rules": [
+    { "tool": "workflow", "pattern": "*", "effect": "allow" },
+    { "tool": "workflow", "pattern": "release-audit", "effect": "allow" }
+  ]
+}
 ```
 
 `*` allows every workflow; a name allows that saved workflow when it is run by name, and no script written in the call. A rule that denies `workflow` refuses it in every mode, `auto` included. A `PreToolUse` hook on `workflow` hears the call and can allow, ask or deny it; in read-only mode its allow does not start the run.
@@ -42,52 +47,53 @@ export const meta = {
   name: 'audit-routes',
   description: 'Audit every route handler for missing auth checks',
   phases: [{ title: 'Find' }, { title: 'Audit' }],
-}
+};
 
-phase('Find')
+phase('Find');
 const found = await agent('List every .ts file under src/routes/.', {
   schema: {
     type: 'object',
     required: ['files'],
     properties: { files: { type: 'array', items: { type: 'string' } } },
   },
-})
+});
 
-phase('Audit')
+phase('Audit');
 const audits = await pipeline(found.files, (file) =>
   agent(`Audit ${file} for missing authentication checks.`, { label: file }),
-)
+);
 
-return audits.filter(Boolean)
+return audits.filter(Boolean);
 ```
 
 `meta` is the first statement, and a plain literal: no variables, calls, spreads or `${…}`. It needs a `name` (letters, digits, `_` and `-`, up to 64) and a one-line `description`; `phases` lists the titles the script passes to `phase()`, each `{ title, detail, model }` or a bare string, `commands` and `tools` declare command patterns and tools covered by the run-start approval card, and `whenToUse` says when a saved workflow fits. A phase's `model` is the model of its agents that name none.
 
 The body is plain JavaScript, not TypeScript, run as an async function: it can `await` and `return` at its top level. What it returns is the run's result: a string as it is, anything else as JSON.
 
-| Name | What it is |
-|---|---|
-| `agent(prompt, options)` | Starts one subagent and resolves to its final text, or, with `schema`, to the object it returned. Resolves to `null` when you stopped the agent or its model failed for good. |
-| `execute(command, options)` | Runs a shell command in the workspace and resolves, once it has ended, to `{ code, output }`: its exit code and what it printed. One stopped when its seconds were over has a non-zero code, and its output ends with `Command ended: timeout`. See [Commands of the script](#commands-of-the-script). |
-| `parallel(tasks)` | Runs a list of functions at once and resolves when all have ended, to their results in order; one that throws gives `null`. A value that is not a function is taken as it is. |
-| `pipeline(items, stage1, stage2, …)` | Runs each item through the stages without waiting for the other items. A stage gets the previous stage's result, the item and its index; one that throws gives `null` for that item and skips its later stages. |
-| `phase(title, options)` | The agents started after it are grouped under that title. `total` in the options says how many agents the phase will run, when the script knows: the run's bar and its `done/total` count against it, and against the agents started where a phase has started more or said nothing. A total that is not a whole number, 0 or more, throws. |
-| `log(message)` | A line for `/workflows` and the run's output. `console.log` does the same. |
-| `args` | The `args` the call gave, as data, or `undefined`. A list or an object the model wrote as JSON text is read as that list or object: some models write a tool argument that has no type as text. |
-| `budget` | `budget.spent()` is the output tokens this run's agents have used; `budget.total` is `null` and `budget.remaining()` is `Infinity`. |
+| Name                                 | What it is                                                                                                                                                                                                                                                                                                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `agent(prompt, options)`             | Starts one subagent and resolves to its final text, or, with `schema`, to the object it returned. Resolves to `null` when you stopped the agent or its model failed for good.                                                                                                                                                                                                  |
+| `execute(command, options)`          | Runs a shell command in the workspace and resolves, once it has ended, to `{ code, output, timedOut? }`: its exit code, what it printed, and `timedOut: true` when stopped by timeout. One stopped when its seconds were over has a non-zero code, `timedOut: true`, and its output ends with `Command ended: timeout`. See [Commands of the script](#commands-of-the-script). |
+| `parallel(tasks)`                    | Runs a list of functions at once and resolves when all have ended, to their results in order; one that throws gives `null`. A value that is not a function is taken as it is.                                                                                                                                                                                                  |
+| `pipeline(items, stage1, stage2, …)` | Runs each item through the stages without waiting for the other items. A stage gets the previous stage's result, the item and its index; one that throws gives `null` for that item and skips its later stages.                                                                                                                                                                |
+| `phase(title, options)`              | The agents started after it are grouped under that title. `total` in the options says how many agents the phase will run, when the script knows: the run's bar and its `done/total` count against it, and against the agents started where a phase has started more or said nothing. A total that is not a whole number, 0 or more, throws.                                    |
+| `log(message, …)`                    | A line for `/workflows` and the run's output; extra arguments are joined with spaces. `console.log` does the same.                                                                                                                                                                                                                                                             |
+| `args`                               | The `args` the call gave, as data, or `undefined`. A list or an object the model wrote as JSON text is read as that list or object: some models write a tool argument that has no type as text.                                                                                                                                                                                |
+| `budget`                             | `budget.spent()` is the output tokens this run's agents have used; `budget.total` is `null` and `budget.remaining()` is `Infinity`.                                                                                                                                                                                                                                            |
 
 The options of `agent()`:
 
-| Option | What it does |
-|---|---|
-| `label` | the name it has in `/workflows`, best what it does; without it, the start of the prompt |
-| `phase` | the group it belongs to, whatever `phase()` last said; use it inside `parallel()` and `pipeline()` |
-| `schema` | a JSON Schema whose root is `type: 'object'`: the agent returns an object that fits it. See [Results with a schema](#results-with-a-schema) |
-| `model` | the model it uses, on the same endpoint |
-| `effort` | its thinking depth: `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
-| `agentType` | a subagent type `task` takes, such as `explore` or one of [yours](agents.md); without it, a workflow agent |
-| `maxDurationMs` | total time in milliseconds from taking a slot through all attempts (a whole number from 1 to 2147483647, the longest delay a timer takes). On expiry Circle requests cancellation, waits for the agent to stop and returns `null`. Omit it for no overall limit. |
-| `stallMs` | how long its model may send nothing before it starts over; see [When an agent stalls](#when-an-agent-stalls) |
+| Option          | What it does                                                                                                                                                                                                                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `label`         | the name it has in `/workflows`, best what it does; without it, the start of the prompt                                                                                                                                                                                                       |
+| `phase`         | the group it belongs to, whatever `phase()` last said; use it inside `parallel()` and `pipeline()`                                                                                                                                                                                            |
+| `schema`        | a JSON Schema whose root is `type: 'object'`: the agent returns an object that fits it. See [Results with a schema](#results-with-a-schema)                                                                                                                                                   |
+| `model`         | the model it uses, on the same endpoint                                                                                                                                                                                                                                                       |
+| `effort`        | its thinking depth: `minimal`, `low`, `medium`, `high`, `xhigh` or `max`                                                                                                                                                                                                                      |
+| `agentType`     | a subagent type `task` takes, such as `explore` or one of [yours](agents.md); without it, a workflow agent                                                                                                                                                                                    |
+| `continue`      | a conversation-scoped key: looks up the latest saved subagent session in this conversation with the same key and `agentType` (across workflow runs), resumes it with this prompt appended, or starts a new session tagged with this key if none exists. Included in the relaunch replay hash. |
+| `maxDurationMs` | total time in milliseconds from taking a slot through all attempts (a whole number from 1 to 2147483647, the longest delay a timer takes). On expiry Circle requests cancellation, waits for the agent to stop and returns `null`. Omit it for no overall limit.                              |
+| `stallMs`       | how long its model may send nothing before it starts over; see [When an agent stalls](#when-an-agent-stalls)                                                                                                                                                                                  |
 
 A run is meant to be repeatable: `Date.now()`, `Math.random()`, `Date()` and `new Date()` without an argument throw, and so does formatting the current time with `Intl`. Pass a time in through `args`. A script cannot read or write files, reach the network, `import` anything or make code from strings: its agents do that work, and `execute()` runs a command for it. A script that imports is refused before it runs, and so is one that does not parse, with the line.
 
@@ -97,13 +103,13 @@ A run is meant to be repeatable: `Date.now()`, `Math.random()`, `Date()` and `ne
 
 A command runs as the conversation's own `execute` call would. The same rules, hooks and approval mode decide it (unless pre-approved in `meta.commands`), `%NAME%` / `${NAME}` expand from your variables and secrets while hiding secret values in outputs, and its process environment carries a run-wide W3C `TRACEPARENT` shared with the run's MCP calls (`CIRCLE_SESSION_ID` and `CIRCLE_AGENT_ID` remain unchanged). It is not shown in the conversation and its result is not kept there: the run's log records start/end, and its journal stores what it returned (`PostToolUse` rewrites do not reach the script).
 
-The call rejects when the command did not run: a rule or a hook refused it, or you did. A command that ran and failed is a result, with its exit code. A command takes no agent's place, so it runs while every place is taken. It has 120 seconds unless `timeout` names others, 600 at most, and is stopped when they are over; a job that takes longer is an agent's to start in the background, or the conversation's.
+The call rejects when the command did not run: a rule or a hook refused it, or you did. A command that ran and failed is a result, with its exit code. A command takes no agent's place, so it runs while every place is taken. It has 120 seconds unless `timeout` names others (up to 2147483 seconds, the Node.js 32-bit timer ceiling), and is stopped when they are over with `timedOut: true`; a job that takes longer is an agent's to start in the background, or the conversation's.
 
-| Option | What it does |
-|---|---|
-| `label` | the name it has in the run's log; without it, `$` and the start of the command |
-| `phase` | the group it belongs to |
-| `timeout` | the seconds it may take, from 1 to 600 |
+| Option    | What it does                                                                   |
+| --------- | ------------------------------------------------------------------------------ |
+| `label`   | the name it has in the run's log; without it, `$` and the start of the command |
+| `phase`   | the group it belongs to                                                        |
+| `timeout` | the seconds it may take, from 1 to 2147483                                     |
 
 A [relaunch](#relaunch-a-run) hands back a command's saved result as it does an agent's, without running it again, as long as the command and its seconds are the same. A script whose commands change something outside the run, such as a state file, is better started anew than relaunched: the saved results are of the state as it was.
 
@@ -111,10 +117,9 @@ A [relaunch](#relaunch-a-run) hands back a command's saved result as it does an 
 
 Each `agent()` call starts a subagent on the path `task` takes. It is a session of its own under your conversation, your hooks hear it (`SubagentStart` and `SubagentStop`, with `agent_type` set to `workflow` or the `agentType`), its calls are decided by your rules and the conversation's mode, and commands and MCP servers are told your conversation's session with the agent's own as `CIRCLE_AGENT_ID`. A workflow agent works from a prompt that tells it its final text is data for the script: no greeting and no account of its steps. With `agentType`, the agent has that type's prompt and tools, as with `task`.
 
-- **Order.** Agents start in the order the script calls `agent()`. At most 6 run at once; the others wait their turn. Settings → workspace → workflows in the desktop application sets the number, from 1 to 256, which is `workflow_agents` in [settings.json](settings.md#keys); `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` wins over it. A run keeps the number that it started with. A run's agents do not count toward the 20 subagents `task` may run at once.
-- **Size.** A run starts at most 1,000 agents; the next `agent()` call fails with why. One `parallel()` or `pipeline()` call takes at most 4,096 items, and a longer list fails the call.
+- **Order.** Agents start in the order the script calls `agent()`. At most 6 run at once; the others wait their turn. Settings → workspace → workflows in the desktop application sets the number (any positive integer), which is `workflow_agents` in [settings.json](settings.md#keys); `CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS` wins over it. A run keeps the number that it started with. A run's agents do not count toward the 20 subagents `task` may run at once.
 - **Failure.** An agent whose model failed after its retries, or that you stopped, gives `null`. A call that cannot be made fails: an option it cannot take (an unknown `agentType` or `effort`, `isolation`), a schema that contradicts itself, a schema still not met, an agent that spent its model requests before it met one, an agent that stalled every time, an agent of a run that works for a [goal](usage.md#goals) whose token budget is spent (`not run: goal token budget reached`). Inside `parallel()` or `pipeline()` that is a `null` too; a call the script awaits directly ends the run with the error, unless the script catches it.
-- **No questions.** A run asks you nothing in the middle: the script has no way to, and its agents have no `question` tool. Only their approval cards wait for you.
+- **No questions.** A run asks you nothing in the middle: the script has no way to, and its agents have no `question` tool. Only their approval cards wait for you, and MCP `elicitation/create` or task `input_required` requests, which follow `Elicitation` hooks or the conversation's question panel when interactive (and are cancelled where no one can be asked).
 - **No workflows within.** A subagent, a workflow's agents included, cannot start a workflow: it is not offered `workflow`, and `workflow()` in a script fails with a note.
 - **Agents the script did not wait for** stop when it returns.
 
@@ -154,7 +159,9 @@ When some of the run's agents ended without a result, because they failed or wer
   - A phase's agents are rows as a subagent's: its dot, its name as the terminal has it (its label, with the number and the retry), what it is doing or that it waits for you (an orange dot and **needs approval**), what it returned or the error that ended it, its time and tokens, those running first, then failed, waiting, stopped and done. What an agent did before it started over has a row of its own directly over the agent's, with a grey dot and **did not finish; started again**, and opens as the others do. A [secret](security.md#secrets-by-name)'s value in a label or a title shows as `%NAME%`.
   - A click on the row of an agent that has started opens its conversation [beside the list](desktop.md#subagents), in the same mode, under a heading with the agent's name over its run and phase (`audit-routes › Audit`). A click on another row shows that agent instead, and **×** closes it.
   - **stop subagent** in that heading stops the agent alone, after a dialog asks: the others go on, the script gets `null` for it, and a request it was waiting on is withdrawn. The button is there while the agent and the run are running, and not while the whole run is being stopped.
-  - Searching the agents, listing only those active or failed, the last `log()` line and a running command's output are in the terminal only ([known issues](known-issues.md#workflows)). Stopping a run or leaving Circle stops its agents and commands.
+  - Searching the agents, listing only those active or failed, the last `log()` line and a running command's output are in the terminal only ([known issues](known-issues.md#workflows)).
+
+Stopping a run in `/workflows`, `/jobs` or with `stop_job`, or leaving Circle (`/exit`, `ctrl+d`, closing the terminal, `SIGTERM` or `SIGHUP`), terminates the script's worker at once and stops its local agents and commands. The script's `catch` and `finally` blocks do not run, and Circle does not release external resources, leases, locks or remote jobs that the workflow's commands acquired; release or settle those separately. If Circle is killed with `SIGKILL`, local commands keep running too.
 
 ## Relaunch a run
 
@@ -173,11 +180,11 @@ A relaunch is refused while the run is still running or its agents are still sto
 
 A saved workflow is a `.js` file with its `meta` at the top, in one of these folders:
 
-| Folder | Runs as |
-|---|---|
-| `<workspace>/.circle/workflows/` | its `meta.name`, for this project |
+| Folder                                                                        | Runs as                           |
+| ----------------------------------------------------------------------------- | --------------------------------- |
+| `<workspace>/.circle/workflows/`                                              | its `meta.name`, for this project |
 | `workflows/` in the [data folder](configuration.md#where-circle-keeps-things) | its `meta.name`, in every project |
-| `workflows/` in an installed pack | `<pack>:<meta.name>` |
+| `workflows/` in an installed pack                                             | `<pack>:<meta.name>`              |
 
 A project's workflow replaces one of yours with the same name. A file whose `meta` cannot be read is not offered. The model sees each saved workflow's name, description and `whenToUse` in the `workflow` tool's description, read when the session starts and when it reloads (`/reload`); the folders are read again whenever a workflow is run by name, so one saved since can be run at once. To save a run's script, copy `/workflow_runs/<run>/script.js` into one of these folders, or ask the model to.
 
@@ -185,12 +192,12 @@ A project's workflow replaces one of yours with the same name. A file whose `met
 
 Each run has a folder in the project's data folder, `projects/<folder>-<id>/workflow_runs/<run>/`, which the model reads as `/workflow_runs/<run>/`:
 
-| File | What it holds |
-|---|---|
-| `script.js` | the script as the run started it |
-| `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when |
-| `run.json` | the run as `/workflows` shows it after Circle restarts: its state, its times in milliseconds since 1970, and the same of each agent, with what it returned (the start) or the error that ended it. It is written when the run starts, whenever an agent has ended (a command's end goes in with the next agent's) and when the run ends. As long as `status` is `running` and there is no `ended`, the run had not ended when the file was written: it goes on, or Circle was killed before its end |
-| `result.txt` | the result, once the run has returned one |
+| File            | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `script.js`     | the script as the run started it                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `journal.jsonl` | a line when the script calls an agent and one when it has ended, with what it returned: what a relaunch replays. `ts` is when the line was written, in UTC. An agent that waited for a place began after its first line; `run.json` says when                                                                                                                                                                                                                                                       |
+| `run.json`      | the run as `/workflows` shows it after Circle restarts: its state, its times in milliseconds since 1970, and the same of each agent, with what it returned (the start) or the error that ended it. It is written when the run starts, whenever an agent has ended (a command's end goes in with the next agent's) and when the run ends. As long as `status` is `running` and there is no `ended`, the run had not ended when the file was written: it goes on, or Circle was killed before its end |
+| `result.txt`    | the result, once the run has returned one                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
 A run's folder is removed with the conversation, or with the last copy of it that was told of the run. Until then it stays, however old: delete old ones by hand.
 

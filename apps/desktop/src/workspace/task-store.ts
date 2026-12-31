@@ -79,10 +79,10 @@ export interface TaskProposalReceipt {
 }
 /** A proposal contains recommendations, never caller-selected authority or executable callbacks. */
 export function proposedTasks(input: unknown): ProposedTask[] {
-  if (!Array.isArray(input) || !input.length || input.length > 100)
-    throw Error('a proposal requires 1 to 100 tasks');
-  const text = (value: unknown, maximum: number): string => {
-    if (typeof value !== 'string' || !value.trim() || value.length > maximum)
+  if (!Array.isArray(input) || !input.length)
+    throw Error('a proposal requires at least 1 task');
+  const text = (value: unknown): string => {
+    if (typeof value !== 'string' || !value.trim())
       throw Error('invalid proposed task text');
     return value;
   };
@@ -104,7 +104,7 @@ export function proposedTasks(input: unknown): ProposedTask[] {
       )
     )
       throw Error('proposals cannot select task authority');
-    const key = text(value.key, 128);
+    const key = text(value.key);
     if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(key))
       throw Error('invalid proposed task key');
     if (value.access !== 'write' && value.access !== 'readonly')
@@ -112,13 +112,10 @@ export function proposedTasks(input: unknown): ProposedTask[] {
     if (
       !Array.isArray(value.acceptanceCriteria) ||
       !value.acceptanceCriteria.length ||
-      value.acceptanceCriteria.length > 100 ||
       (value.dependencies !== undefined && !Array.isArray(value.dependencies))
     )
       throw Error('invalid proposed task criteria or dependencies');
     const dependencies = (value.dependencies ?? []) as unknown[];
-    if (dependencies.length > 100)
-      throw Error('too many proposed task dependencies');
     if (
       value.resource !== undefined &&
       (typeof value.resource !== 'string' ||
@@ -127,19 +124,15 @@ export function proposedTasks(input: unknown): ProposedTask[] {
       throw Error('invalid proposed task resource');
     return {
       key,
-      prompt: text(value.prompt, 1024 * 1024),
+      prompt: text(value.prompt),
       access: value.access,
-      acceptanceCriteria: value.acceptanceCriteria.map((item) =>
-        text(item, 8192),
-      ),
-      dependencies: [...new Set(dependencies.map((item) => text(item, 128)))],
+      acceptanceCriteria: value.acceptanceCriteria.map((item) => text(item)),
+      dependencies: [...new Set(dependencies.map((item) => text(item)))],
       ...(value.resource === undefined
         ? {}
         : { resource: value.resource as TaskResource }),
     };
   });
-  if (JSON.stringify(tasks).length > 1024 * 1024)
-    throw Error('task proposal is too large');
   const byKey = new Map(tasks.map((task) => [task.key, task]));
   if (byKey.size !== tasks.length) throw Error('duplicate proposed task key');
   const visiting = new Set<string>(),
@@ -469,7 +462,7 @@ export class TaskStore {
   eventsAfter(cursor = 0, limit = 1000): CollaborationEvent[] {
     if (!Number.isSafeInteger(cursor) || cursor < 0)
       throw new Error('invalid event cursor');
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10000)
+    if (!Number.isSafeInteger(limit) || limit < 1)
       throw new Error('invalid event limit');
     return this.db
       .prepare(

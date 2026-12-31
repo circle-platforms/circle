@@ -22,7 +22,6 @@ import type {
 import {
   isPrompt,
   mediaUnderWay,
-  QUOTE_TOKENS,
   summaryMessage,
   type SummaryText,
 } from './compaction_message.js';
@@ -42,7 +41,6 @@ import {
 } from './request_budget.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
 import { compactionPoint } from './middleware/context_notice.js';
-import { redact } from './redact.js';
 import { leaveOutRepetition } from './text_repetition.js';
 
 const POLICY = 'complete-history-v1';
@@ -127,14 +125,15 @@ function asksTooMuchOfConversation(failure: unknown): boolean {
       'repetition_stopped',
     ].includes(failure.code);
   if (failure instanceof UnusableSummary) return true;
+  const seen = new WeakSet<object>();
   for (
-    let cause: unknown = failure, depth = 0;
-    cause && depth < 4;
+    let cause: unknown = failure;
+    cause && typeof cause === 'object' && !seen.has(cause);
     cause =
       (cause as { last?: unknown; cause?: unknown }).last ??
-      (cause as { cause?: unknown }).cause,
-      depth++
+      (cause as { cause?: unknown }).cause
   ) {
+    seen.add(cause);
     const status = (cause as { status?: unknown }).status;
     if (status === 400 || status === 413 || status === 422) return true;
   }
@@ -541,7 +540,7 @@ export class CompactionEngine {
      * both, and the user's messages. These leave the summary what it needs, and keep a quarter of
      * what is free where that is less. A summary that is written needs no more than it has.
      */
-    const share = (window: number, text?: string) => {
+    const share = (text?: string) => {
       const needed = text === undefined ? fullGoal : 0;
       let media = resumes && mediaUnderWay(replaced).length > 0;
       let free = roomBeside({ media }, text);
@@ -550,15 +549,11 @@ export class CompactionEngine {
         free = roomBeside({ media }, text);
       }
       const quoteTokens = Math.floor(
-        Math.min(
-          QUOTE_TOKENS,
-          window * 0.1,
-          Math.max(free.room - needed, free.room / 4),
-        ),
+        Math.max(0, Math.max(free.room - needed, free.room / 4)),
       );
       return { free, beside: { media, quoteTokens } };
     };
-    const { free, beside } = share(limits.window);
+    const { free, beside } = share();
     if (
       less &&
       tail.length &&
@@ -1035,9 +1030,8 @@ export class CompactionEngine {
                 ? 'failed'
                 : 'succeeded';
             if (error) {
-              current.error = redact(
-                error instanceof Error ? error.message : String(error),
-              );
+              current.error =
+                error instanceof Error ? error.message : String(error);
               current.failureCode =
                 error instanceof ModelCompletionFailure
                   ? error.code
@@ -1050,7 +1044,7 @@ export class CompactionEngine {
               )
                 current.providerError = {
                   ...error.providerError,
-                  message: redact(error.providerError.message),
+                  message: error.providerError.message,
                 };
             }
             settle(current);
@@ -1359,8 +1353,7 @@ export class CompactionEngine {
       const over = () => !next.fits || next.input >= compactionPoint(next);
       if (over()) {
         // The endpoint has said meanwhile that it takes less than was believed
-        const { window } = resolveBudget(model, this.options.contextWindow);
-        summary = { ...written, ...share(window, written.text).beside };
+        summary = { ...written, ...share(written.text).beside };
         next = requestWith(summary);
       }
       if (over()) {
@@ -1423,9 +1416,7 @@ export class CompactionEngine {
         signal.aborted && siblingFailure === undefined ? 'cancelled' : 'failed';
       snapshot.recoverable = true;
       snapshot.liveTokens = 0;
-      snapshot.error = redact(
-        error instanceof Error ? error.message : String(error),
-      );
+      snapshot.error = error instanceof Error ? error.message : String(error);
       snapshot.failureCode =
         error instanceof ModelCompletionFailure ? error.code : undefined;
       emit('error', { message: snapshot.error });

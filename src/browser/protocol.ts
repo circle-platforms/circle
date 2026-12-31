@@ -111,21 +111,19 @@ export const BROWSER_KEYS: Record<string, [string, number, string?]> = {
   PageUp: ['PageUp', 33],
   PageDown: ['PageDown', 34],
 };
-const MAX_ARGS = 200_000;
 export function validateBrowserRequest(value: unknown): BrowserRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw Error('invalid browser request');
   const request = value as BrowserRequest;
   if (
     typeof request.id !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(request.id) ||
+    !/^[a-zA-Z0-9_-]+$/.test(request.id) ||
     typeof request.sessionId !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(request.sessionId) ||
+    !/^[a-zA-Z0-9_-]+$/.test(request.sessionId) ||
     !browserActions.includes(request.action) ||
     !request.args ||
     typeof request.args !== 'object' ||
-    Array.isArray(request.args) ||
-    JSON.stringify(request.args).length > MAX_ARGS
+    Array.isArray(request.args)
   )
     throw Error('invalid browser request');
   return request;

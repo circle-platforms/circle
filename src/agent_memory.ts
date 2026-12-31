@@ -6,8 +6,6 @@ import { join, relative, resolve } from 'node:path';
 import {
   AUTO_MEMORY_INDEX,
   folderCanBeMade,
-  INDEX_BYTES,
-  INDEX_LINES,
   plainMemoryText,
   readMemoryIndex,
   type MemoryIndex,
@@ -121,12 +119,7 @@ export function agentMemorySection(
 ): string {
   // A folder's name is the person's or a repository's: it cannot end the tag it is named in
   const folder = plainMemoryText(dir).replace(/["<>\n]/g, '_');
-  const shown = index
-    ? index.text +
-      (index.truncated
-        ? `\n[the index goes on: you are shown its first ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes. Shorten it]`
-        : '')
-    : `${AUTO_MEMORY_INDEX} has no entries yet.`;
+  const shown = index ? index.text : `${AUTO_MEMORY_INDEX} has no entries yet.`;
   return (
     `<agent_memory folder="${folder}" kept="${KEPT[scope]}">\n${shown}\n</agent_memory>\n\n` +
     contract

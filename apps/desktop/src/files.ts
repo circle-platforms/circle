@@ -4,7 +4,6 @@ import type { FileHandle } from 'node:fs/promises';
 import { basename, extname, join, relative, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { NativeFile, NativeWorkspace } from './contracts';
-import { MAX_FILE_BYTES, MAX_MEDIA_BYTES, MAX_TEXT_PREVIEW } from './policy.ts';
 const imageTypes: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -15,19 +14,12 @@ const imageTypes: Record<string, string> = {
 /** `opened` looks at the open file before anything of it is read, and throws to refuse it. */
 export async function nativeFile(
   path: string,
-  maxTextBytes = MAX_TEXT_PREVIEW,
+  maxTextBytes = Infinity,
   opened?: (handle: FileHandle) => Promise<void>,
 ): Promise<NativeFile> {
   const info = await stat(path);
   const extension = extname(path).toLowerCase();
-  const media = Boolean(imageTypes[extension]) || extension === '.pdf';
   if (!info.isFile()) throw Error('not a regular file');
-  if (info.size > (media ? MAX_MEDIA_BYTES : MAX_FILE_BYTES))
-    throw Error(
-      media
-        ? `${basename(path)} is over 20 MB`
-        : `${basename(path)} is over 4 MB`,
-    );
   const handle = await open(path);
   let bytes: Buffer;
   try {
@@ -91,9 +83,6 @@ export class WorkspaceGrants {
     check: () => void = () => {},
   ): Promise<NativeWorkspace> {
     check();
-    // Bound abandoned chooser/list continuations and close their directory handles.
-    while (this.pages.size >= 8)
-      await this.cancel(this.pages.keys().next().value!);
     const root = await realpath(path);
     const info = await stat(root);
     if (!info.isDirectory()) throw Error('workspace is not a folder');

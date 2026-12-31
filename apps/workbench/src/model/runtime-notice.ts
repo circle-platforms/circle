@@ -16,11 +16,6 @@ import { fullTime } from './time';
 function hookReason(reason: string | undefined): string {
   const text = reason?.trim() ?? '';
   if (!text) return '';
-  // The words of the format before this one, in conversations from then
-  if (text === 'hook timed out') return t('hook timed out');
-  if (text === 'hook output is not JSON') return t('hook output is not JSON');
-  const old = /^hook exited (\d+)$/.exec(text);
-  if (old?.[1]) return t('hook exited {code}', { code: old[1] });
   const timed = /^timed out after ([\d.]+)s$/.exec(text);
   if (timed?.[1])
     return t('hook timed out after {seconds}s', { seconds: timed[1] });
@@ -40,13 +35,7 @@ function hookReason(reason: string | undefined): string {
 
 /** The transcript line for a hook. The hook's own reason is not translated. */
 export function formatHookNotice(notice: HookNotice): string {
-  // A project hooks file's approval card, skipped in a conversation from before hooks ran on folder trust
-  if ((notice as { kind: string }).kind === 'changed')
-    return (
-      t('project hooks need approval') +
-      (notice.name ? ` · ${notice.name}` : '')
-    );
-  // What the hook wrote for the person (`user_message`) goes in place of its reason
+  // What the hook wrote for the person (`systemMessage`) goes in place of its reason
   const reason = hookReason(notice.message || notice.reason);
   const tail = reason ? ` · ${reason}` : '';
   switch (notice.kind) {

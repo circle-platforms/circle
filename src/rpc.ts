@@ -273,10 +273,9 @@ export async function runRpc(
     // model-owned job notices, then stop remaining work before returning.
     ended = true;
     await running;
-    const left = await answerJobsBeforeLeaving(runtime, {
+    await answerJobsBeforeLeaving(runtime, {
       delay,
       carryOn: () => !wake.snoozed && code === 0,
-      wakesSoFar: wake.wakesInARow,
       wake: async () => {
         await runtime.runJobNotices().catch(() => {
           wake.snooze();
@@ -284,8 +283,6 @@ export async function runRpc(
         send({ type: 'agent_settled' });
       },
     });
-    // No prompt will come to read what the limit left: the notices are said now, as they are while the input is open
-    if (left) say(left);
     const stopped = await runtime.jobs.close();
     for (const sessionId of new Set(
       runtime.jobs.list().map((job) => job.sessionId),

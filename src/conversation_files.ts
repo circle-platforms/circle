@@ -67,7 +67,7 @@ const WRITTEN = new RegExp(
 /** Words of which a message in which Circle tells of a file has one. */
 export const TOLD = [KEPT_IN_FULL, RUN_STARTED, 'images', 'screenshots'];
 /** What a person gave with `/skill` stands before the text of the skill. */
-const SKILL_ARGUMENTS =
+export const SKILL_ARGUMENTS =
   /\nUser arguments: ([\s\S]*?)\nFollow it for subsequent requests until/;
 /**
  * The files that Circle itself tells of in a message, and so made for its conversation or for the

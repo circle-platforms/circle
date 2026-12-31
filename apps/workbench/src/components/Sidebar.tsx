@@ -8,6 +8,10 @@ import { linkClass } from 'circle-design/components/link';
 import { logoClass } from 'circle-design/components/logo';
 import { BASE } from 'circle-design/base';
 import { knowledgeServerBound } from '../model/knowledge';
+import {
+  syncsKnowledge,
+  syncsMemory,
+} from '../../../../src/knowledge/desktop-contract';
 import { isHubConnected } from '../model/remote-bot';
 import { KnowledgeSyncStatus } from '../features/KnowledgePage';
 import '../features/navigation-settings.css';
@@ -982,7 +986,9 @@ export function Sidebar({
         </div>
         {/* Only a bound sync server has a line; without one, settings → sync connects it. */}
         {snapshot.knowledgeSync &&
-          knowledgeServerBound(snapshot.knowledgeSync) && (
+          knowledgeServerBound(snapshot.knowledgeSync) &&
+          (syncsKnowledge(snapshot.knowledgeSync) ||
+            syncsMemory(snapshot.knowledgeSync)) && (
             <KnowledgeSyncStatus
               status={snapshot.knowledgeSync}
               onClick={() => navigate('/page/sync')}

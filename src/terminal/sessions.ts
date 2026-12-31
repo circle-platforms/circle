@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import xterm from '@xterm/headless';
 import { privateHost } from '../browser/hosts.js';
-import { ENDED_ON, MAX_SECRET, type ScreenRows } from '../secrets.js';
+import { ENDED_ON, maxSecretValueLength, type ScreenRows } from '../secrets.js';
 import type {
   ConnectOutcome,
   Connector,
@@ -38,6 +38,7 @@ import {
   type ConsoleRecords,
   ENDED_WITH_HOST,
   endedConsole,
+  nextConsoleCount,
 } from './console_records.js';
 
 // Default-imported: the headless emulator is CommonJS with loop-copied exports.
@@ -90,6 +91,8 @@ export interface TerminalSessionsOptions {
   hostkeys?: TrustedHostKeys;
   /** A saved secret's value by name; '' when it is not saved. */
   secret: (name: string) => string;
+  /** Maximum length of currently stored secret values; 0 when none are stored. */
+  maxSecretLength?: () => number;
   /** A key file's path, as the file tools take it. */
   keyFile: (path: string) => string;
   /** Output arrived, or a session's state changed: repaint, or push to the renderer. */
@@ -110,7 +113,8 @@ export interface TerminalSessionsOptions {
   maxSessions?: number;
 }
 
-const DEFAULT_MAX_SESSIONS = 6;
+// @xterm/headless caps Buffer size at MAX_BUFFER_SIZE = 4_294_967_295 (uint32 max).
+const XTERM_MAX_BUFFER_SIZE = 0xffffffff;
 // A send shows what the device answered when the screen rests: quiet for a moment,
 // bounded so a slow device never stops the turn.
 const SEND_SETTLE_QUIET_MS = 400;
@@ -119,10 +123,6 @@ const WAIT_TICK_MS = 150;
 // How often a wait on a terminal tab asks again whether its shell has the terminal back,
 // while the screen stays as it was. New output on the screen asks again at once.
 const PROMPT_PROBE_MS = 500;
-// A wait's record of the device's output keeps this many lines beyond its screen, and
-// `changed` shows the last CHANGED_LINES of them.
-const RECORD_SCROLLBACK = 1000;
-const CHANGED_LINES = 200;
 
 /**
  * One device console and its emulated screen. A `local` session is one of the person's
@@ -169,6 +169,7 @@ export class TerminalSession {
     readonly handle: TerminalTransport,
     private readonly onChange: () => void,
     private readonly onOutput: (bytes: Buffer) => void = () => {},
+    private readonly maxSecretLength: () => number = () => 0,
   ) {
     this.cols = cols;
     this.rows = rows;
@@ -177,7 +178,7 @@ export class TerminalSession {
     this.screen = new Terminal({
       cols,
       rows,
-      scrollback: 2000,
+      scrollback: XTERM_MAX_BUFFER_SIZE,
       allowProposedApi: true,
     });
     handle.onData((bytes) => {
@@ -280,11 +281,16 @@ export class TerminalSession {
     prompt: string;
     screen: ScreenRows;
   } {
-    // As far up as the longest one reaches, and the whole screen, where the cursor is
-    const above = Math.max(this.rows, Math.ceil(MAX_SECRET / this.cols));
+    // As far up as the longest stored secret reaches, and the whole screen, where the cursor is
+    const above = Math.max(
+      this.rows,
+      Math.ceil(this.maxSecretLength() / Math.max(1, this.cols)),
+    );
     const rows = this.tail(lines + above);
     return {
-      output: rows.slice(-lines).join('\n'),
+      output: Number.isFinite(lines)
+        ? rows.slice(-lines).join('\n')
+        : rows.join('\n'),
       prompt: this.cursorLine(),
       screen: { cols: this.cols, rows: rows.join('\n') },
     };
@@ -308,7 +314,7 @@ export class OutputRecord {
     this.screen = new Terminal({
       cols,
       rows,
-      scrollback: RECORD_SCROLLBACK,
+      scrollback: XTERM_MAX_BUFFER_SIZE,
       scrollOnEraseInDisplay: true,
       allowProposedApi: true,
     });
@@ -354,11 +360,9 @@ export class OutputRecord {
       ? [...read(normal), ...read(active)]
       : read(normal);
   }
-  /** Full: the device may have printed more than this record keeps. */
+  /** Full: the device reached @xterm/headless's MAX_BUFFER_SIZE. */
   get overflowed(): boolean {
-    return (
-      this.screen.buffer.normal.length >= this.screen.rows + RECORD_SCROLLBACK
-    );
+    return this.screen.buffer.normal.length >= XTERM_MAX_BUFFER_SIZE;
   }
   dispose(): void {
     this.stop();
@@ -404,12 +408,30 @@ export class TerminalSessions {
     string,
     { conversation: string; value: string }
   >();
+  private seenSecretMax = 0;
   private conversations = new Map<string, Conversation>();
   private options: TerminalSessionsOptions;
   private maxSessions: number;
   constructor(options: TerminalSessionsOptions) {
     this.options = options;
-    this.maxSessions = options.maxSessions ?? DEFAULT_MAX_SESSIONS;
+    this.maxSessions =
+      options.maxSessions !== undefined &&
+      Number.isInteger(options.maxSessions) &&
+      options.maxSessions > 0
+        ? options.maxSessions
+        : Infinity;
+  }
+  private maxSecretLength(): number {
+    return Math.max(
+      this.seenSecretMax,
+      this.options.maxSecretLength?.() ?? 0,
+      maxSecretValueLength(
+        Array.from(
+          this.onceSecrets.entries(),
+          ([name, entry]) => [name, entry.value] as const,
+        ),
+      ),
+    );
   }
   /** One action of one conversation, as the tools' port calls it. */
   request(
@@ -577,7 +599,7 @@ export class TerminalSessions {
       !session ||
       (session.cols === cols && session.rows === rows) ||
       cols < 2 ||
-      rows < 2
+      rows < 1
     )
       return;
     session.cols = cols;
@@ -1063,8 +1085,6 @@ export class TerminalSessions {
         conversation,
         value: args.password,
       });
-      while (this.onceSecrets.size > 64)
-        this.onceSecrets.delete(this.onceSecrets.keys().next().value!);
     }
     const target: TerminalTarget = {
       ...(profile?.name ? { profile: profile.name } : {}),
@@ -1086,8 +1106,16 @@ export class TerminalSessions {
       rows: profile?.rows ?? DEFAULT_ROWS,
     };
     const env: ConnectEnv = {
-      secret: (name) =>
-        this.onceSecrets.get(name)?.value ?? this.options.secret(name),
+      secret: (name) => {
+        const onceEntry = this.onceSecrets.get(name);
+        if (onceEntry) return onceEntry.value;
+        const value = this.options.secret(name);
+        if (value) {
+          const expanded = maxSecretValueLength([[name, value]]);
+          if (expanded > this.seenSecretMax) this.seenSecretMax = expanded;
+        }
+        return value;
+      },
       keyFile: (path) => this.options.keyFile(path),
       trusted: (host, fingerprint) =>
         !!this.options.hostkeys?.has(host, fingerprint),
@@ -1149,7 +1177,7 @@ export class TerminalSessions {
         approval.fingerprint,
         request.challenge.keyType,
       );
-    own.count += 1;
+    own.count = nextConsoleCount(own.count);
     const id = `t${own.count}`;
     const name = profile?.name ?? explicit.target;
     const session = new TerminalSession(
@@ -1166,6 +1194,7 @@ export class TerminalSessions {
         this.options.onChange(conversation);
       },
       (bytes) => this.options.onOutput?.(conversation, id, bytes),
+      () => this.maxSecretLength(),
     );
     session.state = 'ready';
     session.origin = profile ? { profile: profile.name } : {};
@@ -1264,7 +1293,7 @@ export class TerminalSessions {
     session: TerminalSession,
     args: Record<string, unknown>,
   ): TerminalResult {
-    const lines = clamp(args.lines, 1, 2000, 50);
+    const lines = clamp(args.lines, 1, Infinity, 50);
     const { output, prompt, screen } = session.shows(lines);
     return {
       text: `${this.header(session)}\n### Output\n${
@@ -1281,9 +1310,11 @@ export class TerminalSessions {
     args: Record<string, unknown>,
     signal: AbortSignal,
   ): Promise<TerminalResult> {
-    const idleMs = clamp(args.idle_ms, 100, 30000, 600);
-    const timeoutMs = clamp(args.timeout_ms, 1000, 300000, 30000);
-    const retries = clamp(args.retries, 0, 5, 0);
+    const idleMs = clamp(args.idle_ms, 100, Infinity, 600);
+    // waitFor polls with WAIT_TICK_MS intervals against Date.now(), so bound timeoutMs only to avoid Date.now() + timeoutMs overflow.
+    const maxTimeoutMs = Math.max(1000, Number.MAX_SAFE_INTEGER - Date.now());
+    const timeoutMs = clamp(args.timeout_ms, 1000, maxTimeoutMs, 30000);
+    const retries = clamp(args.retries, 0, Infinity, 0);
     const pattern = regexArg(args.pattern);
     const absent = regexArg(args.absent);
     const changed = args.changed === true;
@@ -1594,15 +1625,13 @@ function lineWith(lines: string[], pattern?: RegExp): string {
   const line = lines.findLast((row) => pattern.test(row));
   return line === undefined ? '' : `${ENDED_ON}${line.trim()}`;
 }
-/** `changed`: what the device printed while the wait ran, its last lines when long. */
+/** `changed`: what the device printed while the wait ran. */
 function duringWait(printed: string[], overflowed = false): string {
-  const shown = printed.slice(-CHANGED_LINES);
-  const left = printed.length - shown.length;
-  const note = left
-    ? `(${overflowed ? 'at least ' : ''}${left} earlier lines left out)\n`
+  const note = overflowed
+    ? '(scrollback cap reached; earlier lines may be omitted)\n'
     : '';
   return `\n### During the wait\n${
-    shown.length ? note + shown.join('\n') : '(the device printed nothing)'
+    printed.length ? note + printed.join('\n') : '(the device printed nothing)'
   }`;
 }
 

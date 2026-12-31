@@ -1,6 +1,12 @@
 import type { LampState } from '../ink/theme.js';
 import type { CardLine } from '../ink/components/dialog_card.js';
 import type { KnowledgeConnectionStatus } from '../knowledge/connection.js';
+import {
+  syncsAny,
+  syncsKnowledge,
+  syncsMemory,
+  syncsPacks,
+} from '../knowledge/desktop-contract.js';
 import { terminalText } from '../ink/components/markdown_renderer.js';
 
 export const modeWord = (mode: 'hub' | 'local' | null | undefined): string =>
@@ -43,6 +49,14 @@ export function conditionWord(status: KnowledgeConnectionStatus): string {
   )[status.condition];
 }
 
+export function showKnowledgeSyncLamp(
+  status: KnowledgeConnectionStatus | undefined,
+): boolean {
+  return (
+    Boolean(status?.server) && (syncsKnowledge(status) || syncsMemory(status))
+  );
+}
+
 /**
  * The `/knowledge status` block: where sync stands on the first line, what is here and
  * the next step on the second, then the server's own words when it refused something.
@@ -57,8 +71,15 @@ export function knowledgeStatusLines(
       'knowledge · local only · no sync server',
       `  ${items} · /knowledge connect to choose a sync server`,
     ];
+  if (!syncsAny(status)) return ['knowledge · local only', `  ${items}`];
+  const subject =
+    syncsKnowledge(status) || syncsMemory(status)
+      ? 'knowledge'
+      : syncsPacks(status)
+        ? 'personal packs'
+        : 'knowledge';
   const head = [
-    'knowledge',
+    subject,
     conditionWord(status),
     oneLine(status.server),
     ...(status.lastSyncedAt
@@ -145,6 +166,7 @@ export function knowledgeSyncNotice(
   previous: string | undefined,
   status: KnowledgeConnectionStatus,
 ): { key: string; text: string | null } {
+  if (!showKnowledgeSyncLamp(status)) return { key: 'none', text: null };
   const key = status.server
     ? `${status.condition}${status.confirmation ? ':confirm' : ''}`
     : 'none';
@@ -205,23 +227,12 @@ function objectLine(
 }
 const lineCount = (text: string) =>
   text ? text.replace(/\n$/, '').split('\n').length : 0;
-const MAX_PREVIEW = 12;
 function textPreview(text: string): CardLine[] {
   const lines = text.replace(/\n$/, '').split('\n');
-  return [
-    ...lines.slice(0, MAX_PREVIEW).map((line) => ({
-      text: '+ ' + terminalText(line),
-      tone: 'added' as const,
-    })),
-    ...(lines.length > MAX_PREVIEW
-      ? [
-          {
-            text: `… +${lines.length - MAX_PREVIEW} lines`,
-            tone: 'faint' as const,
-          },
-        ]
-      : []),
-  ];
+  return lines.map((line) => ({
+    text: '+ ' + terminalText(line),
+    tone: 'added' as const,
+  }));
 }
 
 export const KNOWLEDGE_ACTIONS = new Set([
@@ -293,11 +304,8 @@ export function knowledgeApproval(
     }
     return {
       title: 'write knowledge',
-      body: shown.length ? shown.slice(0, 8).join('\n') : 'no readable change',
+      body: shown.length ? shown.join('\n') : 'no readable change',
       preview: [
-        ...(shown.length > 8
-          ? [{ text: `… +${shown.length - 8} more`, tone: 'faint' as const }]
-          : []),
         ...(chunks
           ? [
               {
@@ -330,7 +338,7 @@ export function knowledgeApproval(
       body: `${oneLine(String(change.server ?? ''))} · ${oneLine(String(change.origin ?? ''))}`,
       preview: [
         {
-          text: `${plural(Number(change.retained_local_items) || 0, 'local item')} will sync with this account`,
+          text: `${plural(Number(change.retained_local_items) || 0, 'local item')} on this device; the server decides which types sync`,
         },
         // The first time this account syncs on this device: where its content goes, and how to keep it here (#502)
         ...(change.first_sync === true
@@ -345,17 +353,26 @@ export function knowledgeApproval(
   if (name === 'knowledge_mode') {
     const local = change.mode === 'local';
     const kb = Math.ceil((Number(change.personal_bytes) || 0) / 1024);
+    const grants = Number(change.directory_grants) || 0;
+    const preserved = Number(change.team_copies_preserved) || 0;
+    const hasPending =
+      typeof change.pending_shares === 'number' &&
+      Number.isFinite(change.pending_shares);
+    const impact: string[] = [];
+    if (grants > 0) impact.push(`ends ${plural(grants, 'folder grant')}`);
+    if (hasPending) impact.push(`pending shares ${change.pending_shares}`);
     return {
       title: 'change sync mode',
       body: `to ${modeWord(change.mode)}`,
       preview: local
         ? [
             { text: `removes ${kb} KB of personal content from the server` },
+            ...(impact.length ? [{ text: impact.join(' · ') }] : []),
             {
-              text: `ends ${plural(Number(change.directory_grants) || 0, 'folder grant')} · pending shares ${change.pending_shares ?? 'unknown'}`,
-            },
-            {
-              text: `the local copy stays · ${teamCopies(Number(change.team_copies_preserved) || 0)} stay`,
+              text:
+                preserved > 0
+                  ? `the local copy stays · ${teamCopies(preserved)} stay`
+                  : 'the local copy stays',
               tone: 'faint' as const,
             },
           ]

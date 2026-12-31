@@ -46,7 +46,10 @@ export function automationStatus(
   const part = (mark: string, words: string, time: string): string =>
     `${mark}${p.reset} ${p.text}${words}${p.reset}${time ? `${p.dim} · ${time}${p.reset}` : ''}`;
   const goal = (time: boolean): string => {
-    if (!view.goal) return '';
+    if (!view.goal) {
+      if (view.unreadableGoal) return part(`${p.red}◎`, 'goal unreadable', '');
+      return '';
+    }
     const { status, doing } = view.goal;
     return part(
       (status === 'paused' ? lampSgr('wait') : lamp(doing === 'turn')) + '◎',
@@ -134,10 +137,35 @@ export function automationWords(
 ): string {
   const p = palette();
   const faint = (text: string): string => `${p.faint}${text}${p.reset}`;
-  if (!view.goal)
+  if (!view.goal) {
+    if (view.unreadableGoal) {
+      const next = '/goal clear';
+      const summary = terminalText(view.unreadableGoal);
+      const lead = 'goal unreadable: ';
+      const words = (cells: number): string =>
+        `${p.red}${lead}${p.reset}${p.text}${truncate(summary, cells)}${p.reset}`;
+      const cut = room - lead.length - stringWidth(` · ${next}`);
+      return firstFit(room, [
+        ...(hint !== 'none'
+          ? [
+              words(SUMMARY_CELLS) + faint(` · ${next}`),
+              ...(cut >= LEAST_SUMMARY
+                ? [words(cut) + faint(` · ${next}`)]
+                : []),
+              faint(`goal unreadable · ${next}`),
+              faint(next),
+            ]
+          : []),
+        words(SUMMARY_CELLS),
+        ...(room >= lead.length + LEAST_SUMMARY
+          ? [words(room - lead.length)]
+          : []),
+      ]);
+    }
     return view.loops.length && hint !== 'none'
       ? firstFit(room, [faint('/loop lists them')])
       : '';
+  }
   const { status, outOfBudget } = view.goal;
   const active = status === 'active';
   const next = active

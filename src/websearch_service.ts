@@ -60,8 +60,8 @@ function diagnostic(
       : /\bhttp \d{3}\b/i.test(detail)
         ? `HTTP failure on ${host}: ${detail}`
         : `native search on ${host}: ${detail}`;
-  for (const value of [connection.apiKey, query].filter(Boolean))
-    message = message.replaceAll(value, '[redacted]');
+  if (connection.apiKey)
+    message = message.replaceAll(connection.apiKey, '[redacted]');
   return message;
 }
 function resultText(
@@ -81,8 +81,7 @@ function resultText(
     if (item.snippet) lines.push(`   ${item.snippet}`);
     lines.push('');
   }
-  // Bound what the model reads even if a provider ignores a requested result limit.
-  return lines.join('\n').trimEnd().slice(0, 60000);
+  return lines.join('\n').trimEnd();
 }
 /** How long a provider's own search may take, and then DuckDuckGo's two endpoints. */
 const NATIVE_MS = 360_000;
@@ -245,10 +244,8 @@ export class WebSearchService {
       let fallback = networkErrorReason(
         new Error(error instanceof Error ? error.message : String(error)),
       );
-      for (const value of [connection?.apiKey, text].filter(
-        (item): item is string => Boolean(item),
-      ))
-        fallback = fallback.replaceAll(value, '[redacted]');
+      if (connection?.apiKey)
+        fallback = fallback.replaceAll(connection.apiKey, '[redacted]');
       throw new Error(
         reason ? `native search: ${reason}; ${fallback}` : fallback,
         { cause: error },

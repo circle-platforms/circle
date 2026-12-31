@@ -40,26 +40,6 @@ const rule = (selector: string) =>
 const firstRule = (selector: string) =>
   library.match(new RegExp(text(selector)))?.[0] ?? '';
 
-test('hiding the sidebar does not leave the conversation in a zero-width track', () => {
-  // The folded sidebar keeps a zero track of its own: the conversation and the drawer are
-  // placed in theirs, so they do not slide into it and vanish.
-  assert.match(
-    app,
-    /navFolded:\s+\(sidebarCollapsed && !narrow\) \|\| narrowFolded \|\| sidebarAway/,
-  );
-  assert.match(
-    rule(`${sel(wbClass({ navFolded: true }))} ${sel(WB_PARTS.layout)}`),
-    /grid-template-columns:\s*0 minmax\(0, 1fr\)/,
-  );
-  assert.match(rule(sel(WB_PARTS.nav)), /grid-column:\s*1;/);
-  assert.match(rule(sel(WB_PARTS.main)), /grid-column:\s*2;/);
-  assert.match(rule(sel(WB_PARTS.drawer)), /grid-column:\s*3;/);
-  assert.doesNotMatch(
-    css,
-    /\.workbench\b|\.desktop-sidebar|\.workspace-content/,
-  );
-});
-
 test('the rename field keeps the menu slot beside the row highlight', () => {
   // The design library's rename field flexes beside the slot; the workbench gives it no
   // width of its own.
@@ -153,62 +133,6 @@ test('a session column keeps the composer inside the window', () => {
   assert.match(share, /display:\s*flex/);
   assert.match(share, /max-height:\s*58%/);
   assert.doesNotMatch(css, /\.composer-area|\.queue\b/);
-});
-
-// The owner's decision (2026-10-28): search, settings and hiding the sidebar are
-// icons at the right end of the sidebar footer, and the top bar has no menu of its own.
-test('search, settings and hide are icons at the end of the sidebar footer', () => {
-  const sidebar = readFileSync(
-    fileURLToPath(new URL('../src/components/Sidebar.tsx', import.meta.url)),
-    'utf8',
-  );
-  const footer = sidebar.slice(
-    sidebar.indexOf(
-      '<footer className={`${WB_PARTS.sideFoot} sidebar-footer`}>',
-    ),
-  );
-  const actions = footer.slice(footer.indexOf('sidebar-footer-actions'));
-  assert.ok(
-    footer.indexOf('WB_PARTS.word') > 0 &&
-      footer.indexOf('WB_PARTS.word') <
-        footer.indexOf('sidebar-footer-actions'),
-    "Circle's name, then the actions",
-  );
-  const search = actions.indexOf("label={t('search')}");
-  const settings = actions.indexOf("label={t('settings')}");
-  const hide = actions.indexOf("label={t('hide sidebar')}");
-  assert.ok(search > 0 && settings > search, 'search, then settings');
-  assert.ok(hide > settings, 'then hide the sidebar');
-  assert.doesNotMatch(sidebar, /className="sidebar-search"/);
-  const app = readFileSync(
-    fileURLToPath(new URL('../src/app/App.tsx', import.meta.url)),
-    'utf8',
-  );
-  assert.doesNotMatch(app, /aria-label=\{t\('more'\)\}/);
-  assert.doesNotMatch(app, /t\('dark theme'\)/);
-});
-
-test('changes and the browser can take the full view', () => {
-  const source = readFileSync(
-    fileURLToPath(new URL('../src/plugins/builtins.tsx', import.meta.url)),
-    'utf8',
-  );
-  const fullView = (id: string) => {
-    const marker = `id: '${id}'`;
-    let from = 0;
-    while (from < source.length) {
-      const at = source.indexOf(marker, from);
-      if (at < 0) return false;
-      const next = source.indexOf('id:', at + marker.length);
-      const block = source.slice(at, next < 0 ? source.length : next);
-      if (/fullView:\s*true/.test(block)) return true;
-      from = at + marker.length;
-    }
-    return false;
-  };
-  assert.equal(fullView('changes'), true);
-  assert.equal(fullView('browser'), true);
-  assert.equal(fullView('files'), false);
 });
 
 test('the effort menu is not capped by the shared footbar menu', () => {

@@ -37,7 +37,6 @@ const aliases = {
   'control-border': 'line-control',
   secondary: 'text-secondary',
   muted: 'text-tertiary',
-  subtle: 'surface-sunken',
   accent: 'area-knowledge',
   violet: 'area-workflow',
   attention: 'area-task',

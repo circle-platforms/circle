@@ -7,8 +7,7 @@ import lockfile from 'proper-lockfile';
 import { isRecord, readJson, writePrivateJson } from './settings.js';
 
 export class ExtensionSecretError extends Error {}
-const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
-const MAX_VALUE_BYTES = 4096;
+const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 export const extensionSecretsDir = (home: string): string =>
   join(home, 'extension_secrets');
 
@@ -21,8 +20,6 @@ function checkName(name: unknown): asserts name is string {
 export function checkSecretValue(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !value)
     throw new ExtensionSecretError('a secret value must be a non-empty string');
-  if (Buffer.byteLength(value) > MAX_VALUE_BYTES)
-    throw new ExtensionSecretError('a secret value may be at most 4096 bytes');
   if (value.includes('\0'))
     throw new ExtensionSecretError('a secret value may not contain NUL');
 }

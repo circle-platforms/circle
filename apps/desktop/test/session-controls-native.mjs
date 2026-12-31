@@ -204,15 +204,18 @@ async function verify(language) {
       await send(queued(i), i === 1 ? 'Alt+Enter' : 'Enter');
       await row(queued(i)).waitFor();
     }
-    await send(overflow, 'Control+Enter');
-    await page
-      .getByText(
-        words('up to 10 messages can be queued', '最多可排队 10 条消息'),
-        { exact: false },
-      )
-      .first()
-      .waitFor();
-    assert.equal(await box.inputValue(), overflow);
+    await send(overflow, 'Enter');
+    await row(overflow).waitFor();
+    assert.equal(await box.inputValue(), '');
+    assert.equal(
+      await page
+        .getByText(
+          words('up to 10 messages can be queued', '最多可排队 10 条消息'),
+          { exact: false },
+        )
+        .count(),
+      0,
+    );
     if (zh) {
       await row(queued(10))
         .getByRole('button', { name: '排队消息操作' })
@@ -249,8 +252,7 @@ async function verify(language) {
       queued(1),
       queued(2),
     ]);
-    assert.equal(await box.inputValue(), overflow);
-    await box.press('Control+Enter');
+    await action(overflow, words('send through here', '发送到此条'));
     await page.getByText(queueDone, { exact: true }).waitFor();
     assert.deepEqual(userMessages((await requests())[2]).slice(-2), [
       edited,

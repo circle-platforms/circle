@@ -18,15 +18,7 @@ import { folderMadeAgainText } from './workspace_folder.js';
 import { loadToolPrompt } from './system_prompt.js';
 import { applyPatch, patchFilePaths, patchSummary } from './apply_patch.js';
 import { QUESTION_SCHEMA } from './questions.js';
-import {
-  JobRegistry,
-  LONG_SLEEP_SECONDS,
-  commandAnswer,
-  jobLine,
-  jobNotice,
-  leadingSleep,
-} from './jobs.js';
-import { envFlag } from './model_guard.js';
+import { JobRegistry, commandAnswer, jobLine, jobNotice } from './jobs.js';
 import {
   DEFAULT_LINES,
   MAX_LINE_CHARS,
@@ -48,16 +40,16 @@ import {
   SKILLS_ROOT,
 } from './local_skills.js';
 import { runScript } from './script_runs.js';
-import { redact } from './redact.js';
-import { secretsNamedIn } from './secrets.js';
+import {
+  identityShown,
+  secretByteLookaheadOf,
+  secretLookahead,
+  secretsNamedIn,
+  withSecretLookahead,
+} from './secrets.js';
 import { discoverServer } from './server_resolution.js';
 import { tlsAwareFetch } from './tls_trust.js';
-import {
-  filesUnder,
-  partNote,
-  SearchClock,
-  WALK_LIMITS,
-} from './folder_walk.js';
+import { filesUnder } from './folder_walk.js';
 import type { CircleSettings } from './settings.js';
 import { GREP_SCHEMA, grepSearch } from './grep_tool.js';
 import { takeScreenshot, type ScreenshotOptions } from './screenshot.js';
@@ -99,6 +91,17 @@ export interface ToolHooks {
     context: Pick<ToolContext, 'sessionId'>,
   ) => import('./jobs.js').JobOwner;
   displayCommand?: (rawCommand: string, context: ToolContext) => string;
+  rawWorkflowCommand?: (context: ToolContext) => boolean;
+  onWorkflowCommandResult?: (
+    sessionId: string,
+    callId: string,
+    result: {
+      code: number | null;
+      output: string;
+      stderr: string;
+      timedOut?: boolean;
+    },
+  ) => void;
   todos?: (todos: Todo[]) => void;
   question?: (
     args: Record<string, unknown>,
@@ -142,10 +145,8 @@ export interface ToolHooks {
     context: ToolContext,
   ) => Promise<{ model: string; text: string }>;
 }
-/** How many paths one `glob` answer lists. */
-const GLOB_LIMIT = 5000;
-/** What `glob` answers. That paths were left out stands before them: of a long answer the model is given the start. */
-export function pathList(paths: string[], limit = GLOB_LIMIT): string {
+/** What `glob` answers. Lists all matched paths unless a caller passes an explicit limit. */
+export function pathList(paths: string[], limit = paths.length): string {
   const shown = paths.slice(0, limit).join('\n');
   return paths.length > limit
     ? `Note: the first ${limit} of ${paths.length} paths. Narrow the pattern or the path to see the rest.\n\n${shown}`
@@ -177,7 +178,11 @@ const answerCommand = (
   exitCode: number | null | undefined,
   timedOut = false,
 ): string => {
-  context.onCommandResult?.({ code: exitCode ?? null, output });
+  context.onCommandResult?.({
+    code: exitCode ?? null,
+    output,
+    ...(timedOut ? { timedOut: true } : {}),
+  });
   return commandAnswer(output, exitCode, timedOut);
 };
 export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
@@ -605,15 +610,8 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         );
       sandbox.checkFolder(cwd);
       await authorizeSearch(sandbox, mutations, cwd, context);
-      const clock = new SearchClock(WALK_LIMITS, context.signal);
-      const { files, stopped } = await filesUnder(
-        pattern,
-        cwd,
-        clock,
-        context.signal,
-      );
-      const list = pathList(files.map((path) => join(cwd, path)));
-      return stopped ? `${list}\n\n${partNote(clock)}` : list;
+      const { files } = await filesUnder(pattern, cwd, context.signal);
+      return pathList(files.map((path) => join(cwd, path)));
     },
   );
   add('grep', 'read', GREP_SCHEMA, async (args, context) => {
@@ -689,14 +687,30 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           );
           return `In background: ${jobLine(job)}. A notice will arrive when it ends; do not poll or sleep.`;
         }
+        const rawWorkflow = hooks.rawWorkflowCommand?.(context) === true;
         const result = await hooks.jobs.execute(
           command,
           owner,
           context.signal,
           args.timeout === undefined ? undefined : Number(args.timeout),
+          undefined,
+          undefined,
+          rawWorkflow ? { wholeOutput: true, separateStderr: true } : undefined,
         );
         if (result.job) return result.output;
-        return answerCommand(context, result.output, result.exit_code);
+        if (rawWorkflow && context.callId)
+          hooks.onWorkflowCommandResult?.(context.sessionId, context.callId, {
+            code: result.exit_code ?? null,
+            output: result.output,
+            stderr: result.stderr ?? '',
+            ...(result.timedOut ? { timedOut: true } : {}),
+          });
+        return answerCommand(
+          context,
+          result.output,
+          result.exit_code,
+          result.timedOut,
+        );
       }
       if (args.background === true)
         throw new Error('background commands are not available here');
@@ -715,37 +729,6 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       );
     },
   );
-  if (hooks.jobs) {
-    // A call that waits where a notice would come is refused, with what to do instead. A
-    // subagent gets no turn when a job ends: it is told of `wait_jobs`, where the
-    // conversation is told to end its turn.
-    execute.refuse = (args, context) => {
-      if (
-        typeof args.command !== 'string' ||
-        args.background === true ||
-        !envFlag('CIRCLE_SLEEP_GUARD')
-      )
-        return undefined;
-      const subagent = hooks.jobOwner?.(context)?.parent !== undefined;
-      const sleep = leadingSleep(args.command);
-      if (!sleep || sleep.seconds < LONG_SLEEP_SECONDS) return undefined;
-      const rest = Array.from(
-        (context.shown?.(sleep.rest) ?? sleep.rest).replace(/\s+/g, ' '),
-      );
-      const what = rest.length
-        ? `\`${sleep.sleep}\` followed by \`${rest.slice(0, 200).join('')}${rest.length > 200 ? '…' : ''}\``
-        : `standalone \`${sleep.sleep}\``;
-      const condition =
-        'run a command that exits once it is true with background: true, such as `until grep -q READY server.log; do sleep 2; done`';
-      return (
-        `Blocked: ${what}. Nothing was run: a foreground command that starts by sleeping ${LONG_SLEEP_SECONDS} seconds or more is refused. ` +
-        (subagent
-          ? `To wait for a background job you started, call wait_jobs with its id. To wait for something else, ${condition}, then call wait_jobs with its id. `
-          : `To wait for a background job you started, end your turn: you will be notified when it ends. To wait for something else, ${condition}: its notice arrives when it exits. `) +
-        'Do not chain shorter sleeps to work around this block.'
-      );
-    };
-  }
   if (hooks.localSkills) {
     const localSkills = hooks.localSkills;
     const root = localSkills.root ?? SKILLS_ROOT;
@@ -846,7 +829,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
             'Standard input; %NAME% or ${NAME} placeholders expand at execution',
           ),
           timeout: integer(
-            'Seconds the script may run before it is ended, at most 600; without it, a run still going after 120 seconds goes on as a background job',
+            'Seconds the script may run before it is ended (up to the Node.js 32-bit timer ceiling, 2147483 seconds); without it, a run still going after 120 seconds goes on as a background job',
             0,
           ),
           background: {
@@ -926,6 +909,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     // It expands %NAME% in the arguments and the standard input itself, so the harness is told which secrets a call takes
     tools.at(-1)!.secretsUsed = (args, known) =>
       secretsNamedIn([args.args, args.stdin], known);
+    tools.at(-1)!.rawHostOutput = true;
   }
   if (hooks.jobs) {
     add('list_jobs', 'read', schema({}), async (_args, context) => {
@@ -990,7 +974,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
       schema(
         {
           job_ids: { type: 'array', items: { type: 'string' } },
-          timeout_s: { type: 'integer', minimum: 1, maximum: 600 },
+          timeout_s: { type: 'integer', minimum: 1, maximum: 2_147_483 },
         },
         ['job_ids'],
       ),
@@ -1011,8 +995,16 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         return ended.length
           ? ended
               .map((job) =>
-                jobNotice(job, (text) =>
-                  redact(hooks.jobs!.redact(text, job.sessionId)),
+                jobNotice(
+                  job,
+                  job.kind === 'shell'
+                    ? identityShown
+                    : withSecretLookahead(
+                        (text: string) =>
+                          hooks.jobs!.redact(text, job.sessionId),
+                        () => secretLookahead(hooks.jobs!.redact),
+                        () => secretByteLookaheadOf(hooks.jobs!.redact),
+                      ),
                 ),
               )
               .join('\n\n') +
@@ -1095,7 +1087,10 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               'Include all necessary context and specify the expected output format.',
           ),
           subagent_type: text(
-            'The type of subagent to use. Must be one of the available agent types listed in the tool description.',
+            'The type of subagent to use. Must be one of the available agent types listed in the tool description. Required when resume is not set.',
+          ),
+          resume: text(
+            'Optional agent_id of an earlier subagent of this conversation to continue with its prior context and role.',
           ),
           background: {
             type: 'boolean',
@@ -1105,7 +1100,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               'need before your next step.',
           },
         },
-        ['description', 'subagent_type'],
+        ['description'],
       ),
       hooks.task,
     );
@@ -1188,7 +1183,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     schema(
       {
         query: text('Search query'),
-        num_results: { type: 'integer', minimum: 1, maximum: 10 },
+        num_results: { type: 'integer', minimum: 1 },
       },
       ['query'],
     ),

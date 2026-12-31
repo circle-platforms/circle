@@ -59,15 +59,7 @@ const methods: Record<WorkspaceService, ReadonlySet<string>> = {
   ]),
   // The window reads Git; staging, committing, pushing and merging are Circle's, in the
   // conversation, so the window cannot ask for them.
-  git: new Set([
-    'status',
-    'snapshot',
-    'changes',
-    'diff',
-    'branches',
-    'history',
-    'commitDiff',
-  ]),
+  git: new Set(['status', 'snapshot', 'changes', 'diff', 'branches']),
   tasks: new Set([
     'enqueue',
     'adoptProposal',
@@ -77,8 +69,6 @@ const methods: Record<WorkspaceService, ReadonlySet<string>> = {
     'retry',
     'events',
     'settings',
-    'createIntegration',
-    'mergeCandidates',
     'review',
     'reject',
     'artifacts',

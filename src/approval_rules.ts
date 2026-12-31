@@ -1,12 +1,8 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { matchPattern } from './file_patterns.js';
 import { isRecord, writePrivateJson } from './settings.js';
-import {
-  currentMcpRuleTool,
-  namePart,
-  prefixedToolName,
-} from './mcp_config.js';
+import { namePart } from './mcp_config.js';
 
 // A rule names a tool, what it matches, and what to do about it: allow it
 // without a card, deny it, or ask every time, in every mode. The layers are the
@@ -177,16 +173,9 @@ export function ruleNames(
   rule: ApprovalRule,
   tool: string,
   mcp?: McpToolOwner,
-  layer?: RuleLayer,
+  _layer?: RuleLayer,
 ): boolean {
   if (rule.tool === '*' || rule.tool === tool) return true;
-  if (
-    mcp &&
-    layer === 'project' &&
-    rule.effect === 'deny' &&
-    rule.tool === prefixedToolName(mcp.server, mcp.tool)
-  )
-    return true;
   if (!rule.tool.startsWith('mcp__')) return false;
   const named = mcpRuleName(rule.tool);
   if (
@@ -295,89 +284,4 @@ export function dropFileRule(
       }
     }
   return undefined;
-}
-
-/** Where Circle records the migrations of the data folder it has made, so each is made once. */
-const MIGRATIONS = 'migrations.json';
-/**
- * Your approvals.json's rules written with the MCP tool names of the format before this one (`<server>_<tool>`),
- * rewritten once with the current ones (`mcp__<server>__<tool>`), for the servers of your own: those in your
- * settings, for every project and for one. An allow is renamed; a deny or an ask keeps its name, so it still applies
- * to whatever it named, and is added under the new one too. The file as it was is kept beside it as
- * `approvals.json.mcp-names.migrated`, and that this ran is recorded in migrations.json in the data folder. A
- * project's approvals.json is not rewritten: its deny written with an old name is read as denying the server's tool
- * too (ruleNames). Returns what was done.
- */
-export function migrateMcpRuleNames(options: {
-  home: string;
-  servers: string[];
-  reserved: Set<string>;
-}): string[] {
-  const record = join(options.home, MIGRATIONS);
-  let done: Record<string, unknown> = {};
-  try {
-    const value: unknown = JSON.parse(readFileSync(record, 'utf8'));
-    if (isRecord(value)) done = value;
-  } catch {
-    // Nothing recorded yet
-  }
-  if (done.mcpRuleNames !== undefined) return [];
-  const notes: string[] = [];
-  const file = join(options.home, 'approvals.json');
-  if (existsSync(file)) {
-    let value: unknown;
-    try {
-      value = JSON.parse(readFileSync(file, 'utf8'));
-    } catch {
-      // A file that cannot be read is a layer that says nothing: it is tried again once it can be
-      return notes;
-    }
-    if (!isRecord(value) || !Array.isArray(value.rules)) return notes;
-    const rules: unknown[] = value.rules;
-    const next: unknown[] = [];
-    let changed = 0;
-    const same = (a: Record<string, unknown>, b: Record<string, unknown>) =>
-      a.tool === b.tool && a.pattern === b.pattern && a.effect === b.effect;
-    for (const entry of rules) {
-      next.push(entry);
-      if (!isRecord(entry) || typeof entry.tool !== 'string') continue;
-      const current = currentMcpRuleTool(
-        entry.tool,
-        options.servers,
-        options.reserved,
-      );
-      if (!current) continue;
-      const renamed = { ...entry, tool: current };
-      changed++;
-      if (entry.effect === 'allow') next[next.length - 1] = renamed;
-      else if (!rules.some((rule) => isRecord(rule) && same(rule, renamed)))
-        next.push(renamed);
-    }
-    if (changed) {
-      let kept = `${file}.mcp-names.migrated`;
-      for (let n = 2; existsSync(kept); n++)
-        kept = `${file}.mcp-names.migrated.${n}`;
-      try {
-        copyFileSync(file, kept);
-        writePrivateJson(file, { ...value, rules: next });
-      } catch (error) {
-        return [
-          `your approvals.json: the MCP tool names of its rules could not be rewritten: ${error instanceof Error ? error.message : String(error)}`,
-        ];
-      }
-      notes.push(
-        `your approvals.json: ${changed} rule${changed === 1 ? '' : 's'} now name MCP tools as mcp__<server>__<tool>, a deny under its old name as well; the file as it was is ${kept.split(/[\\/]/).at(-1)}`,
-      );
-    }
-  }
-  try {
-    mkdirSync(options.home, { recursive: true });
-    writePrivateJson(record, {
-      ...done,
-      mcpRuleNames: new Date().toISOString(),
-    });
-  } catch {
-    // Not recorded: it runs again, and finds nothing left to rename
-  }
-  return notes;
 }

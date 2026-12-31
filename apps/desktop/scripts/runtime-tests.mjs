@@ -50,6 +50,36 @@ async function prepared() {
       throw Error(`missing ${name} developer tool entry`);
   }
 }
+if (process.argv.includes('--rows')) {
+  const rowsPath = join(root, '../../tests/rows/desktop-runtime.json');
+  const rows = JSON.parse(await readFile(rowsPath, 'utf8'));
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw Error(`expected non-empty rows array in ${rowsPath}`);
+  }
+  const receipts = join(root, 'artifacts/runtime-progress/runner');
+  await mkdir(receipts, { recursive: true });
+  const result = runRuntimeTestGroups({
+    executable: process.execPath,
+    tsxPath: join(root, '../../node_modules/tsx/dist/cli.mjs'),
+    groups: [
+      {
+        name: 'desktop-rows',
+        files: [
+          '--test-name-pattern=^desktop-runtime\\.json\\[',
+          join(root, '../../tests/rows.test.ts'),
+        ],
+      },
+    ],
+    ci: Boolean(process.env.CI && process.env.CI !== 'false'),
+    receiptDirectory: await mkdtemp(join(receipts, 'attempt-')),
+    env: {
+      ...process.env,
+      CIRCLE_ONLY_ROWS_FILE: 'desktop-runtime.json',
+    },
+  });
+  process.exitCode = result.exitCode;
+  process.exit(result.exitCode);
+}
 try {
   await prepared();
 } catch {
@@ -62,24 +92,30 @@ if (process.argv.includes('--prepare-only')) {
   const tests = (await readdir(join(root, 'test')))
     .filter((name) => name.endsWith('.test.ts'))
     .map((name) => join(root, 'test', name));
-  const receipts = join(root, 'artifacts/runtime-progress/runner');
-  await mkdir(receipts, { recursive: true });
-  const result = runRuntimeTestGroups({
-    executable: process.execPath,
-    tsxPath: join(root, '../../node_modules/tsx/dist/cli.mjs'),
-    groups: runtimeTestGroups(tests),
-    ci: Boolean(process.env.CI && process.env.CI !== 'false'),
-    receiptDirectory: await mkdtemp(join(receipts, 'attempt-')),
-    env: {
-      ...process.env,
-      ...(process.env.CI && process.env.CI !== 'false'
-        ? {
-            CIRCLE_NATIVE_TEST_PROGRESS_DIR:
-              process.env.CIRCLE_NATIVE_TEST_PROGRESS_DIR ??
-              join(root, 'artifacts/runtime-progress'),
-          }
-        : {}),
-    },
-  });
-  process.exitCode = result.exitCode;
+  if (tests.length === 0) {
+    console.log(
+      'No desktop unit test files to run; desktop rows run under npm --prefix apps/desktop test',
+    );
+  } else {
+    const receipts = join(root, 'artifacts/runtime-progress/runner');
+    await mkdir(receipts, { recursive: true });
+    const result = runRuntimeTestGroups({
+      executable: process.execPath,
+      tsxPath: join(root, '../../node_modules/tsx/dist/cli.mjs'),
+      groups: runtimeTestGroups(tests),
+      ci: Boolean(process.env.CI && process.env.CI !== 'false'),
+      receiptDirectory: await mkdtemp(join(receipts, 'attempt-')),
+      env: {
+        ...process.env,
+        ...(process.env.CI && process.env.CI !== 'false'
+          ? {
+              CIRCLE_NATIVE_TEST_PROGRESS_DIR:
+                process.env.CIRCLE_NATIVE_TEST_PROGRESS_DIR ??
+                join(root, 'artifacts/runtime-progress'),
+            }
+          : {}),
+      },
+    });
+    process.exitCode = result.exitCode;
+  }
 }

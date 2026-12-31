@@ -24,20 +24,9 @@ import {
   type ScopedRule,
 } from './instruction_files.js';
 import { readImports, type ImportRules } from './instruction_imports.js';
-import { CONTEXT_FILE_CAP } from './memory_sources.js';
 import { ruleMatcher } from './path_glob.js';
 import { canonicalPath } from './paths.js';
 import type { InstructionLoad, Message } from './types.js';
-
-/** What a file cut at the cap ends with: the rest is the model's to read when the work needs it. */
-export const DEMAND_CUT = `[truncated: this file is longer than ${CONTEXT_FILE_CAP} bytes; read the rest with read_file when the work needs it]`;
-
-/** One message carries this much text of the files it gives: the rest are named, and left to read_file. */
-export const DEMAND_MESSAGE_CAP = 2 * CONTEXT_FILE_CAP;
-
-/** How many of a rule's patterns the message and the conversation's record name, each this long at most. */
-const SHOWN_GLOBS = 12;
-const SHOWN_GLOB_LENGTH = 120;
 
 /**
  * Folders whose files are other people's packages or the repository's own records: a file
@@ -161,7 +150,6 @@ export function instructionsFor(
       gate,
       ...(source.userHome ? { userHome: source.userHome } : {}),
       seen: have(),
-      cut: DEMAND_CUT,
     };
     return {
       seen: have(),
@@ -169,7 +157,6 @@ export function instructionsFor(
       ...(gate.excluded ? { excluded: gate.excluded } : {}),
       imports: (path: string, text: string, owner: Owner) =>
         readImports(path, text, owner, rules),
-      cut: DEMAND_CUT,
       ...(source.listed ? { listed: source.listed } : {}),
     };
   };
@@ -194,14 +181,7 @@ export function instructionsFor(
         ...(parent ? { parent } : {}),
         ...(all
           ? {
-              globs: all
-                .slice(0, SHOWN_GLOBS)
-                .map((glob) =>
-                  Array.from(glob).slice(0, SHOWN_GLOB_LENGTH).join(''),
-                ),
-              ...(all.length > SHOWN_GLOBS
-                ? { moreGlobs: all.length - SHOWN_GLOBS }
-                : {}),
+              globs: [...all],
               allGlobs: all,
             }
           : {}),
@@ -267,14 +247,7 @@ export function instructionsFor(
       });
     }
   }
-  // What is too much for one message is named: the model reads it when the work needs it
-  let room = DEMAND_MESSAGE_CAP;
-  return out.map((file, index) => {
-    const size = Buffer.byteLength(file.text);
-    if (index > 0 && size > room) return { ...file, text: '', omitted: true };
-    room -= size;
-    return file;
-  });
+  return out;
 }
 
 /** For finding which file a name is, where whose it is does not matter. */

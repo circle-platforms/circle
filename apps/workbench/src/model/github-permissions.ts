@@ -3,10 +3,9 @@ import type { GitHubConnectionState } from '../../../../src/github_connection';
 export function githubPermissions(view: GitHubConnectionState) {
   const valid = (value: unknown): value is string[] =>
     Array.isArray(value) &&
-    value.length <= 100 &&
     value.every(
       (scope) =>
-        typeof scope === 'string' && /^[a-z][a-z0-9_:.-]{0,127}$/.test(scope),
+        typeof scope === 'string' && /^[a-z][a-z0-9_:.-]*$/.test(scope),
     );
   const requested =
     valid(view.requestedAdditionalScopes) &&

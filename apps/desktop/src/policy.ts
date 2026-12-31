@@ -1,11 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
 import { resolve, relative, isAbsolute, extname } from 'node:path';
 export const APP_ORIGIN = 'circle://workbench';
-export const MAX_FILE_BYTES = 4_000_000;
-// Pictures and PDFs go to the model whole, as the core takes them
-export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
-export const MAX_EXPORT_BYTES = 8_000_000;
-export const MAX_TEXT_PREVIEW = 256_000;
 export function trustedAppUrl(value: string) {
   try {
     const url = new URL(value);
@@ -84,7 +79,9 @@ export function validSaveName(value: unknown) {
   if (
     typeof value !== 'string' ||
     !value.trim() ||
-    value.length > 180 ||
+    (process.platform === 'win32'
+      ? value.length > 255
+      : Buffer.byteLength(value, 'utf8') > 255) ||
     /[\\/\0\r\n]/.test(value) ||
     value === '.' ||
     value === '..'
@@ -104,15 +101,13 @@ export function parseImageDataUrl(value: unknown): {
   mime: string;
   bytes: Buffer;
 } {
-  if (typeof value !== 'string' || value.length > MAX_MEDIA_BYTES * 1.4)
-    throw Error('invalid image');
+  if (typeof value !== 'string') throw Error('invalid image');
   const match = /^data:([a-z]+\/[a-z]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(
     value,
   );
   if (!match || !IMAGE_TYPES.has(match[1]!)) throw Error('invalid image');
   const bytes = Buffer.from(match[2]!, 'base64');
-  if (!bytes.length || bytes.length > MAX_MEDIA_BYTES)
-    throw Error('invalid image');
+  if (!bytes.length) throw Error('invalid image');
   return { mime: match[1]!, bytes };
 }
 export function safeExternalUrl(value: string) {
@@ -128,9 +123,4 @@ export function safeExternalUrl(value: string) {
   } catch {
     return undefined;
   }
-}
-export function boundedText(value: unknown, maxBytes: number) {
-  if (typeof value !== 'string' || Buffer.byteLength(value, 'utf8') > maxBytes)
-    throw Error('text exceeds the allowed size');
-  return value;
 }

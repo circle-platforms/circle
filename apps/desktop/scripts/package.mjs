@@ -75,7 +75,7 @@ const paths = await packager({
       : platform === 'win32'
         ? join(root, 'dist/assets/circle.ico')
         : join(root, 'dist/assets/circle.png'),
-  asar: { unpack: '**/{node_modules,tools}/**' },
+  asar: { unpack: '{**/{node_modules,tools}/**,**/folder_walk_worker.mjs}' },
   overwrite: true,
   prune: false,
 });

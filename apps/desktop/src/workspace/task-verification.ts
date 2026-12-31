@@ -128,7 +128,7 @@ async function git(
 ): Promise<string> {
   const result = await exec('git', ['-C', workspace, ...args], {
     encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
+    maxBuffer: Infinity,
     signal,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
   });
@@ -623,7 +623,7 @@ function sourcePath(workspace: string, path: string): string {
     return full;
   }
 }
-/** Bounded actual worker results, with failures retained ahead of successful output. */
+/** Actual worker results, with failures retained ahead of successful output. */
 export function workerProcessEvidence(
   events: import('../../../../src/events.ts').CircleEvent[],
 ) {
@@ -632,39 +632,35 @@ export function workerProcessEvidence(
   const successful = results.filter(
     (event) => event.payload.status === 'success',
   );
-  const selected = [...failed, ...successful].slice(0, 64);
-  let budget = 48_000;
+  const selected = [...failed, ...successful];
   const entries = selected.map((event) => {
     const raw = String(event.payload.output ?? '');
-    const limit = Math.min(4000, budget);
-    const output = raw.slice(0, limit);
-    budget -= output.length;
     const receipts = Array.isArray(event.payload.commandExecutions)
       ? event.payload.commandExecutions
       : [];
     return {
       seq: event.seq,
-      id: String(event.payload.id ?? '').slice(0, 256),
-      name: String(event.payload.name ?? '').slice(0, 256),
-      status: String(event.payload.status ?? 'unknown').slice(0, 32),
-      commandExecutions: receipts.slice(0, 8).map((value) => {
+      id: String(event.payload.id ?? ''),
+      name: String(event.payload.name ?? ''),
+      status: String(event.payload.status ?? 'unknown'),
+      commandExecutions: receipts.map((value) => {
         const receipt = object(value);
         return {
-          executionId: String(receipt.executionId ?? '').slice(0, 256),
-          status: String(receipt.status ?? 'unknown').slice(0, 32),
+          executionId: String(receipt.executionId ?? ''),
+          status: String(receipt.status ?? 'unknown'),
           ...(typeof receipt.exitCode === 'number'
             ? { exitCode: receipt.exitCode }
             : {}),
         };
       }),
-      omittedCommandExecutions: Math.max(0, receipts.length - 8),
-      output,
-      truncated: output.length !== raw.length,
+      omittedCommandExecutions: 0,
+      output: raw,
+      truncated: false,
     };
   });
   return {
     totalResults: results.length,
-    omittedResults: results.length - entries.length,
+    omittedResults: 0,
     entries,
   };
 }

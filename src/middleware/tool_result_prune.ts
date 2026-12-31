@@ -139,12 +139,17 @@ export function pruneMessages(
   const pruned = new Set(state.prunedIds);
   const stripped = new Set(state.stripThinkingIds);
   return messages.map((message) => {
-    if (message.role === 'tool' && pruned.has(message.id))
+    if (message.role === 'tool' && pruned.has(message.id)) {
+      const saved = state.offloaded?.[message.id];
+      const recover = saved
+        ? `Full text saved at ${saved}. Use read_file with offset and limit to recover it, or search it with grep. Only these tools know that path: a command finds no such file.`
+        : 'Call the tool again if you need the full text.';
       return {
         ...message,
         attachments: undefined,
-        content: `${firstCharacters(message.content, 160)}\n…[older tool output pruned to free context: ${characterCount(message.content)} characters originally. Call the tool again if you need the full text.]`,
+        content: `${firstCharacters(message.content, 160)}\n…[older tool output pruned to free context: ${characterCount(message.content)} characters originally. ${recover}]`,
       };
+    }
     if (message.role === 'assistant' && stripped.has(message.id))
       return {
         ...message,

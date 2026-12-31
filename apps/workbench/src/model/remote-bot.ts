@@ -654,13 +654,12 @@ export function classifyRemoteBotFailure(
         canReauthorize: true,
         ...(scope ? { reauthorizeScope: scope } : {}),
         title: t('bot access not granted'),
-        cause: t(
-          'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.',
-        ),
+        cause: t('Hub refused this sign-in for my bot.'),
         action: t(
-          'Or configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
+          'Configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
           { path: settingsPath },
         ),
+        ...(detail || message ? { detail: detail ?? message } : {}),
       };
     }
     return {
@@ -672,6 +671,7 @@ export function classifyRemoteBotFailure(
         'Add a direct member Bearer Authorization header (format: Bearer <token>) for Hub in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.',
         { path: settingsPath },
       ),
+      ...(detail || message ? { detail: detail ?? message } : {}),
     };
   }
   const unsetSecretMatch =
@@ -985,7 +985,7 @@ function translateTransferReason(
     if (/\b(?:Host|Origin)\b/i.test(combinedDetail)) {
       return t('request origin or host rejected');
     }
-    return t('oauth client token rejected');
+    return meta.detail ?? (cleaned || t('oauth client token rejected'));
   }
   if (meta.code === 'BOT_QUOTA_EXCEEDED') {
     return t('bot attachment quota exceeded');
@@ -1033,6 +1033,35 @@ function translateTransferReason(
 
 const PARTIAL_BATCH_RE =
   /^Uploaded (\d+) of (\d+) files; failed on (.+?): ([\s\S]+)$/;
+
+export function uploadNotice(reason: unknown) {
+  if (!reason || typeof reason !== 'object') return;
+  const {
+    errorUploaded: n,
+    errorTotal: total,
+    status,
+    code,
+  } = reason as Record<string, unknown>;
+  if (n !== undefined || total !== undefined) {
+    if (
+      typeof n !== 'number' ||
+      typeof total !== 'number' ||
+      !Number.isSafeInteger(n) ||
+      !Number.isSafeInteger(total) ||
+      n < 0 ||
+      n >= total
+    )
+      return;
+    if (n > 0) return 'file_transfer_incomplete';
+  }
+  if (
+    status === 413 ||
+    status === 422 ||
+    (typeof code === 'string' &&
+      ['ENOENT', 'EACCES', 'EPERM', 'EISDIR'].includes(code))
+  )
+    return 'file_transfer_failed';
+}
 
 export function translateBotTransferError(
   reason: unknown,

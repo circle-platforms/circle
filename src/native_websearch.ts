@@ -47,7 +47,6 @@ const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
 const count = (value: unknown): number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0;
-const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 function base(connection: NativeSearchConnection): URL {
   const url = new URL(connection.baseUrl);
@@ -111,8 +110,7 @@ function refused(
   const detail = [error.type, error.code, error.message, body.message]
     .map(text)
     .filter(Boolean)
-    .join(': ')
-    .slice(0, 500);
+    .join(': ');
   const message = `native search http ${status}${detail ? ': ' + detail : ''}`;
   return unsupported(status, detail)
     ? new NativeSearchUnsupported(message)
@@ -143,14 +141,10 @@ async function jsonRequest(
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
-  let size = 0;
   try {
     for (;;) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      size += chunk.value.byteLength;
-      if (size > MAX_RESPONSE_BYTES)
-        throw new Error('native search response exceeds 2 MiB');
       chunks.push(chunk.value);
     }
   } catch (error) {
@@ -281,7 +275,7 @@ function addResult(
   results.push({
     url: rawUrl,
     title: text(source.title) || url.hostname,
-    ...(snippet ? { snippet: snippet.slice(0, 4000) } : {}),
+    ...(snippet ? { snippet } : {}),
   });
 }
 function addResults(

@@ -278,7 +278,7 @@ export function NativeCodeEditor({
       const color = (name: string) => cssColorHex(root.getPropertyValue(name));
       const colors: Record<string, string> = {};
       const tokens: Record<string, string> = {
-        'editor.background': '--subtle',
+        'editor.background': '--surface-1',
         'editor.foreground': '--fg',
         'editorLineNumber.foreground': '--muted',
         'editorLineNumber.activeForeground': '--fg',

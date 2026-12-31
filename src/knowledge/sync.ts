@@ -3,11 +3,17 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { KnowledgeStore, KnowledgeVersionConflict } from './store.js';
-import { mergeSnapshots } from './merge.js';
+import { hasAncestor, itemKey } from './graph.js';
+import { mergeSnapshots, requirePageItems } from './merge.js';
+import { syncedItemKinds } from '../server_resolution.js';
+import type { SyncItem, SyncObject } from './types.js';
 import { decodeSyncObject, formatJcs } from './canonical.js';
 import {
   decodeBase64,
+  isV8StringBoundaryError,
   SYNC_LIMITS,
+  V8_MAX_STRING_LENGTH,
+  v8BoundaryError,
   validateAnswer,
   validateSync,
 } from './protocol.js';
@@ -56,7 +62,7 @@ interface Journal {
   failures: number;
   nextAt: number;
   /**
-   * Until when the server asked not to be asked again (429, `retry_after_seconds`). A sync the person asks for waits
+   * Until when the server asked not to be asked again (429, `Retry-After`). A sync the person asks for waits
    * for this; the rest of a back-off is the client's own, and an asked-for sync does not wait it out (#522).
    */
   notBefore?: number;
@@ -115,7 +121,143 @@ export interface SyncOptions {
   }) => void;
 }
 const STALE = 30000,
-  HEARTBEAT = 5000;
+  HEARTBEAT = 5000,
+  SYNC_JSON_ENVELOPE_CHARS = 256,
+  MISSING_ID_JSON_CHARS = 67; // "<64-hex>",
+const base64JsonChars = (bytes: number): number =>
+  Math.ceil(bytes / 3) * 4 + 128;
+export function missingBatchSize(
+  batchObjects: number,
+  maxStringLength = V8_MAX_STRING_LENGTH,
+): number {
+  return Math.max(
+    1,
+    Math.min(
+      batchObjects,
+      Math.floor(
+        (maxStringLength - SYNC_JSON_ENVELOPE_CHARS) / MISSING_ID_JSON_CHARS,
+      ),
+    ),
+  );
+}
+function sameItemList(a: readonly SyncItem[], b: readonly SyncItem[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (item, i) =>
+        itemKey(item) === itemKey(b[i]!) &&
+        item.heads.length === b[i]!.heads.length &&
+        item.heads.every((head, j) => head === b[i]!.heads[j]),
+    )
+  );
+}
+
+function allowedItemsOf(
+  store: KnowledgeStore,
+  head: string | null,
+  allowed: ReadonlySet<string>,
+): SyncItem[] {
+  if (!head) return [];
+  return store.graph(head).items.filter((item) => allowed.has(item.kind));
+}
+
+function snapshotOnlyHasKinds(
+  store: KnowledgeStore,
+  snapshot: string | null,
+  allowed: ReadonlySet<string>,
+): boolean {
+  if (!snapshot) return true;
+  if (!store.has(snapshot)) return false;
+  try {
+    return store.graph(snapshot).items.every((item) => allowed.has(item.kind));
+  } catch {
+    return false;
+  }
+}
+
+function writeSnapshot(
+  store: KnowledgeStore,
+  items: readonly SyncItem[],
+  parents: readonly string[],
+  pageItems = SYNC_LIMITS.pageItems,
+): string {
+  const step = requirePageItems(pageItems);
+  const sorted = [...items].sort((a, b) => (itemKey(a) < itemKey(b) ? -1 : 1));
+  const pages: string[] = [];
+  for (let i = 0; i < sorted.length; i += step)
+    pages.push(
+      store.put({
+        schema: 'personal-sync-object@1',
+        kind: 'inventory_page',
+        body: { items: sorted.slice(i, i + step) },
+      }),
+    );
+  return store.put({
+    schema: 'personal-sync-object@1',
+    kind: 'snapshot',
+    body: { parents: [...parents].sort(), pages: pages.sort() },
+  });
+}
+
+function projectSnapshot(
+  store: KnowledgeStore,
+  local: string | null,
+  base: string | null,
+  allowed: ReadonlySet<string>,
+  pageItems = SYNC_LIMITS.pageItems,
+): string | null {
+  const items = allowedItemsOf(store, local, allowed);
+  if (base !== null && sameItemList(items, store.graph(base).items))
+    return base;
+  if (items.length === 0 && base === null) return null;
+  return writeSnapshot(store, items, base ? [base] : [], pageItems);
+}
+
+function foldRemoteSnapshot(
+  store: KnowledgeStore,
+  local: string | null,
+  remote: string,
+  allowed: ReadonlySet<string>,
+  pageItems = SYNC_LIMITS.pageItems,
+): string {
+  if (!local) return remote;
+  const left = store.graph(local);
+  const right = store.graph(remote);
+  const objects = {
+    get: (id: string) => left.objects.get(id) ?? right.objects.get(id),
+  } as ReadonlyMap<string, SyncObject>;
+  const preserved = left.items.filter((item) => !allowed.has(item.kind));
+  const rows = new Map<string, SyncItem>();
+  for (const item of [
+    ...left.items.filter((i) => allowed.has(i.kind)),
+    ...right.items.filter((i) => allowed.has(i.kind)),
+  ]) {
+    const key = itemKey(item);
+    const prior = rows.get(key);
+    const all = [...new Set([...(prior?.heads ?? []), ...item.heads])].sort();
+    rows.set(key, {
+      kind: item.kind,
+      item_id: item.item_id,
+      heads: all.filter(
+        (id) =>
+          !all.some((other) => other !== id && hasAncestor(objects, other, id)),
+      ),
+    });
+  }
+  const combined = [...preserved, ...rows.values()].sort((a, b) =>
+    itemKey(a) < itemKey(b) ? -1 : 1,
+  );
+  const seenKinds = new Map<string, string>();
+  for (const item of combined) {
+    const priorKind = seenKinds.get(item.item_id);
+    if (priorKind !== undefined && priorKind !== item.kind)
+      throw new TypeError('sync identity kind changed');
+    seenKinds.set(item.item_id, item.kind);
+  }
+  if (sameItemList(combined, left.items)) return local;
+  return writeSnapshot(store, combined, [local], pageItems);
+}
+
 const parse = <T>(name: string, value: unknown): T => {
   validateAnswer(name, value);
   return value as T;
@@ -144,6 +286,14 @@ export class KnowledgeSync {
   get busy(): boolean {
     return this.running !== null;
   }
+  private localMatchesBase(base: string | null): boolean {
+    const allowed = new Set<string>(syncedItemKinds(this.transport.discovery));
+    if (allowed.size === 0) return true;
+    const localItems = allowedItemsOf(this.store, this.store.head, allowed);
+    if (base === null) return localItems.length === 0;
+    if (!snapshotOnlyHasKinds(this.store, base, allowed)) return false;
+    return sameItemList(localItems, this.store.graph(base).items);
+  }
   get status(): SyncStatus {
     const j = this.store.syncRead<Journal>('active');
     const mine = j?.binding === this.options.binding;
@@ -157,7 +307,7 @@ export class KnowledgeSync {
       mode: mine ? (j.observedMode ?? null) : null,
       clearing: mine && j.observedStatus === 'purging',
       condition: mine
-        ? j.condition === 'synced' && this.store.head !== j.base
+        ? j.condition === 'synced' && !this.localMatchesBase(j.base)
           ? 'pending'
           : j.condition
         : 'paused',
@@ -386,6 +536,22 @@ export class KnowledgeSync {
       this.save(j);
     }
     try {
+      const discovery = this.transport.resolve
+        ? await this.transport.resolve(this.controller!.signal)
+        : this.transport.discovery;
+      const allowedList = syncedItemKinds(discovery);
+      const allowed = new Set<string>(allowedList);
+      if (discovery?.objectKinds !== undefined && allowed.size === 0) {
+        j.paused = true;
+        j.condition = 'local';
+        j.failures = 0;
+        delete j.refusal;
+        delete j.pending;
+        delete j.session;
+        delete j.inventory;
+        this.save(j);
+        return;
+      }
       const state = await this.request<SyncState>('state', {
         schema: 'personal-sync-state@1',
       });
@@ -398,18 +564,31 @@ export class KnowledgeSync {
         return;
       }
       if (!(await this.observe(j, state))) return;
-      if (
-        state.limits.object_bytes > SYNC_LIMITS.objectBytes ||
-        state.limits.batch_objects > SYNC_LIMITS.batchObjects
-      )
-        throw new RangeError('unsupported sync limits');
+      const effectiveBase = !snapshotOnlyHasKinds(this.store, j.base, allowed)
+        ? null
+        : j.base;
+      const localAllowed = allowedItemsOf(this.store, this.store.head, allowed);
       if (j.pending) await this.recover(j);
       else if (
         !j.session &&
-        j.base !== null &&
-        state.snapshot === j.base &&
+        localAllowed.length === 0 &&
+        state.snapshot === null &&
+        effectiveBase === null
+      ) {
+        j.base = null;
+        j.state = state.state_version;
+        j.condition = 'synced';
+        j.failures = 0;
+        delete j.refusal;
+        j.nextAt = this.now() + 15000;
+        this.save(j);
+        return;
+      } else if (
+        !j.session &&
+        effectiveBase !== null &&
+        state.snapshot === effectiveBase &&
         state.state_version === j.state &&
-        this.store.head === j.base &&
+        sameItemList(localAllowed, this.store.graph(effectiveBase).items) &&
         j.condition === 'synced'
       ) {
         j.nextAt = this.now() + 15000;
@@ -438,7 +617,7 @@ export class KnowledgeSync {
             client_id: this.store.clientId,
             epoch: j.epoch,
             known_state: j.state,
-            base_snapshot: j.base,
+            base_snapshot: effectiveBase,
           },
           schema: 'personal-sync-session-reply@1',
         });
@@ -456,10 +635,9 @@ export class KnowledgeSync {
       }
       const session = j.session!;
       const descriptors = j.inventory!;
-      let pages = 0;
       const cursors = new Set<string>();
       while (!descriptors.done) {
-        if (++pages > 100000 || cursors.has(descriptors.cursor ?? ''))
+        if (cursors.has(descriptors.cursor ?? ''))
           throw new TypeError('sync inventory did not advance');
         cursors.add(descriptors.cursor ?? '');
         const page = await this.request<SyncInventory>('inventory', {
@@ -471,7 +649,9 @@ export class KnowledgeSync {
           schema: 'personal-sync-inventory@1',
         });
         if (page.objects.length > session.state.limits.page_items)
-          throw new RangeError('sync inventory page limit');
+          throw new RangeError(
+            `sync inventory page exceeds Hub page_items limit (${session.state.limits.page_items}, got ${page.objects.length})`,
+          );
         if (page.snapshot !== session.state.snapshot)
           throw new TypeError('sync inventory snapshot changed');
         const known = new Set(descriptors.objects.map((d) => d.id));
@@ -480,8 +660,6 @@ export class KnowledgeSync {
           known.add(d.id);
           descriptors.objects.push(d);
         }
-        if (descriptors.objects.length > 100000)
-          throw new TypeError('sync inventory limit');
         descriptors.cursor = page.next;
         descriptors.done = page.next === null;
         this.save(j);
@@ -491,9 +669,35 @@ export class KnowledgeSync {
       if (remote) this.store.graph(remote);
       // Local writes remain available while the network is in flight. Re-read just before merging.
       const local = this.store.head;
-      const candidate = this.store.syncAtomic(this.token!, this.now, () =>
-        mergeSnapshots(this.store, local, remote, j!.base),
-      );
+      const pageItems = session.state.limits.page_items;
+      const candidate = this.store.syncAtomic(this.token!, this.now, () => {
+        const projected = projectSnapshot(
+          this.store,
+          local,
+          effectiveBase,
+          allowed,
+          pageItems,
+        );
+        if (projected === null && remote === null) return null;
+        return mergeSnapshots(
+          this.store,
+          projected,
+          remote,
+          effectiveBase,
+          pageItems,
+        );
+      });
+      if (candidate === null) {
+        j.state = session.state.state_version;
+        j.condition = 'synced';
+        j.failures = 0;
+        delete j.refusal;
+        delete j.session;
+        delete j.inventory;
+        j.nextAt = this.now() + 15000;
+        this.save(j);
+        return;
+      }
       await this.upload(j, candidate);
       // Recheck authority immediately before commit, including sessions resumed after mode changes.
       const latest = await this.request<SyncState>('state', {
@@ -513,7 +717,7 @@ export class KnowledgeSync {
         epoch: j.epoch,
         operation_id: randomUUID(),
         expected_state: session.state.state_version,
-        base_snapshot: j.base,
+        base_snapshot: effectiveBase,
         snapshot: candidate,
       };
       await this.mutate(j, 'commit', body);
@@ -608,10 +812,13 @@ export class KnowledgeSync {
     for (let i = 0; i < descriptors.length;) {
       const batch: SyncDescriptor[] = [];
       let size = 0;
+      let batchJsonChars = 0;
       while (i < descriptors.length && batch.length < limits.batch_objects) {
         const d = descriptors[i]!;
-        if (d.bytes > Math.min(limits.object_bytes, SYNC_LIMITS.objectBytes))
-          throw new TypeError('sync object exceeds local or server limit');
+        if (d.bytes > limits.object_bytes)
+          throw new RangeError(
+            `sync object exceeds Hub object_bytes limit (${limits.object_bytes} bytes, got ${d.bytes} bytes)`,
+          );
         if (this.store.has(d.id)) {
           const bytes = this.store.readBytes(d.id);
           if (bytes.length !== d.bytes || this.store.read(d.id).kind !== d.kind)
@@ -619,15 +826,23 @@ export class KnowledgeSync {
           i++;
           continue;
         }
+        if (d.bytes > limits.batch_bytes)
+          throw new RangeError(
+            `sync object exceeds Hub batch_bytes limit (${limits.batch_bytes} bytes, got ${d.bytes} bytes)`,
+          );
+        const itemJsonChars = base64JsonChars(d.bytes);
+        if (SYNC_JSON_ENVELOPE_CHARS + itemJsonChars > V8_MAX_STRING_LENGTH)
+          throw v8BoundaryError('sync download object', d.bytes, 'base64');
         if (
-          size + d.bytes >
-          Math.min(limits.batch_bytes, SYNC_LIMITS.objectBytes)
-        ) {
-          if (!batch.length) throw new TypeError('sync download batch limit');
+          batch.length > 0 &&
+          (size + d.bytes > limits.batch_bytes ||
+            SYNC_JSON_ENVELOPE_CHARS + batchJsonChars + itemJsonChars >
+              V8_MAX_STRING_LENGTH)
+        )
           break;
-        }
         batch.push(d);
         size += d.bytes;
+        batchJsonChars += itemJsonChars;
         i++;
       }
       if (!batch.length) continue;
@@ -645,13 +860,17 @@ export class KnowledgeSync {
         if (!d || admitted.has(o.id))
           throw new TypeError('unexpected sync object');
         const bytes = decodeBase64(o.bytes_base64);
-        const object = decodeSyncObject(bytes, o.id);
+        const object = decodeSyncObject(bytes, o.id, { wire: true });
         if (bytes.length !== d.bytes || object.kind !== d.kind)
           throw new TypeError('sync descriptor mismatch');
         admitted.set(o.id, object);
       }
       this.store.syncAtomic(this.token!, this.now, () =>
-        this.store.putBatch([...admitted.values()]),
+        this.store.putBatch([...admitted.values()], {
+          batchObjects: limits.batch_objects,
+          batchBytes: limits.batch_bytes,
+          objectBytes: limits.object_bytes,
+        }),
       );
     }
   }
@@ -665,8 +884,9 @@ export class KnowledgeSync {
       ids = [...this.store.graph(snapshot).objects.keys()]
         .filter((id) => !remoteObjects?.has(id))
         .sort();
-    for (let i = 0; i < ids.length; i += limits.batch_objects) {
-      const offered = ids.slice(i, i + limits.batch_objects);
+    const missingStep = missingBatchSize(limits.batch_objects);
+    for (let i = 0; i < ids.length; i += missingStep) {
+      const offered = ids.slice(i, i + missingStep);
       const reply = await this.request<{ missing: string[] }>('missing', {
         id: j.session!.session_id,
         body: { epoch: j.epoch, objects: offered },
@@ -679,7 +899,8 @@ export class KnowledgeSync {
       )
         throw new TypeError('invalid sync missing reply');
       let batch: { id: string; bytes_base64: string }[] = [],
-        size = 0;
+        size = 0,
+        batchJsonChars = 0;
       const send = async () => {
         if (batch.length)
           await this.mutate(j, 'upload', {
@@ -690,20 +911,40 @@ export class KnowledgeSync {
           });
         batch = [];
         size = 0;
+        batchJsonChars = 0;
       };
       for (const id of reply.missing) {
         const bytes = this.store.readBytes(id);
+        decodeSyncObject(bytes, id, { wire: true });
+        if (bytes.length > limits.object_bytes)
+          throw new RangeError(
+            `sync object exceeds Hub object_bytes limit (${limits.object_bytes} bytes, got ${bytes.length} bytes)`,
+          );
+        if (bytes.length > limits.batch_bytes)
+          throw new RangeError(
+            `sync object exceeds Hub batch_bytes limit (${limits.batch_bytes} bytes, got ${bytes.length} bytes)`,
+          );
+        const itemJsonChars = base64JsonChars(bytes.length);
+        if (SYNC_JSON_ENVELOPE_CHARS + itemJsonChars > V8_MAX_STRING_LENGTH)
+          throw v8BoundaryError('sync upload object', bytes.length, 'base64');
         if (
-          bytes.length > Math.min(limits.object_bytes, SYNC_LIMITS.objectBytes)
-        )
-          throw new RangeError('sync object byte limit');
-        if (
-          size + bytes.length >
-          Math.min(limits.batch_bytes, SYNC_LIMITS.objectBytes)
+          batch.length >= limits.batch_objects ||
+          size + bytes.length > limits.batch_bytes ||
+          SYNC_JSON_ENVELOPE_CHARS + batchJsonChars + itemJsonChars >
+            V8_MAX_STRING_LENGTH
         )
           await send();
-        batch.push({ id, bytes_base64: bytes.toString('base64') });
+        let encoded: string;
+        try {
+          encoded = bytes.toString('base64');
+        } catch (error) {
+          if (isV8StringBoundaryError(error))
+            throw v8BoundaryError('sync upload object', bytes.length, 'base64');
+          throw error;
+        }
+        batch.push({ id, bytes_base64: encoded });
         size += bytes.length;
+        batchJsonChars += itemJsonChars;
       }
       await send();
     }
@@ -826,9 +1067,8 @@ export class KnowledgeSync {
       const seen = new Set<string>();
       let next = result.next;
       const resultPages: SyncResult[] = [result];
-      let resultBytes = Buffer.byteLength(JSON.stringify(result));
       while (next !== null) {
-        if (seen.has(next) || seen.size >= 100000)
+        if (seen.has(next))
           throw new TypeError('sync result cursor did not advance');
         seen.add(next);
         const page = await this.request<SyncResult>('operation', {
@@ -841,9 +1081,6 @@ export class KnowledgeSync {
           formatJcs(page.state) !== formatJcs(result.state)
         )
           throw new TypeError('sync result changed');
-        resultBytes += Buffer.byteLength(JSON.stringify(page));
-        if (resultBytes > 64 * 1024 * 1024)
-          throw new RangeError('sync result aggregate limit');
         resultPages.push(page);
         next = page.next;
       }
@@ -863,11 +1100,16 @@ export class KnowledgeSync {
             resultPages[i],
           );
         const local = this.store.head;
-        const snapshot = mergeSnapshots(
+        const allowed = new Set<string>(
+          syncedItemKinds(this.transport.discovery),
+        );
+        const pageItems = result.state.limits.page_items;
+        const snapshot = foldRemoteSnapshot(
           this.store,
           local,
-          result.state.snapshot,
-          j.base,
+          result.state.snapshot!,
+          allowed,
+          pageItems,
         );
         if (snapshot !== local) this.store.publishSync(snapshot, local);
         j.base = result.state.snapshot;
@@ -877,13 +1119,18 @@ export class KnowledgeSync {
         this.store.syncWrite(`synced:${j.binding}`, { at: receipt.at });
         j.failures = 0;
         delete j.refusal;
-        j.condition =
+        const hasConflicts =
           resultPages.some((p) => p.conflicts.length) ||
-          this.store.graph(snapshot).conflicts.length
-            ? 'conflicted'
-            : snapshot === result.state.snapshot
-              ? 'synced'
-              : 'pending';
+          this.store.graph(result.state.snapshot!).conflicts.length > 0;
+        const upToDate = sameItemList(
+          allowedItemsOf(this.store, snapshot, allowed),
+          this.store.graph(result.state.snapshot!).items,
+        );
+        j.condition = hasConflicts
+          ? 'conflicted'
+          : upToDate
+            ? 'synced'
+            : 'pending';
         j.nextAt = this.now() + 15000;
         delete j.pending;
         delete j.session;
@@ -1012,6 +1259,8 @@ export class KnowledgeSync {
     await this.exclusive(async () => {
       const j = this.store.syncRead<Journal>('active');
       if (!j || j.binding !== this.options.binding || !j.session) return;
+      if (this.transport.resolve && !this.transport.discovery)
+        await this.transport.resolve(this.controller!.signal);
       if (j.pending) await this.recover(j);
       if (!j.session) return;
       await this.mutate(j, 'abort', {

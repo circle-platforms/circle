@@ -1,3 +1,5 @@
+import { RestoreConflict } from '../file_rewind.js';
+import { fileNotice } from '../file_notice.js';
 import { signOutOfChatGPT } from '../chatgpt_plan.js';
 import {
   knowledgeCommand,
@@ -109,7 +111,6 @@ import {
   loadSkillBody,
   type SkillInfo,
 } from '../skills.js';
-import { CONTEXT_FILE_CAP } from '../memory_sources.js';
 import {
   instructionBytes,
   type LoadedInstruction,
@@ -169,11 +170,11 @@ export interface CommandHost {
   // The local share copy /share wrote, which /unshare deletes.
   shared?: string;
   previousSession: string;
-  notice(text: string): void;
+  notice(text: string, code?: string): void;
   /** Takes every notice off the screen, for a command that draws the screen again. */
   clearNotices(): void;
   flash(text: string, ttl?: number): void;
-  fail(error: unknown): void;
+  fail(error: unknown, code?: string): void;
   repaint(): void;
   /** Look again at a view-only session's lock and take it when it is free. */
   watchLease?(): void;
@@ -376,10 +377,11 @@ function expandHome(path: string): string {
     ? join(homedir(), path.slice(1))
     : path;
 }
-function isFile(path: string): boolean {
+function isFile(path: string, detail?: { error?: unknown }): boolean {
   try {
     return statSync(path).isFile();
-  } catch {
+  } catch (error) {
+    if (detail) detail.error = error;
     return false;
   }
 }
@@ -695,8 +697,7 @@ function details(host: CommandHost): void {
 }
 
 function themes(host: CommandHost, args: string): void {
-  let name = args.trim().toLowerCase();
-  if (name === 'terminal') name = 'auto'; // the old name of auto
+  const name = args.trim().toLowerCase();
   const available = THEMES.join(', ');
   if (!name) {
     host.notice(`Theme: ${host.settings.theme} · available: ${available}`);
@@ -721,7 +722,7 @@ function themes(host: CommandHost, args: string): void {
 
 function name(host: CommandHost, args: string): void {
   const runtime = host.runtime;
-  const title = args.trim().replace(/\s+/g, ' ').slice(0, 80);
+  const title = args.trim().replace(/\s+/g, ' ');
   if (!title) {
     host.notice(`Session name: ${sessionTitle(host)}`);
     host.flash('/name <title> renames it', 4000);
@@ -1110,7 +1111,7 @@ function approvals(host: CommandHost, args: string): void {
       'Command patterns from settings:',
       ...patterns.map((pattern, index) => `  ${index + 1}. ${pattern}`),
     );
-  const recent = store.log(thread).slice(-5);
+  const recent = store.log(thread);
   if (recent.length)
     lines.push(
       'Recent approvals:',
@@ -1131,7 +1132,7 @@ function approvalsList(host: CommandHost): void {
   const store = runtime.policy.store;
   const thread = runtime.session.id;
   const rules = store.rules(thread);
-  const recent = store.log(thread).slice(-5);
+  const recent = store.log(thread);
   const patterns = host.settings.allowed_commands;
   const files = ruleSources(host.home, host.workspace);
   const fileCount = files.reduce(
@@ -1360,6 +1361,7 @@ function current(host: CommandHost): ScreenSnapshot {
     host.runtime.harness.messages,
     host.state.notices,
     host.state.noticeAnchors,
+    host.state.noticeLines,
   );
 }
 async function showSnapshot(
@@ -1374,6 +1376,7 @@ async function showSnapshot(
   host.undo.restore(snapshot, runtime.harness.messages);
   host.state.notices = [...snapshot.notices];
   host.state.noticeAnchors = [...(snapshot.noticeAnchors ?? [])];
+  host.state.noticeLines = [...(snapshot.noticeLines ?? [])];
 }
 // The screen as it was before the last turn. Only the screen: the model still has the turn.
 async function undo(host: CommandHost): Promise<void> {
@@ -1405,6 +1408,7 @@ function rewind(host: CommandHost): void {
   if (!journal) {
     host.fail(
       'this conversation has no file journal · the desktop undoes files from the message',
+      'file_undo_unavailable',
     );
     return;
   }
@@ -1476,7 +1480,10 @@ function rewind(host: CommandHost): void {
               'Shell commands, external services and unrecorded edits stay as they are.',
           );
         } catch (error) {
-          host.fail(reason(error));
+          host.fail(
+            reason(error),
+            error instanceof RestoreConflict ? 'file_undo_failed' : undefined,
+          );
           return;
         }
         // The turn leaves the list; the ones before it stay.
@@ -1633,7 +1640,7 @@ function write(host: CommandHost, path: string, text: string): boolean {
     writeFileSync(path, text);
     return true;
   } catch (error) {
-    host.fail(`Could not write ${path}: ${reason(error)}`);
+    host.fail(`Could not write ${path}: ${reason(error)}`, 'file_write_failed');
     return false;
   }
 }
@@ -1716,8 +1723,15 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
     const saved = join(host.home, 'exports', raw);
     if (isFile(saved)) path = saved;
   }
-  if (!isFile(path)) {
-    host.fail(`No such file: ${raw}`);
+  const detail: { error?: unknown } = {};
+  if (!isFile(path, detail)) {
+    if (detail.error && fileNotice(detail.error) !== 'invalid_file_input')
+      host.fail(reason(detail.error), fileNotice(detail.error));
+    else
+      host.fail(
+        detail.error ? `No such file: ${raw}` : `Not a file: ${raw}`,
+        'invalid_file_input',
+      );
     return;
   }
   let text: string;
@@ -1728,6 +1742,7 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
       error instanceof TypeError
         ? `${basename(path)} is not a text file`
         : `Could not read ${path}: ${reason(error)}`,
+      fileNotice(error),
     );
     return;
   }
@@ -1753,16 +1768,12 @@ async function importSession(host: CommandHost, args: string): Promise<void> {
   const imported = host.runtime;
   text = imported.jobs.redact(text, imported.session.id);
   host.previousSession = previous;
-  imported.store.rename(
-    imported.session.id,
-    basename(path, extname(path)).slice(0, 60),
-  );
+  imported.store.rename(imported.session.id, basename(path, extname(path)));
   imported.store.append(imported.session.id, [
     {
       id: randomUUID(),
       role: 'user',
-      content:
-        'Imported prior transcript for continuity.\n' + text.slice(0, 8000),
+      content: 'Imported prior transcript for continuity.\n' + text,
       display: text,
     },
   ]);
@@ -1999,6 +2010,7 @@ function logout(host: CommandHost): void {
   if (!plan) {
     host.notice(
       'Signed out · credentials cleared · /login or `circle --init` before the next turn',
+      'signed_out',
     );
     return;
   }
@@ -2009,10 +2021,12 @@ function logout(host: CommandHost): void {
         revoked
           ? 'Signed out of ChatGPT · /login or `circle --init` before the next turn'
           : 'Signed out of ChatGPT here · OpenAI did not confirm the sign-out; disconnect Circle in ChatGPT settings if needed',
+        revoked ? 'signed_out' : undefined,
       ),
     (error: unknown) =>
       host.notice(
         `Sign-out failed: ${error instanceof Error ? error.message : String(error)}`,
+        'sign_out_failed',
       ),
   );
 }
@@ -2032,7 +2046,7 @@ function outcome(job: Job): string {
 const GOAL_ROW = 'goal';
 const LOOP_ROW = 'loop ';
 function automationItems(runtime: AgentRuntime): PickerItem[] {
-  const { goal, loops } = runtime.automationView();
+  const { goal, unreadableGoal, loops } = runtime.automationView();
   return [
     ...(goal
       ? [
@@ -2044,7 +2058,15 @@ function automationItems(runtime: AgentRuntime): PickerItem[] {
               .join(' · '),
           },
         ]
-      : []),
+      : unreadableGoal
+        ? [
+            {
+              key: GOAL_ROW,
+              label: 'goal unreadable',
+              meta: unreadableGoal,
+            },
+          ]
+        : []),
     ...loops.map((loop) => ({
       key: LOOP_ROW + loop.id,
       label: `loop ${loop.id} ${loop.prompt.replace(/\s+/g, ' ')}`,
@@ -2107,7 +2129,10 @@ function jobs(host: CommandHost, args: string): void {
     const list = host.state.picker;
     if (!item || !list) return;
     if (item.key === GOAL_ROW) {
-      if (runtime.automationView().goal?.status === 'active')
+      const view = runtime.automationView();
+      if (view.unreadableGoal && !view.goal)
+        host.flash(`${view.unreadableGoal} · /goal clear removes it`);
+      else if (view.goal?.status === 'active')
         list.confirm('Pause the goal?', () => automation('goal', 'pause'));
       else host.flash('the goal is paused · /goal clear removes it');
       return;
@@ -2219,6 +2244,7 @@ async function terminals(host: CommandHost, args: string): Promise<void> {
     const result = await runOnboardingPrecheck(
       {
         home: () => host.home,
+        workspace: () => host.workspace,
         secrets: () => loadSecrets(host.home),
       },
       { bed_id: parts[1] ?? 'default-bed' },
@@ -2503,6 +2529,8 @@ async function openNewSession(host: CommandHost): Promise<void> {
     [
       `New session ${host.runtime.session.id}`,
       gone.goal && `goal cleared · ${gone.goal.objective}`,
+      gone.unreadableGoal &&
+        `goal unreadable (kept intact on previous session) · ${gone.unreadableGoal}`,
       length && `stopped ${length === 1 ? '1 loop' : `${length} loops`}`,
     ]
       .filter(Boolean)
@@ -2690,7 +2718,7 @@ function sessionList(
             'Rename',
             stored,
             (text) => {
-              const title = text.trim().replace(/\s+/g, ' ').slice(0, 80);
+              const title = text.trim().replace(/\s+/g, ' ');
               if (!title) return;
               runtime.store.rename(item.key, title, true);
               again(item.key);
@@ -2878,7 +2906,6 @@ async function tree(
 }
 // Variables as Windows writes them: `NAME=value` sets one, `NAME=` removes it, and the model
 // writes %NAME% in a tool's arguments. A secret is a variable whose value it never sees.
-const MAX_VARIABLE = 2000;
 const assignment = (text: string) => {
   const match = text.match(/^([^=\s]+)\s*(?:=(.*))?$/s);
   return match ? { name: match[1]!.toUpperCase(), value: match[2] } : undefined;
@@ -2967,10 +2994,6 @@ function variables(host: CommandHost, args: string): void {
     const { [name]: _removed, ...rest } = saved;
     variablesChanged(host, rest);
     host.notice(`Removed variable ${name}`);
-    return;
-  }
-  if (trimmed.length > MAX_VARIABLE) {
-    host.fail('A variable is at most 2,000 characters');
     return;
   }
   variablesChanged(host, { ...saved, [name]: trimmed });
@@ -3258,13 +3281,9 @@ function memoryList(host: CommandHost): void {
     lines.push('');
     lines.push(
       state.exists
-        ? `${target.scope}: ${target.path} · ${state.bytes} of ${CONTEXT_FILE_CAP} bytes read whole`
+        ? `${target.scope}: ${target.path} · ${state.bytes} bytes read whole`
         : `${target.scope}: ${target.path} · none yet`,
     );
-    if (state.overCap)
-      lines.push(
-        `  past the cap: the rest of this file is not read · trim it, or /memory remove`,
-      );
     for (const entry of memoryEntries(target))
       lines.push(`  ${++number}. ${entry.date} · ${entry.note}`);
   }
@@ -3279,9 +3298,6 @@ function memoryList(host: CommandHost): void {
   );
   lines.push(
     '--no-context-files (-nc) does not leave these out: they are memory, not instructions',
-  );
-  lines.push(
-    'structured preferences: /memory team · /memory personal · /memory loaded · /memory refresh',
   );
   lines.push(...instructionList(host));
   lines.push(...autoMemoryLines(host));
@@ -3347,11 +3363,7 @@ function instructionList(host: CommandHost): string[] {
   }
   const row = (file: LoadedInstruction, index: number): string =>
     `  ${index + 1}. ${INSTRUCTION_SCOPE[file.scope]} · ${shownPath(file.path)} · ${count(file.bytes)} bytes` +
-    (file.omitted
-      ? ' · named, not read'
-      : file.truncated
-        ? ` · read to ${count(CONTEXT_FILE_CAP)}`
-        : '') +
+    (file.omitted ? ' · named, not read' : '') +
     (file.parent
       ? ` · imported by ${shownPath(file.parent)}`
       : file.globs?.length
@@ -3497,6 +3509,6 @@ async function memory(host: CommandHost, args: string): Promise<void> {
     return;
   }
   host.flash(
-    'Usage: /memory [add [account] <note>|remove <number>|open <number>|auto on|off]',
+    'Usage: /memory [add [account] <note>|remove <number>|open <number>|refresh|auto on|off]',
   );
 }

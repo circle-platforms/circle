@@ -14,7 +14,7 @@ export interface CollaborationToolOptions {
   sessionId: string | (() => string);
   service(): CollaborationToolService | Promise<CollaborationToolService>;
 }
-const id = { type: 'string', minLength: 1, maxLength: 200 };
+const id = { type: 'string', minLength: 1 };
 const taskSchema = {
   type: 'object',
   additionalProperties: false,
@@ -22,7 +22,7 @@ const taskSchema = {
     id,
     parentId: id,
     baseline: id,
-    prompt: { type: 'string', minLength: 1, maxLength: 1024 * 1024 },
+    prompt: { type: 'string', minLength: 1 },
     access: { type: 'string', enum: ['write', 'readonly'] },
     acceptanceCriteria: {
       type: 'array',
@@ -51,17 +51,9 @@ function analysisTasks(
 ): Record<string, unknown>[] {
   if (Object.keys(args).some((key) => !['operationId', 'tasks'].includes(key)))
     throw Error('analysis cannot select task authority or execution options');
-  if (
-    typeof args.operationId !== 'string' ||
-    !args.operationId.trim() ||
-    args.operationId.length > 200
-  )
+  if (typeof args.operationId !== 'string' || !args.operationId.trim())
     throw Error('analysis operationId is required');
-  if (
-    !Array.isArray(args.tasks) ||
-    !args.tasks.length ||
-    args.tasks.length > 1000
-  )
+  if (!Array.isArray(args.tasks) || !args.tasks.length)
     throw Error('analysis tasks are required');
   const allowed = new Set(Object.keys(taskSchema.properties));
   return args.tasks.map((input: unknown) => {
@@ -116,7 +108,6 @@ export function createCollaborationTools(
           tasks: {
             type: 'array',
             minItems: 1,
-            maxItems: 1000,
             items: taskSchema,
           },
         },
@@ -160,7 +151,7 @@ export function createCollaborationTools(
           artifactId: id,
           expectedSha256: { type: 'string', pattern: '^[0-9a-f]{64}$' },
           expectedAttempt: { type: 'integer', minimum: 1 },
-          keys: { type: 'array', minItems: 1, maxItems: 100, items: id },
+          keys: { type: 'array', minItems: 1, items: id },
         },
         required: [
           'operationId',
@@ -201,7 +192,6 @@ export function createCollaborationTools(
           tasks: {
             type: 'array',
             minItems: 1,
-            maxItems: 1000,
             items: analysisTaskSchema,
           },
         },
@@ -298,7 +288,7 @@ export function createCollaborationTools(
         additionalProperties: false,
         properties: {
           cursor: { type: 'integer', minimum: 0 },
-          limit: { type: 'integer', minimum: 1, maximum: 1000 },
+          limit: { type: 'integer', minimum: 1 },
         },
       },
       async run(args, context) {
@@ -316,13 +306,13 @@ export function createCollaborationTools(
       name: 'native_tasks_wait',
       effect: 'read',
       description:
-        'Wait up to 30 seconds for one of the named native tasks to reach a terminal state. Returns real task states and artifacts; a timeout does not mean success or failure.',
+        'Wait for one of the named native tasks to reach a terminal state (defaults to 30 seconds). Returns real task states and artifacts; a timeout does not mean success or failure.',
       parameters: {
         type: 'object',
         additionalProperties: false,
         properties: {
           ids: { type: 'array', minItems: 1, uniqueItems: true, items: id },
-          timeoutMs: { type: 'integer', minimum: 0, maximum: 30000 },
+          timeoutMs: { type: 'integer', minimum: 0, maximum: 2_147_483_647 },
         },
         required: ['ids'],
       },
@@ -336,7 +326,7 @@ export function createCollaborationTools(
           ids.some((id) => typeof id !== 'string') ||
           !Number.isSafeInteger(timeout) ||
           timeout < 0 ||
-          timeout > 30000
+          timeout > 2_147_483_647
         )
           throw Error('invalid task wait request');
         const end = Date.now() + timeout;

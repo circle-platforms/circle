@@ -15,7 +15,6 @@ import { DesktopDataInUseError } from '../runtime-failure.ts';
 import type { WorkspaceServiceEvent } from '../workspace-protocol.ts';
 
 const LEASE_SUFFIX = '.owner.sqlite';
-const MAX_EVENT_BYTES = 1024 * 1024;
 
 export interface StreamCursor {
   offset: number;
@@ -107,10 +106,21 @@ export function dropEarlierJournal(path: string, run: string): void {
   let begunBy: unknown;
   const fd = openSync(path, 'r');
   try {
-    const head = Buffer.alloc(MAX_EVENT_BYTES);
-    const length = readSync(fd, head, 0, head.length, 0);
-    const end = head.subarray(0, length).indexOf(10);
-    if (end >= 0) begunBy = JSON.parse(head.toString('utf8', 0, end))?.epoch;
+    const pieces: Buffer[] = [];
+    const chunk = Buffer.alloc(65536);
+    for (let position = 0; ;) {
+      const length = readSync(fd, chunk, 0, chunk.length, position);
+      if (!length) break;
+      const part = chunk.subarray(0, length);
+      const end = part.indexOf(10);
+      if (end >= 0) {
+        pieces.push(part.subarray(0, end));
+        begunBy = JSON.parse(Buffer.concat(pieces).toString('utf8'))?.epoch;
+        break;
+      }
+      pieces.push(Buffer.from(part));
+      position += length;
+    }
   } catch {
     /* Not a record of ours. */
   } finally {
@@ -266,7 +276,7 @@ export class WorkspaceEventStream {
     }
     if (
       this.pendingBytes + queuedBytes >
-      (this.options.maxPendingBytes ?? 8 * 1024 * 1024)
+      (this.options.maxPendingBytes ?? Infinity)
     )
       return Promise.reject(
         Error(
@@ -297,10 +307,7 @@ export class WorkspaceEventStream {
           if (event.cursor.offset === end) break;
           event.cursor.offset = end;
         }
-        if (
-          Buffer.byteLength(line) >
-          (this.options.maxEventBytes ?? MAX_EVENT_BYTES)
-        )
+        if (Buffer.byteLength(line) > (this.options.maxEventBytes ?? Infinity))
           throw Error(
             'workspace event exceeds maximum size; store the original as a file artifact',
           );
@@ -359,7 +366,7 @@ export class WorkspaceEventStream {
     limit = 256,
   ): Promise<ReplayPage> {
     await this.pending;
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 4096)
+    if (!Number.isSafeInteger(limit) || limit < 1)
       throw Error('invalid replay page size');
     if (
       !Number.isSafeInteger(after.offset) ||
@@ -427,7 +434,7 @@ export class WorkspaceEventStream {
       this.handle,
       start,
       end,
-      this.options.maxEventBytes ?? MAX_EVENT_BYTES,
+      this.options.maxEventBytes ?? Infinity,
     );
   }
 }

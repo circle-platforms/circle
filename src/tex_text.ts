@@ -70,9 +70,13 @@ const group = (text: string): string =>
   )
     ? text
     : `(${text})`;
+// Characters that touch a fraction without whitespace and make it ambiguous without brackets.
+const TOUCH = /[\p{L}\p{M}\p{N}⁰¹²³⁴-⁹⁺⁻⁼⁽⁾₀-₉₊₋₌₍₎′]/u;
 
 class Reader {
   private at = 0;
+  private lastAtom: 'frac' | 'sqrt' | '' = '';
+  private lastCommand: 'frac' | 'sqrt' | '' = '';
   constructor(private readonly tex: string) {}
 
   private spaces(): void {
@@ -109,12 +113,15 @@ class Reader {
   }
 
   private command(): string {
+    this.lastCommand = '';
     const name = /^\\([A-Za-z]+|.|$)/su.exec(this.tex.slice(this.at))![1]!;
     this.at += name.length + 1;
     if (/^[A-Za-z]/.test(name)) {
       if (name === 'frac' || name === 'dfrac' || name === 'tfrac') {
         const over = this.argument();
-        return `${group(over)}/${group(this.argument())}`;
+        const result = `${group(over)}/${group(this.argument())}`;
+        this.lastCommand = 'frac';
+        return result;
       }
       if (name === 'sqrt') {
         this.spaces();
@@ -124,7 +131,9 @@ class Reader {
           degree = scriptText(this.until(']'), true);
           if (degree.startsWith('^')) throw new Unknown();
         }
-        return `${degree}√${group(this.argument())}`;
+        const result = `${degree}√${group(this.argument())}`;
+        this.lastCommand = 'sqrt';
+        return result;
       }
       if (name === 'binom') return `C(${this.argument()}, ${this.argument()})`;
       if (name === 'mathbb') {
@@ -154,33 +163,100 @@ class Reader {
 
   until(close: string): string {
     let out = '';
+    let lastKind: 'frac' | 'sqrt' | '' = '';
+    let lastStart = 0;
+    let lastEnd = 0;
+    let lastWasFrac = false;
+    let onlyAtom: 'frac' | 'sqrt' | '' | null = null;
+    const wrapLast = () => {
+      out =
+        out.slice(0, lastStart) +
+        '(' +
+        out.slice(lastStart, lastEnd) +
+        ')' +
+        out.slice(lastEnd);
+      lastKind = '';
+      lastEnd += 2;
+    };
+    const append = (chunk: string, kind: 'frac' | 'sqrt' | '' = '') => {
+      if (!chunk) return;
+      const beforeChar = out.at(-1) ?? '';
+      if (kind === 'frac') {
+        const touchBefore = lastWasFrac || TOUCH.test(beforeChar);
+        if (lastKind === 'frac' && lastEnd === out.length) wrapLast();
+        const text = touchBefore ? `(${chunk})` : chunk;
+        lastStart = out.length;
+        out += text;
+        lastEnd = out.length;
+        lastKind = touchBefore ? '' : 'frac';
+        lastWasFrac = true;
+        onlyAtom = onlyAtom === null && !touchBefore ? 'frac' : '';
+        return;
+      }
+      if (
+        lastKind === 'frac' &&
+        lastEnd === out.length &&
+        TOUCH.test(chunk[0]!)
+      )
+        wrapLast();
+      lastStart = out.length;
+      out += chunk;
+      lastEnd = out.length;
+      lastKind = kind;
+      lastWasFrac = false;
+      onlyAtom = onlyAtom === null && kind ? kind : '';
+    };
     while (this.at < this.tex.length) {
       const char = this.tex[this.at]!;
       if (char === close) {
         this.at++;
-        return this.tidy(out);
+        const result = this.tidy(out);
+        this.lastAtom =
+          onlyAtom &&
+          !/\S/.test(out.slice(0, lastStart)) &&
+          !/\S/.test(out.slice(lastEnd))
+            ? onlyAtom
+            : '';
+        return result;
       }
-      if (char === '\\') out += this.command();
-      else if (char === '{') {
+      if (char === '\\') {
+        this.lastCommand = '';
+        const chunk = this.command();
+        append(chunk, this.lastCommand);
+      } else if (char === '{') {
         this.at++;
-        out += this.until('}');
+        this.lastAtom = '';
+        const chunk = this.until('}');
+        append(chunk, this.lastAtom);
       } else if (char === '}') throw new Unknown();
       else if (char === '^' || char === '_') {
         this.at++;
-        out = out.trimEnd() + scriptText(this.argument().trim(), char === '^');
+        const script = scriptText(this.argument().trim(), char === '^');
+        if (lastKind && !/\S/.test(out.slice(lastEnd))) {
+          out = out.slice(0, lastEnd);
+          wrapLast();
+        } else {
+          out = out.trimEnd();
+        }
+        out += script;
+        lastKind = '';
+        lastWasFrac = false;
+        onlyAtom = '';
       } else if (char === "'") {
         this.at++;
-        out += '′';
+        append('′');
       } else if (char === '&' || char === '~' || /\s/.test(char)) {
         this.at++;
         out += ' ';
+        lastWasFrac = false;
       } else {
         const point = String.fromCodePoint(this.tex.codePointAt(this.at)!);
         this.at += point.length;
-        out += SPACED.has(point) ? ` ${point} ` : point;
+        append(SPACED.has(point) ? ` ${point} ` : point);
       }
     }
     if (close) throw new Unknown();
+    this.lastAtom = '';
     return this.tidy(out);
   }
 

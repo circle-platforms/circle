@@ -122,11 +122,6 @@ export class LspClient {
   }
   private read(chunk: Buffer): void {
     this.buffer = Buffer.concat([this.buffer, chunk]);
-    if (this.buffer.length > 10_000_000) {
-      this.fail(new Error('LSP response exceeds 10 MB'));
-      void this.close();
-      return;
-    }
     while (true) {
       const end = this.buffer.indexOf('\r\n\r\n');
       if (end < 0) return;
@@ -140,11 +135,6 @@ export class LspClient {
         return;
       }
       const length = Number(match[1]);
-      if (length > 10_000_000) {
-        this.fail(new Error('LSP response exceeds 10 MB'));
-        void this.close();
-        return;
-      }
       if (this.buffer.length < end + 4 + length) return;
       const data = this.buffer.subarray(end + 4, end + 4 + length);
       this.buffer = this.buffer.subarray(end + 4 + length);

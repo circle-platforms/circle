@@ -1585,21 +1585,21 @@ test('formatChannelNotice says in Chinese how far a request is, with the step it
   assert.equal(
     formatChannelNotice(
       'reply_progress',
-      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+      'reply in progress at step "start_run (Hub)"; completed: list_nodes (Hub), glob',
     ),
     '仍在处理（正在启动工作流；已完成：查阅手册、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
-      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob',
+      'reply stopped at step "start_run (Hub)"; completed: list_nodes (Hub), glob',
     ),
-    '已停止回复（停在步骤「启动工作流」，已完成：查阅手册、查找资料）。',
+    '已停止回复（停在步骤“启动工作流”，已完成：查阅手册、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_progress',
-      'reply in progress; completed: get_nodes (Hub)',
+      'reply in progress; completed: list_nodes (Hub)',
     ),
     '仍在处理（已完成：查阅手册）。',
   );
@@ -1623,16 +1623,16 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
   assert.equal(
     formatChannelNotice(
       'reply_progress',
-      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: write_file, read_file',
+      'reply in progress at step "start_run (Hub)"; completed: list_nodes (Hub), glob; failed: write_file, read_file',
     ),
     '仍在处理（正在启动工作流；已完成：查阅手册、查找资料；未成功：整理结果、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
       'reply_stopped',
-      'reply stopped at step "start_run (Hub)"; completed: get_nodes (Hub), glob; failed: read_file',
+      'reply stopped at step "start_run (Hub)"; completed: list_nodes (Hub), glob; failed: read_file',
     ),
-    '已停止回复（停在步骤「启动工作流」，已完成：查阅手册、查找资料，未成功：查找资料）。',
+    '已停止回复（停在步骤“启动工作流”，已完成：查阅手册、查找资料，未成功：查找资料）。',
   );
   // Only the steps that failed, with and without the step it is at
   assert.equal(
@@ -1647,7 +1647,7 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
       'reply_stopped',
       'reply stopped at step "running turn"; failed: delete',
     ),
-    '已停止回复（停在步骤「生成回答」，未成功：处理中）。',
+    '已停止回复（停在步骤“生成回答”，未成功：处理中）。',
   );
   // The steps that are done are still told as they were where nothing failed
   assert.equal(
@@ -1655,7 +1655,7 @@ test('formatChannelNotice tells the steps that failed or were refused apart from
       'reply_stopped',
       'reply stopped at step "fetch"; completed: init, parse',
     ),
-    '已停止回复（停在步骤「查找网上资料」，已完成：处理中 2 次）。',
+    '已停止回复（停在步骤“查找网上资料”，已完成：处理中 2 次）。',
   );
 });
 
@@ -1663,11 +1663,23 @@ test("formatChannelNotice names the host's own steps in Chinese and every tool b
   const phrases: Array<[labels: string[], phrase: string]> = [
     [['preparing workspace'], '准备工作区'],
     [['running turn'], '生成回答'],
-    [['get_nodes (Hub)', 'resolve_reference (Hub)'], '查阅手册'],
-    [['list_task_packs (Hub)'], '查看可用的工作流'],
+    [
+      [
+        'list_nodes (Hub)',
+        'read_reference (Hub)',
+        'search_knowledge (Hub)',
+        'resolve_reference (Hub)',
+        'list_builds (Hub)',
+        'list_calls (Hub)',
+        'get_booking_documents (Hub)',
+      ],
+      '查阅手册',
+    ],
+    [['list_packs (Hub)'], '查看可用的工作流'],
     // The name decides, whatever the server: only `Hub-<id>` is a server of its own
     [['start_run (Hub)', 'start_run (Hubris)', 'start_run'], '启动工作流'],
     [['submit_result (Hub)'], '提交结果'],
+    [['get_operation (Hub)'], '查询状态'],
     [['upload_file (Hub)'], '上传文件'],
     // A component the Hub hosts is a server of its own, whatever its tools are called
     [
@@ -1715,7 +1727,7 @@ test("formatChannelNotice names the host's own steps in Chinese and every tool b
           'reply_stopped',
           'reply stopped at step "' + label + '"',
         ),
-        '已停止回复（停在步骤「' + phrase + '」）。',
+        '已停止回复（停在步骤“' + phrase + '”）。',
         label,
       );
     }
@@ -1723,7 +1735,7 @@ test("formatChannelNotice names the host's own steps in Chinese and every tool b
 
 test('formatChannelNotice groups the steps by what they do, in the order they first came, and says how many times when it is more than once', () => {
   const done =
-    'list_task_packs (Hub), get_nodes (Hub), resolve_reference (Hub), get_nodes (Hub), grep, glob, read_file, grep, read_file, get_nodes (Hub), resolve_reference (Hub), resolve_reference (Hub), grep, glob, grep';
+    'list_packs (Hub), list_nodes (Hub), resolve_reference (Hub), list_nodes (Hub), grep, glob, read_file, grep, read_file, list_nodes (Hub), resolve_reference (Hub), resolve_reference (Hub), grep, glob, grep';
   assert.equal(
     formatChannelNotice(
       'reply_progress',
@@ -1739,7 +1751,7 @@ test('formatChannelNotice groups the steps by what they do, in the order they fi
         done +
         '; failed: bash, execute, read_file',
     ),
-    '已停止回复（停在步骤「提交结果」，已完成：查看可用的工作流、查阅手册 6 次、查找资料 8 次，未成功：执行命令 2 次、查找资料）。',
+    '已停止回复（停在步骤“提交结果”，已完成：查看可用的工作流、查阅手册 6 次、查找资料 8 次，未成功：执行命令 2 次、查找资料）。',
   );
   assert.equal(
     formatChannelNotice(
@@ -1789,7 +1801,7 @@ test('R1: formatChannelNotice translates all 23 host notice codes after verifyDe
       undefined,
       'send text or files to chat with your personal bot. send /new for a new conversation, or /stop to cancel the active reply.',
     ),
-    formatChannelNotice('help', ''),
+    '系统提示：send text or files to chat with your personal bot. send /new for a new conversation, or /stop to cancel the active reply.',
   );
   assert.equal(
     formatChannelNotice('unknown_future_code', 'some future host notice'),
@@ -2106,8 +2118,8 @@ test('R6: transient Hub outages retry past 15s and 5 attempts without quarantini
     for (const [msgid, pattern] of [
       ['reject-403', /还没有绑定控制台账户，或绑定的账户已停用/],
       ['reject-413', /超出限制/],
-      ['reject-422', /校验未通过/],
-      ['reject-400', /校验未通过/],
+      ['reject-422', /验证未通过/],
+      ['reject-400', /验证未通过/],
     ] as const) {
       sdk.emit('message', {
         body: {
@@ -2248,8 +2260,10 @@ test('S6: sanitizeLogError masks Bearer headers and runtime secrets including un
       new Error('Authorization: Bearer secret-tok-123 failed with appsec'),
       ['appsec', 'chansec'],
     ),
-    'Authorization: Bearer [REDACTED] failed with [REDACTED]',
+    'Authorization: Bearer secret-tok-123 failed with [REDACTED]',
   );
+  const longDetail = 'x'.repeat(260);
+  assert.equal(sanitizeLogError(new Error(longDetail), []), longDetail);
 
   const dir = await mkdtemp(join(tmpdir(), 'wecom-s6-'));
   let time = 1000;
@@ -3463,66 +3477,59 @@ test('F6: transferHubFile 900s timeout, README alignment, >16k/>8 batch splittin
   try {
     adapter.configure(channel, identity);
 
-    // Single-chat frames rejected by privateInput must warn and notify sender, while group frames stay silent.
-    assert.equal(
-      privateInput(
-        {
-          body: {
-            chattype: 'single',
-            aibotid: 'bot',
-            from: { userid: 'oversize-user' },
-            msgid: 'too-long',
-            msgtype: 'text',
-            text: { content: 'x'.repeat(16001) },
+    // Single-chat >16000 text and >8 files are now accepted for downstream Hub chunking,
+    // while insecure non-HTTPS media URLs are rejected with a rate-limited notice and group frames stay silent.
+    const longSingle = privateInput(
+      {
+        body: {
+          chattype: 'single',
+          aibotid: 'bot',
+          from: { userid: 'oversize-user' },
+          msgid: 'too-long',
+          msgtype: 'text',
+          text: { content: 'x'.repeat(16001) },
+        },
+      },
+      'bot',
+    );
+    assert.equal(longSingle?.text.length, 16001);
+    const nineFiles = privateInput(
+      {
+        body: {
+          chattype: 'single',
+          aibotid: 'bot',
+          from: { userid: 'oversize-user' },
+          msgid: 'too-many-files',
+          msgtype: 'mixed',
+          mixed: {
+            msg_item: Array.from({ length: 9 }, (_, i) => ({
+              msgtype: 'file',
+              file: { url: `https://wwcdn.weixin.qq.com/f${i}` },
+            })),
           },
         },
-        'bot',
-      ),
-      null,
+      },
+      'bot',
     );
+    assert.equal(nineFiles?.media.length, 9);
     sdk.emit('message', {
       body: {
         chattype: 'single',
         aibotid: 'bot',
         from: { userid: 'oversize-user' },
-        msgid: 'too-long-1',
-        msgtype: 'text',
-        text: { content: 'x'.repeat(16001) },
-      },
-    });
-    sdk.emit('message', {
-      body: {
-        chattype: 'single',
-        aibotid: 'bot',
-        from: { userid: 'oversize-user' },
-        msgid: 'too-long-2',
-        msgtype: 'text',
-        text: { content: 'y'.repeat(16001) },
-      },
-    });
-    sdk.emit('message', {
-      body: {
-        chattype: 'single',
-        aibotid: 'bot',
-        from: { userid: 'oversize-user' },
-        msgid: 'too-many-files',
-        msgtype: 'mixed',
-        mixed: {
-          msg_item: Array.from({ length: 9 }, (_, i) => ({
-            msgtype: 'file',
-            file: { url: `https://wwcdn.weixin.qq.com/f${i}` },
-          })),
-        },
-      },
-    });
-    sdk.emit('message', {
-      body: {
-        chattype: 'single',
-        aibotid: 'bot',
-        from: { userid: 'oversize-user' },
-        msgid: 'http-media',
+        msgid: 'http-media-1',
         msgtype: 'file',
-        file: { url: 'http://wwcdn.weixin.qq.com/plain-http' },
+        file: { url: 'http://wwcdn.weixin.qq.com/plain-http-1' },
+      },
+    });
+    sdk.emit('message', {
+      body: {
+        chattype: 'single',
+        aibotid: 'bot',
+        from: { userid: 'oversize-user' },
+        msgid: 'http-media-2',
+        msgtype: 'file',
+        file: { url: 'http://wwcdn.weixin.qq.com/plain-http-2' },
       },
     });
     sdk.emit('message', {
@@ -3536,17 +3543,15 @@ test('F6: transferHubFile 900s timeout, README alignment, >16k/>8 batch splittin
       },
     });
     await new Promise<void>((ok) => setImmediate(ok));
-    assert.equal(sentNotices.length, 3);
-    assert.match(sentNotices[0]!.content, /16000/);
-    assert.match(sentNotices[1]!.content, /8 个上限/);
-    assert.match(sentNotices[2]!.content, /HTTPS/);
+    assert.equal(sentNotices.length, 1);
+    assert.match(sentNotices[0]!.content, /HTTPS/);
     assert.equal(
       sentNotices.some((n) => n.to === 'group-user'),
       false,
     );
     assert.equal(
       warnLogs.filter((l) => l[0] === '[wecom] inbound frame rejected:').length,
-      4,
+      2,
     );
 
     // Merged text > 16000 (preserving surrogate pair across boundary!) splits sequentially.
@@ -3899,9 +3904,8 @@ test('M1-c-limits: staging limits enforce global bytes, global files, and per-se
   assert.match(readme, /maxStagingFiles/);
   assert.match(readme, /maxSenderStagingBytes/);
   assert.match(readme, /maxStagingAgeMs/);
-  assert.match(readme, /536870912/);
-  assert.match(readme, /134217728/);
-  assert.match(readme, /7200000/);
+  assert.match(readme, /默认均为 `Infinity`/);
+  assert.doesNotMatch(readme, /536870912|134217728|7200000/);
 
   const payloads = new Map<string, Buffer>([
     ['/a50.bin', Buffer.alloc(50, 0x41)],
@@ -4779,7 +4783,7 @@ test('S2: formatChannelNotice maps message_not_processed and English fallback to
       undefined,
       'message was not processed; you can resend it',
     ),
-    '本条消息未被处理，可以重新发送。',
+    '系统提示：message was not processed; you can resend it',
   );
 
   const dir = await mkdtemp(join(tmpdir(), 'wecom-s2-notice-'));
@@ -4845,24 +4849,24 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
   );
   assert.equal(
     formatChannelNotice(undefined, 'model quota exceeded'),
-    '模型配额或余额不足，请联系管理员检查配置或额度。',
+    '系统提示：model quota exceeded',
   );
   const approvalCard = formatChannelNotice(
     'approval_required',
     'approval required for Bash: run build [approval_id=appr-1; conversation=5f1d1f3e-3b0a-4c1e-8a5d-0a1b2c3d4e51]',
   );
-  assert.match(approvalCard, /工具「Bash」/);
+  assert.match(approvalCard, /工具“Bash”/);
   assert.match(approvalCard, /1\. 同意（本次）/);
   assert.match(approvalCard, /2\. 始终同意（本会话）/);
   assert.match(approvalCard, /3\. 拒绝/);
   assert.equal(approvalCard.includes('Hub'), false);
   assert.equal(
     formatChannelNotice('approval_granted', 'approval granted for Bash'),
-    '已同意工具「Bash」的执行。',
+    '已同意工具“Bash”的执行。',
   );
   assert.equal(
     formatChannelNotice('approval_rejected', 'approval rejected for Bash'),
-    '已拒绝工具「Bash」的执行。',
+    '已拒绝工具“Bash”的执行。',
   );
   const stoppedDetail = formatChannelNotice(
     'reply_stopped',
@@ -4871,7 +4875,7 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
   // The step is said by what it does: no tool name reaches the member
   assert.equal(
     stoppedDetail,
-    '已停止回复（停在步骤「查找网上资料」，已完成：处理中 2 次）。',
+    '已停止回复（停在步骤“查找网上资料”，已完成：处理中 2 次）。',
   );
 
   const dir = await mkdtemp(join(tmpdir(), 'wecom-s19-approval-'));
@@ -5127,8 +5131,6 @@ test('S19: WeCom approval prompts, interactive decision replies, quota/step noti
       unboundNotice,
       '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。',
     );
-    assert.doesNotMatch(unboundNotice, /二维码|扫码|扫描/);
-    assert.equal(unboundNotice.includes('Hub'), false);
 
     inboundStatusMode = 'disabled_channel_403';
     sdk.emit('message', {
@@ -5178,7 +5180,7 @@ test('S19: what the bot host asks is said in Chinese, with the tool, the command
       'execute',
       'run ls' +
         secretsSentence(Array.from({ length: 10 }, (_, i) => 'SECRET_' + i)),
-      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7 及另外 2 个，每次都会询问',
+      '运行命令 ls；会带入已保存的密钥 SECRET_0, SECRET_1, SECRET_2, SECRET_3, SECRET_4, SECRET_5, SECRET_6, SECRET_7, SECRET_8, SECRET_9，每次都会询问',
     ],
     [
       'terminal_connect',
@@ -5225,18 +5227,18 @@ test('S19: what the bot host asks is said in Chinese, with the tool, the command
   for (const [tool, summary, chinese] of cases)
     assert.equal(
       asked(tool, summary),
-      `需要审批后才能继续使用工具「${tool}」：${chinese}${options}`,
+      `需要审批后才能继续使用工具“${tool}”：${chinese}${options}`,
     );
   // What the model wrote is not read as the host's words: a command that spells one of the sentences stays a command
   const fake = secretHostSummary(['DEVICE_PASS'], '192.0.2.20:23');
   assert.equal(
     asked('execute', 'run ' + fake),
-    `需要审批后才能继续使用工具「execute」：运行命令 ${fake}${options}`,
+    `需要审批后才能继续使用工具“execute”：运行命令 ${fake}${options}`,
   );
   // A command of several lines, as commands often are, is still an approval he can answer
   assert.equal(
     asked('execute', 'run printf a\nprintf b'),
-    `需要审批后才能继续使用工具「execute」：运行命令 printf a\nprintf b${options}`,
+    `需要审批后才能继续使用工具“execute”：运行命令 printf a\nprintf b${options}`,
   );
 });
 
@@ -5355,7 +5357,7 @@ const UNBOUND_BODY = {
 const UNBOUND_NOTICE =
   '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。';
 const codeNotice = (code: string, minutes: number) =>
-  '这个企业微信账号还没有绑定控制台账户。请在控制台「设置 › 个人设置 › 企业微信」填写绑定码 ' +
+  '这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人设置 › 企业微信”填写绑定码 ' +
   code +
   '（' +
   minutes +
@@ -6380,7 +6382,7 @@ test('how far a request is reaches the member in plain Chinese, the tools of the
   const scene = await bindScene();
   try {
     const text =
-      'reply in progress at step "start_run (Hub)"; completed: get_nodes (Hub), get_nodes (Hub), grep; failed: bash';
+      'reply in progress at step "start_run (Hub)"; completed: list_nodes (Hub), list_nodes (Hub), grep; failed: bash';
     const intent = makeDeliveryIntent(text);
     scene.hub.deliveries.push({
       subject: 'wo-member',

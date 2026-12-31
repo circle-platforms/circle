@@ -25,9 +25,13 @@ import {
   knowledgeServerBound,
   knowledgeSyncLine,
 } from '../model/knowledge';
-import type {
-  KnowledgePreview,
-  KnowledgeSyncView,
+import {
+  syncsAny,
+  syncsKnowledge,
+  syncsMemory,
+  syncsPacks,
+  type KnowledgePreview,
+  type KnowledgeSyncView,
 } from '../../../../src/knowledge/desktop-contract';
 import './knowledge.css';
 interface Settings {
@@ -226,6 +230,22 @@ export function KnowledgeSyncSettings() {
                   : t('sync to server')}
           </dd>
         </div>
+        {sync?.server && sync.syncedKinds !== undefined && (
+          <div>
+            <dt>{t('synced content')}</dt>
+            <dd>
+              {!syncsAny(sync)
+                ? t('none (sync not offered by this server)')
+                : [
+                    ...(syncsKnowledge(sync) ? [t('knowledge')] : []),
+                    ...(syncsMemory(sync) ? [t('memory')] : []),
+                    ...(syncsPacks(sync)
+                      ? [t('personal workflows and skills')]
+                      : []),
+                  ].join(' · ')}
+            </dd>
+          </div>
+        )}
       </dl>
       {sync?.clearing && (
         <Notice tone="info" role="status">
@@ -343,7 +363,7 @@ export function KnowledgeSyncSettings() {
                           'personal copies on the sync server and folder shares are removed; local copies and independent team copies remain',
                         )
                       : t(
-                          'retained local content is used for this account’s personal sync',
+                          'only content types accepted by this server will sync with this account; other content stays on this device',
                         )}
                   </p>
                 </>
@@ -352,14 +372,14 @@ export function KnowledgeSyncSettings() {
                   <p>{preview.title}</p>
                   <p>
                     {t(
-                      'retained local content is used for this account’s personal sync',
+                      'only content types accepted by this server will sync with this account; other content stays on this device',
                     )}
                   </p>
                   {/* The first time this account syncs on this device (#502) */}
                   {preview.firstSync && (
                     <p>
                       {t(
-                        'personal content will sync to this server; you can switch to only on this device at any time',
+                        'only content types accepted by this server will sync to this server; everything else stays on this device. You can switch to only on this device at any time',
                       )}
                     </p>
                   )}

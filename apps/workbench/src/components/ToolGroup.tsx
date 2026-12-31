@@ -87,6 +87,8 @@ function ToolGroupRow({
   // These lines already say rejected or failed. The badge is for other tools.
   const failed = tools.filter(
     (tool) =>
+      !tool.resultLine &&
+      !tool.resultLineZh &&
       tool.status === 'error' &&
       ![
         'write_file',

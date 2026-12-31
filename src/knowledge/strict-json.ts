@@ -16,49 +16,69 @@ export function parseStrictJson(text: string): unknown {
         return needKey ? (JSON.parse(text.slice(start, at)) as string) : '';
     }
   };
-  const value = (depth: number): void => {
-    if (depth > 1024) throw new SyntaxError('JSON nesting limit');
-    space();
-    const ch = text[at];
-    if (ch === '"') {
-      string(false);
-      return;
-    }
-    if (ch === '{') {
-      at++;
+  type Frame = { kind: 'object'; seen: Set<string> } | { kind: 'array' };
+  const stack: Frame[] = [];
+  const enterValue = (): void => {
+    for (;;) {
       space();
-      const seen = new Set<string>();
-      if (text[at] === '}') {
-        at++;
+      const ch = text[at];
+      if (ch === '"') {
+        string(false);
         return;
       }
-      for (;;) {
+      if (ch === '{') {
+        at++;
         space();
+        if (text[at] === '}') {
+          at++;
+          return;
+        }
+        const seen = new Set<string>();
         const key = string(true);
         if (seen.has(key)) throw new SyntaxError('duplicate JSON member');
         seen.add(key);
         space();
         at++;
-        value(depth + 1);
-        space();
-        if (text[at++] === '}') return;
+        stack.push({ kind: 'object', seen });
+        continue;
       }
-    }
-    if (ch === '[') {
-      at++;
-      space();
-      if (text[at] === ']') {
+      if (ch === '[') {
         at++;
-        return;
-      }
-      for (;;) {
-        value(depth + 1);
         space();
-        if (text[at++] === ']') return;
+        if (text[at] === ']') {
+          at++;
+          return;
+        }
+        stack.push({ kind: 'array' });
+        continue;
       }
+      while (at < text.length && !/[\s,}\]]/.test(text[at]!)) at++;
+      return;
     }
-    while (at < text.length && !/[\s,}\]]/.test(text[at]!)) at++;
   };
-  value(0);
+  enterValue();
+  while (stack.length) {
+    const frame = stack.at(-1)!;
+    space();
+    if (frame.kind === 'object') {
+      if (text[at++] === '}') {
+        stack.pop();
+        continue;
+      }
+      space();
+      const key = string(true);
+      if (frame.seen.has(key)) throw new SyntaxError('duplicate JSON member');
+      frame.seen.add(key);
+      space();
+      at++;
+      enterValue();
+    } else {
+      if (text[at++] === ']') {
+        stack.pop();
+        continue;
+      }
+      enterValue();
+    }
+  }
   return parsed;
 }

@@ -13,12 +13,12 @@ Raw source and quotation bytes use canonical padded standard base64 in a `bytes`
 The source's raw SHA-256 differs from the typed sync envelope ID. A snapshot ID is not a Hub record or a source address.
 
 The HTTP request/response schemas are generated separately from MCP tools. Route definitions are exported from
-`contracts/src/sync.ts`; the contracts tests assert that MCP still has six tools and refuses sync payloads.
+`contracts/src/sync.ts`.
 Scenario expectations describe protocol requirements; exercising live CAS, authorization, purge and quotas requires
-step 3–6 service/acceptance tests and is not established by parsing these fixtures.
+a running service and is not established by parsing these fixtures.
 
 `native-links.json` adds fixed canonical objects for a nullable source name, a read-only existing ground and an own
-predecessor revision link. `sync-merge.test.ts` executes shared ancestry expectations in both input orders.
+predecessor revision link.
 
 ## Frozen v1 compatibility suite
 
@@ -40,8 +40,3 @@ On an empty personal space, upload the directory/revisions and the corresponding
 returned by the server, and compare the semantic fields in `memory`/`knowledge`. Server timestamps and state hashes
 are observations, not portable fixture constants. Use the current state for an intentional merge after a CAS refusal;
 retrying the original operation retrieves its frozen receipt instead of performing another write.
-
-`contracts/src/sync.test.ts` checks typed encoding, closure and portable expectations. `sync-merge.test.ts` checks the
-pure merge vectors. `tests/acceptance/49-personal-sync.test.ts` runs the exchange through real Bearer HTTP and MCP over
-a temporary PostgreSQL; records/server/knowledge tests separately cover quota, credentials, token revocation, admission,
-transaction rollback and purge. The fixture parsers alone do not establish authorization or successful deployment.

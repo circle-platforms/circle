@@ -17,7 +17,6 @@ import {
   type RuleFolderLink,
 } from './instruction_rules.js';
 import {
-  CONTEXT_FILE_CAP,
   formatMemoryFiles,
   personalSources,
   readCapped,
@@ -91,54 +90,9 @@ export interface LoadedInstruction {
   omitted?: boolean;
 }
 
-/** More than this in instruction and memory files together is worth telling the person: every request carries them. */
-export const INSTRUCTIONS_LARGE = 2 * CONTEXT_FILE_CAP;
-
-/** What the files take of each request: a file cut at the cap counts as the cap. */
+/** Total bytes across the instruction and memory files read for the prompt. */
 export function instructionBytes(loaded: readonly LoadedInstruction[]): number {
-  return loaded.reduce(
-    (sum, file) => sum + Math.min(file.bytes, CONTEXT_FILE_CAP),
-    0,
-  );
-}
-
-/**
- * What a person is told once of the files a conversation read, or nothing when there is nothing
- * to tell: which were cut at the cap, so that the model has only their first part, and how much
- * they are together when that is a lot to send with every request. `shown` writes a path as the
- * person reads it; `chinese` is the desktop with its interface in Chinese (locale.ts); `listed`
- * is false where no `/memory` lists the files, as in the desktop.
- */
-export function instructionSizeNotice(
-  loaded: readonly LoadedInstruction[],
-  shown: (path: string) => string = (path) => path,
-  chinese = false,
-  listed = true,
-): string | undefined {
-  const count = (bytes: number) => bytes.toLocaleString('en-US');
-  const cut = loaded.filter((file) => file.truncated);
-  const total = instructionBytes(loaded);
-  const parts: string[] = [];
-  if (cut.length) {
-    const names = cut.map((file) => shown(file.path)).join(', ');
-    parts.push(
-      chinese
-        ? `指令文件在 ${count(CONTEXT_FILE_CAP)} 字节处截断：${names}`
-        : `instruction file${cut.length === 1 ? '' : 's'} cut at ${count(CONTEXT_FILE_CAP)} bytes: ${names}`,
-    );
-  }
-  if (total > INSTRUCTIONS_LARGE)
-    parts.push(
-      chinese
-        ? `指令和记忆文件共 ${count(total)} 字节，每次请求都会带上`
-        : `instruction and memory files are ${count(total)} bytes, sent with every request`,
-    );
-  if (!parts.length) return undefined;
-  if (listed)
-    parts.push(
-      chinese ? '用 /memory 查看读入了什么' : '/memory lists what was read',
-    );
-  return parts.join(' · ');
+  return loaded.reduce((sum, file) => sum + file.bytes, 0);
 }
 
 /**
@@ -544,18 +498,6 @@ function realFolder(folder: string): string {
   } catch {
     return resolve(folder);
   }
-}
-
-export function discoverContextFiles(
-  workspace: string,
-  walk: InstructionWalk = {},
-): InstructionFile[] {
-  const root = realFolder(workspace);
-  return readContextFiles(root, {
-    ...walk,
-    ...(walk.ceiling ? { ceiling: realFolder(walk.ceiling) } : {}),
-    gate: { workspace: root, external: false },
-  }).files.map(([path, file]) => [path, file.text]);
 }
 
 export interface InstructionOptions {

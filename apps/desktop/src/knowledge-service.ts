@@ -10,6 +10,7 @@ import {
   syncMapping,
   KnowledgeShareRefused,
 } from '../../../src/knowledge/sharing.js';
+import { parseToolReply } from '../../../src/hub_tool_reply.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { basename, extname, join } from 'node:path';
 import type { AgentRuntime } from '../../../src/runtime.js';
@@ -21,7 +22,6 @@ import {
   computeObjectDigest,
   sha256,
 } from '../../../src/knowledge/canonical.js';
-import { requireClean } from '../../../src/knowledge/verification.js';
 import {
   installPersonalPack,
   inspectPersonalPack,
@@ -37,6 +37,8 @@ import {
 import { secretLookingName } from '../../../src/sandbox.js';
 import { readFileBytes } from '../../../src/file_access.js';
 import {
+  hasMcpCapability,
+  syncsKnowledge,
   validateKnowledgeRequest,
   type KnowledgeRow,
   type KnowledgeDetail,
@@ -70,8 +72,21 @@ type Held = {
 const fail = (code = 'knowledge-unavailable'): never => {
   throw Error(code);
 };
-const envelope = (value: any): any => {
-  let result = value?.structuredContent;
+const envelopeWithPage = (value: unknown): { value: any; hasMore: boolean } => {
+  const reply = parseToolReply(value);
+  if (reply.kind !== 'complete') return fail('knowledge-remote-unavailable');
+  return { value: reply.value, hasMore: reply.page?.has_more === true };
+};
+const envelope = (value: unknown): any => envelopeWithPage(value).value;
+const memoryEnvelope = (value: any): any => {
+  const structured = value?.structuredContent;
+  if (
+    structured &&
+    typeof structured === 'object' &&
+    typeof structured.state === 'string'
+  )
+    return envelope(value);
+  let result = structured;
   if (
     result === undefined &&
     value?.content?.length === 1 &&
@@ -106,15 +121,6 @@ const kind = (o: SyncObject, row: SyncItem): KnowledgeKind =>
           : o.kind === 'pack_manifest'
             ? o.body.manifest.kind
             : 'workflow';
-const bounded = (value: string, maximum = 24000) => {
-  const bytes = Buffer.from(value);
-  let end = Math.min(maximum, bytes.length);
-  while (end > 0 && end < bytes.length && (bytes[end]! & 0xc0) === 0x80) end--;
-  return {
-    text: bytes.subarray(0, end).toString(),
-    truncated: end < bytes.length,
-  };
-};
 export class DesktopKnowledge {
   constructor(private readonly protectedRoots: () => string[] = () => []) {}
   private nativePath(runtime: AgentRuntime, path: string) {
@@ -254,7 +260,7 @@ export class DesktopKnowledge {
             ? [
                 {
                   scope: document.scope,
-                  title: document.title.slice(0, 1024),
+                  title: document.title,
                   state: state.loadState === 'loaded' ? 'loaded' : 'partial',
                 } as const,
               ]
@@ -276,10 +282,6 @@ export class DesktopKnowledge {
     const key = value.snapshot + ':' + value.object,
       prior = this.refKeys.get(key);
     if (prior) return prior;
-    if (this.refs.size >= 4000) {
-      this.refs.clear();
-      this.refKeys.clear();
-    }
     const token = randomUUID();
     this.refs.set(token, value);
     this.refKeys.set(key, token);
@@ -308,7 +310,6 @@ export class DesktopKnowledge {
     const now = Date.now();
     for (const [key, value] of this.tickets)
       if (value.expires <= now) this.tickets.delete(key);
-    if (this.tickets.size >= 32) return fail('knowledge-too-many-previews');
     const ticket = randomUUID();
     this.tickets.set(ticket, {
       owner: runtime.session.id,
@@ -374,7 +375,7 @@ export class DesktopKnowledge {
             item: row.item_id,
           }),
       kind: kind(object, row),
-      title: label(object).slice(0, 1024),
+      title: label(object),
       path:
         graph.paths.get(
           'directory_id' in object.body
@@ -425,10 +426,21 @@ export class DesktopKnowledge {
         query = String(p.query ?? '').trim(),
         section = p.section ?? 'knowledge';
       let search: Set<string> | undefined;
-      if (query && section === 'knowledge')
-        search = new Set(
-          store.search(query, { limit: 100 }).items.map((i) => i.itemId),
-        );
+      if (query && section === 'knowledge') {
+        search = new Set();
+        const seenCursors = new Set<string>();
+        let cursor: string | undefined;
+        do {
+          const page = store.search(query, {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          });
+          for (const item of page.items) search.add(item.itemId);
+          cursor = page.next ?? undefined;
+          if (cursor && seenCursors.has(cursor)) break;
+          if (cursor) seenCursors.add(cursor);
+        } while (cursor);
+      }
       let all = graph.items.filter((i) =>
         section === 'memory'
           ? i.kind === 'memory_revision'
@@ -509,7 +521,7 @@ export class DesktopKnowledge {
         more: rows.length > offset + 100,
         folder: folder ?? '/',
         sync: this.status(runtime),
-        incomplete: !!query && search?.size === 100,
+        incomplete: false,
       };
     });
   }
@@ -518,7 +530,6 @@ export class DesktopKnowledge {
     id: string,
     token: string,
   ): KnowledgeDetail {
-    if (this.sources.size > 2000) this.sources.clear();
     const ref = this.current(runtime, id, token);
     return this.service(runtime).withStore((store) => {
       const graph = store.graph(ref.snapshot),
@@ -556,21 +567,19 @@ export class DesktopKnowledge {
                 item: 'item_id' in source.body ? source.body.item_id : '',
               },
             });
-          const quote = bounded(
+          const quoteText =
             graph.objects.get(ground.quotation)?.kind === 'bytes'
               ? decodeBase64(
                   (graph.objects.get(ground.quotation) as any).body
                     .bytes_base64,
                 ).toString('utf8')
-              : '',
-            16000,
-          );
+              : '';
           sourcesList.push({
             id: sourceId,
             name: source ? label(source) : '',
             location: 'selector' in ground ? ground.selector : '',
-            quotation: quote.text,
-            truncated: quote.truncated,
+            quotation: quoteText,
+            truncated: false,
             available: !!source,
           });
         }
@@ -582,25 +591,23 @@ export class DesktopKnowledge {
             object: hash,
             item: id,
           }),
-          title: label(o).slice(0, 512),
-          text: bounded(
+          title: label(o),
+          text:
             o.kind === 'memory_revision'
               ? o.body.markdown
               : o.kind === 'entry_revision'
                 ? o.body.content.statement
                 : label(o),
-            4000,
-          ).text,
         };
       });
       const seen = new Set<string>(),
         history: KnowledgeDetail['history'] = [];
-      for (const snapshot of store.history().slice(-50).reverse()) {
+      for (const snapshot of store.history().slice().reverse()) {
         const g = store.graph(snapshot),
           r = g.items.find((i) => i.item_id === id);
         if (!r) continue;
         for (const object of r.heads)
-          if (history.length < 11 && !seen.has(object)) {
+          if (!seen.has(object)) {
             seen.add(object);
             history.push({
               token: this.reference({ snapshot, object, item: id }),
@@ -608,23 +615,29 @@ export class DesktopKnowledge {
               current: row.heads.includes(object),
             });
           }
-        if (history.length >= 11) break;
       }
-      const mode = this.status(runtime).mode;
+      const syncView = this.status(runtime);
+      const mode = syncView.mode;
+      const shareCap = view.kind === 'memory' ? 'memory-share' : 'entry-share';
+      const serverAllowsShare =
+        syncView.mcpCapabilities === undefined ||
+        hasMcpCapability(syncView, shareCap);
       return {
         ...view,
         updatedAt: store.localUpdatedAt(ref.object),
-        ...bounded(text, 64000),
+        text,
+        truncated: false,
         sourcesList,
         candidates,
-        history: history.slice(0, 10),
-        historyMore: history.length > 10,
+        history,
+        historyMore: false,
         share:
-          mode === 'local'
-            ? 'local'
-            : view.status === 'conflicted' ||
-                !['entry', 'memory'].includes(view.kind)
-              ? 'unavailable'
+          !serverAllowsShare ||
+          view.status === 'conflicted' ||
+          !['entry', 'memory'].includes(view.kind)
+            ? 'unavailable'
+            : mode === 'local'
+              ? 'local'
               : this.mapping(runtime, ref)
                 ? 'ready'
                 : 'waiting',
@@ -666,7 +679,6 @@ export class DesktopKnowledge {
     if (section === 'workflows') return { ...base, incomplete: true };
     const saved = runtime.options.settings.knowledge_sync.binding;
     const add = (r: Remote, status: KnowledgeRow['status']): KnowledgeRow => {
-      if (this.remote.size >= 2000) this.remote.clear();
       const id =
         'remote-' +
         createHash('sha256')
@@ -688,7 +700,7 @@ export class DesktopKnowledge {
         id,
         token: id,
         kind: r.kind,
-        title: r.title.slice(0, 1024),
+        title: r.title,
         path: r.path,
         status,
         sources: 0,
@@ -700,20 +712,18 @@ export class DesktopKnowledge {
       };
     };
     if (section === 'memory') {
-      const out = envelope(
+      const discovery = await runtime.knowledge.discovery(signal);
+      const use = discovery.mcp['team-memory-read'];
+      if (!use) return base;
+      const out = memoryEnvelope(
         await runtime.knowledge.callForPerson(
-          'get_nodes',
-          { memory: { scope, for_session: false } },
+          use.tool,
+          { [use.argument]: { scope, for_session: false } },
           signal,
         ),
       );
       const page = out.memory_page;
-      if (
-        !page ||
-        page.scope !== scope ||
-        !Array.isArray(page.items) ||
-        page.items.length > 50
-      )
+      if (!page || page.scope !== scope || !Array.isArray(page.items))
         return fail('knowledge-remote-unavailable');
       for (const row of page.items) {
         if (
@@ -745,25 +755,34 @@ export class DesktopKnowledge {
       base.incomplete = page.next !== null;
     } else {
       const query = String(p.query ?? '').trim();
-      if (scope === 'shared' && !query) return { ...base, incomplete: true };
+      if (scope === 'shared') {
+        if (!syncsKnowledge(this.status(runtime))) return base;
+        if (!query) return { ...base, incomplete: true };
+      }
       const folder = p.folder ? { path: p.folder } : undefined;
       if (
         folder &&
         (!folder.path.startsWith('/') ||
           folder.path
             .split('/')
-            .some((part: string) => part === '..' || part === '.') ||
-          folder.path.length > 2000)
+            .some((part: string) => part === '..' || part === '.'))
       )
         return fail('knowledge-changed');
-      const args = query
-        ? { search: query, scope }
-        : { space: 'team', paths: [folder?.path ?? '/'], depth: 1 };
-      const out = envelope(
-        await runtime.knowledge.callForPerson('get_nodes', args, signal),
+      const { value: out, hasMore } = envelopeWithPage(
+        query
+          ? await runtime.knowledge.callForPerson(
+              'search_knowledge',
+              { search: query },
+              signal,
+            )
+          : await runtime.knowledge.callForPerson(
+              'list_nodes',
+              { space: 'team', paths: [folder?.path ?? '/'], depth: 1 },
+              signal,
+            ),
       );
       if (query) {
-        for (const row of (out.matches ?? []).slice(0, 100)) {
+        for (const row of out.matches ?? []) {
           if (
             !isObjectId(row.root) ||
             !isObjectId(row.entry) ||
@@ -789,8 +808,8 @@ export class DesktopKnowledge {
             ),
           );
         }
-        base.incomplete = !!out.warnings?.length;
-      } else
+        base.incomplete = Boolean(out.warnings?.length) || hasMore;
+      } else {
         for (const node of (out.nodes ?? []).filter(
           (n: any) => n.path === (folder?.path ?? '/'),
         )) {
@@ -800,7 +819,7 @@ export class DesktopKnowledge {
             !Array.isArray(node.children)
           )
             return fail('knowledge-remote-unavailable');
-          for (const child of node.children.slice(0, 100))
+          for (const child of node.children)
             base.rows.push(
               add(
                 {
@@ -816,7 +835,7 @@ export class DesktopKnowledge {
                 'unverified',
               ),
             );
-          for (const row of node.entries.slice(0, 100)) {
+          for (const row of node.entries) {
             if (!isObjectId(row.entry) || typeof row.statement !== 'string')
               return fail('knowledge-remote-unavailable');
             base.rows.push(
@@ -837,6 +856,8 @@ export class DesktopKnowledge {
             );
           }
         }
+        base.incomplete = hasMore;
+      }
     }
     if (p.query && section === 'memory')
       base.rows = base.rows.filter((r) =>
@@ -863,15 +884,20 @@ export class DesktopKnowledge {
               ? 'disabled'
               : 'unverified';
     if (r.kind === 'memory') {
+      const discovery = await runtime.knowledge.discovery(
+        runtime.knowledgeSignal,
+      );
+      const use = discovery.mcp['team-memory-read'];
+      if (!use) return fail('knowledge-remote-unavailable');
       let cursor: string | undefined;
       const seen = new Set<string>();
       let bytes = 0;
       do {
-        const out = envelope(
+        const out = memoryEnvelope(
           await runtime.knowledge.callForPerson(
-            'get_nodes',
+            use.tool,
             {
-              memory: {
+              [use.argument]: {
                 document: r.document,
                 version: r.version,
                 ...(cursor ? { cursor } : {}),
@@ -892,7 +918,6 @@ export class DesktopKnowledge {
         )
           return fail('knowledge-changed');
         bytes += Buffer.byteLength(d.markdown);
-        if (bytes > 24000) return fail('knowledge-remote-unavailable');
         text += d.markdown;
         cursor = d.next ?? undefined;
         if (cursor && (seen.has(cursor) || !d.markdown))
@@ -902,7 +927,7 @@ export class DesktopKnowledge {
     } else if (r.kind === 'entry') {
       const out = envelope(
         await runtime.knowledge.callForPerson(
-          'get_nodes',
+          'list_nodes',
           { root: r.root, space: r.space, paths: [r.path], depth: 0 },
           runtime.knowledgeSignal,
         ),
@@ -913,10 +938,9 @@ export class DesktopKnowledge {
         .find((e: any) => e.entry === r.entry);
       if (!entry) return fail('knowledge-unavailable');
       text = entry.statement;
-      for (const ground of (entry.grounds ?? []).slice(0, 100)) {
+      for (const ground of entry.grounds ?? []) {
         if (
           typeof ground.reference !== 'string' ||
-          ground.reference.length > 4000 ||
           typeof ground.quotation !== 'string'
         )
           return fail();
@@ -926,22 +950,22 @@ export class DesktopKnowledge {
           id: key,
           name: '',
           location: '',
-          quotation: bounded(ground.quotation, 16000).text,
-          truncated: bounded(ground.quotation, 16000).truncated,
+          quotation: ground.quotation,
+          truncated: false,
           available: true,
         });
       }
     }
-    requireClean(Buffer.from(text));
     return {
       id,
       token: id,
       kind: r.kind,
-      title: r.title.slice(0, 1024),
+      title: r.title,
       path: r.path,
       status,
       sources: sourcesList.length,
-      ...bounded(text, 64000),
+      text,
+      truncated: false,
       sourcesList,
       candidates: [],
       history: [],
@@ -1288,7 +1312,7 @@ export class DesktopKnowledge {
             if (!object) return fail();
             return {
               name: label(object),
-              ...bounded(
+              text:
                 object.kind === 'source_revision'
                   ? new TextDecoder('utf-8', {
                       fatal: true,
@@ -1299,8 +1323,7 @@ export class DesktopKnowledge {
                     : object.kind === 'memory_revision'
                       ? object.body.markdown
                       : '',
-                64000,
-              ),
+              truncated: false,
             };
           });
         if (
@@ -1310,14 +1333,14 @@ export class DesktopKnowledge {
           return fail();
         const out = envelope(
           await runtime.knowledge.callForPerson(
-            'get_nodes',
+            'read_reference',
             { reference: source.reference },
             runtime.knowledgeSignal,
           ),
         );
         if (!out.content?.readable || typeof out.content.text !== 'string')
           return fail();
-        return { name: '', ...bounded(out.content.text, 64000) };
+        return { name: '', text: out.content.text, truncated: false };
       }
       if (p.op === 'prepare') return await this.prepare(runtime, p);
       if (p.op === 'cancel') {

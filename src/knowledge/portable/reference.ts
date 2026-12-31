@@ -32,8 +32,6 @@ const STRUCTURAL: Record<Part, string> = {
 };
 
 const DIGEST = /^[0-9a-f]{64}$/;
-const PARSER_NAME = /^[a-z][a-z0-9_.-]{0,63}$/;
-const MAJOR = /^(?:0|[1-9][0-9]{0,8})$/;
 const DECIMAL = /^(?:0|[1-9][0-9]{0,15})$/;
 const ENCODER = new TextEncoder();
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -208,16 +206,6 @@ export function trySelectorSegments(selector: string): string[] | null {
     return null;
   try {
     return decodeSegments(selector, 'selector', selector, 0);
-  } catch (error) {
-    if (error instanceof ReferenceSyntaxError) return null;
-    throw error;
-  }
-}
-
-/** Like selectorOf but returns null for segments that cannot be written (empty, unpaired surrogates). */
-export function trySelector(segments: readonly string[]): string | null {
-  try {
-    return selectorOf(segments);
   } catch (error) {
     if (error instanceof ReferenceSyntaxError) return null;
     throw error;

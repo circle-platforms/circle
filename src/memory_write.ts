@@ -10,17 +10,15 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { CONTEXT_FILE_CAP } from './memory_sources.js';
 // The line itself lives in memory_line.ts, which imports no Node.js module so
 // the desktop renderer can show the same line the core writes.
-import { entryLine, MEMORY_LINE_MAX, today } from './memory_line.js';
+import { entryLine, today } from './memory_line.js';
 
 /**
  * The memory Circle writes for itself: one dated line per fact, in a file that
  * the system prompt already reads whole. Nothing here runs on its own: a line is
  * written when the person says so, and taken back the same way.
  */
-export { MEMORY_LINE_MAX } from './memory_line.js';
 const HEADING = '# Memory';
 
 export type MemoryScope = 'project' | 'account';
@@ -101,21 +99,19 @@ export function allMemoryEntries(
   return memoryTargets(workspace, home).flatMap(memoryEntries);
 }
 
-/** What a file holds now, and what of it the prompt can read. */
+/** What a file holds now. */
 export function memoryState(path: string): {
   exists: boolean;
   bytes: number;
   entries: number;
-  overCap: boolean;
 } {
   const lines = linesOf(path);
-  if (!lines) return { exists: false, bytes: 0, entries: 0, overCap: false };
+  if (!lines) return { exists: false, bytes: 0, entries: 0 };
   const bytes = Buffer.byteLength(lines.join('\n'));
   return {
     exists: true,
     bytes,
     entries: memoryEntries({ scope: 'project', path }).length,
-    overCap: bytes > CONTEXT_FILE_CAP,
   };
 }
 
@@ -144,9 +140,8 @@ export interface MemoryChange {
 }
 
 /**
- * Append one dated line. The note stays one line, the whole line stays short, a
- * line already there is not written twice, and the file is never left bigger
- * than the prompt can read: what will not be read should not be written.
+ * Append one dated line. The note stays one line, the whole line stays short, and a
+ * line already there is not written twice.
  */
 export function addMemory(
   target: MemoryTarget,
@@ -156,16 +151,6 @@ export function addMemory(
   const one = note.replace(/\s+/g, ' ').trim();
   if (!one) return { ok: false, why: 'write something to remember' };
   const line = entryLine(at, one);
-  if (line.length > MEMORY_LINE_MAX)
-    return {
-      ok: false,
-      why:
-        'that line would be ' +
-        line.length +
-        ' characters; a memory line is at most ' +
-        MEMORY_LINE_MAX +
-        ' · say one thing, and add another line for the next',
-    };
   const existing = linesOf(target.path);
   if (existing?.some((text) => text.trimEnd() === line))
     return { ok: false, why: 'that line is already in ' + target.path };
@@ -175,18 +160,6 @@ export function addMemory(
   const grown = current
     ? current + '\n' + line + '\n'
     : HEADING + '\n\n' + line + '\n';
-  const bytes = Buffer.byteLength(grown);
-  if (bytes > CONTEXT_FILE_CAP)
-    return {
-      ok: false,
-      why:
-        target.path +
-        ' would hold ' +
-        bytes +
-        ' bytes, past the ' +
-        CONTEXT_FILE_CAP +
-        ' the prompt reads · take a line out with /memory remove, or trim the file',
-    };
   write(target.path, grown);
   return {
     ok: true,

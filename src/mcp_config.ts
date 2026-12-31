@@ -2,10 +2,9 @@
 // `type` (stdio, http, sse, ws) and that type's fields. Three places hold it. Your own servers, for every project, are
 // `mcpServers` in settings.json in the data folder; servers of yours for one project are under
 // `projects["<folder>"].mcpServers` there; a project shares servers in `.mcp.json` at its root, and in an interactive
-// session each of those connects once you approved it. The entries of `mcp_servers`, the list format before this one,
-// are moved into `mcpServers` once (settings.ts), with a copy of the file kept.
+// session each of those connects once you approved it.
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { normalizeWorkspace } from './paths.js';
 
@@ -55,37 +54,6 @@ export function prefixedToolName(prefix: string, tool: string): string {
     .digest('hex')
     .slice(0, 8);
   return `${name.slice(0, 55)}_${hash}`;
-}
-/** The prefix every tool of a server is offered under. */
-export function mcpToolPrefix(server: string): string {
-  return `mcp__${namePart(server)}__`;
-}
-/**
- * The current name of a tool a rule names as the format before this one did (`<server>_<tool>`), for one of the
- * servers configured now: the longest server name it starts with. Nothing for a name of Circle's own, one already in
- * the current form, or one shortened with a hash, which cannot be read back.
- */
-export function currentMcpRuleTool(
-  tool: string,
-  servers: string[],
-  reserved: Set<string>,
-): string | undefined {
-  if (tool.startsWith('mcp__') || tool === '*' || reserved.has(tool))
-    return undefined;
-  if (tool.length === 64 && /_[0-9a-f]{8}$/.test(tool)) return undefined;
-  let best: { prefix: string; server: string } | undefined;
-  for (const server of servers) {
-    const prefix = `${namePart(server)}_`;
-    if (
-      tool.startsWith(prefix) &&
-      tool.length > prefix.length &&
-      (!best || prefix.length > best.prefix.length)
-    )
-      best = { prefix, server };
-  }
-  return best
-    ? mcpToolName(best.server, tool.slice(best.prefix.length))
-    : undefined;
 }
 
 /**
@@ -137,138 +105,6 @@ export function mcpType(config: McpServerConfig): McpType | undefined {
   return (MCP_TYPES as readonly string[]).includes(type)
     ? (type as McpType)
     : undefined;
-}
-
-/**
- * `${env:NAME}` of the format before this one as the `${NAME}` that reads the environment now. `${secret:NAME}` stays:
- * it still reads the saved secret alone.
- */
-const oldReferences = (text: string): string =>
-  text.replace(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}/g, '${$1}');
-
-/**
- * The servers of an `mcp_servers` list, the format before this one, in the current format, and what changed on the
- * way. An entry is named by its `name`, else its `id`, else `mcp<place>`; of two with one name the later one is kept,
- * as it was the one connected. `transport` becomes `type`: `streamable_http` is `http`, `websocket` is `ws`, and any
- * other or none `sse`, as it was read. The fields only Circle has (`enabled`, `max_file_bytes`, `placeholders`,
- * `trust_annotations`) stay.
- */
-export function convertOldMcpServers(list: unknown): {
-  servers: Record<string, McpServerConfig>;
-  notes: string[];
-} {
-  const servers: Record<string, McpServerConfig> = {};
-  const notes: string[] = [];
-  if (!Array.isArray(list)) return { servers, notes };
-  list.forEach((item, index) => {
-    if (!record(item)) return;
-    const name = String(item.name || item.id || `mcp${index}`);
-    if (name === '__proto__') return;
-    const entry: McpServerConfig = {};
-    if (item.command) {
-      entry.type = 'stdio';
-      entry.command = String(item.command);
-      if (item.args !== undefined)
-        entry.args = Array.isArray(item.args)
-          ? item.args.map(String)
-          : [String(item.args)];
-      if (record(item.env))
-        entry.env = Object.fromEntries(
-          Object.entries(item.env).map(([key, value]) => [key, String(value)]),
-        );
-    } else if (item.url) {
-      const transport = String(item.transport || 'sse').toLowerCase();
-      entry.type =
-        transport === 'streamable_http'
-          ? 'http'
-          : transport === 'websocket'
-            ? 'ws'
-            : 'sse';
-      entry.url = String(item.url);
-      if (record(item.headers)) {
-        const headers: Record<string, string> = {};
-        for (const [key, value] of Object.entries(item.headers))
-          headers[key] = oldReferences(String(value));
-        entry.headers = headers;
-      }
-    } else {
-      notes.push(`${name} has neither a command nor a url and was left out`);
-      return;
-    }
-    for (const key of ['enabled', 'max_file_bytes', 'placeholders'])
-      if (item[key] !== undefined) entry[key] = structuredClone(item[key]);
-    if (typeof item.trust_annotations === 'boolean')
-      entry.trust_annotations = item.trust_annotations;
-    if (Object.hasOwn(servers, name))
-      notes.push(
-        `two servers were named ${name}; the later one was kept, as it was the one connected`,
-      );
-    servers[name] = entry;
-  });
-  return { servers, notes };
-}
-
-/** `mcpServers` with the entries of an old `mcp_servers` list added: an entry already in `mcpServers` stays. */
-export function withOldMcpServers(
-  raw: Record<string, unknown>,
-): Record<string, McpServerConfig> {
-  const current = mcpServersOf(raw.mcpServers);
-  const { servers } = convertOldMcpServers(raw.mcp_servers);
-  for (const [name, entry] of Object.entries(servers))
-    if (!Object.hasOwn(current, name)) current[name] = entry;
-  return current;
-}
-
-/** A free name for a kept copy of `file`. */
-function keptName(file: string, suffix: string): string {
-  let target = `${file}.${suffix}`;
-  for (let n = 2; existsSync(target); n++) target = `${file}.${suffix}.${n}`;
-  return target;
-}
-
-/**
- * Moves the `mcp_servers` of one settings file into its `mcpServers`, once: a copy of the file as it was is kept
- * beside it as `settings.json.mcp_servers.migrated`, and the list is not read again. The caller holds the file's lock
- * and writes it with `write`. Returns what was done, nothing when there was nothing to move.
- */
-export function migrateMcpServersFile(
-  path: string,
-  write: (path: string, value: unknown) => void,
-): string[] {
-  if (!existsSync(path)) return [];
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
-  } catch {
-    return [];
-  }
-  if (!record(raw) || !('mcp_servers' in raw)) return [];
-  const { servers: old, notes } = convertOldMcpServers(raw.mcp_servers);
-  const current = mcpServersOf(raw.mcpServers);
-  for (const name of Object.keys(current))
-    if (Object.hasOwn(old, name))
-      notes.push(
-        `${name} was in both mcp_servers and mcpServers; the mcpServers entry was kept`,
-      );
-  const moved = withOldMcpServers(raw);
-  const kept = keptName(path, 'mcp_servers.migrated');
-  copyFileSync(path, kept);
-  const { mcp_servers: _old, ...rest } = raw;
-  try {
-    write(path, { ...rest, mcpServers: moved });
-  } catch (error) {
-    // The file stays as it was: the copy is only a copy
-    try {
-      renameSync(kept, `${kept}.unused`);
-    } catch {
-      /* Nothing more to undo. */
-    }
-    throw error;
-  }
-  return [
-    `your MCP servers were moved from mcp_servers into mcpServers in settings.json, in the current format; the file as it was is ${kept.split(/[\\/]/).at(-1)}`,
-    ...notes,
-  ];
 }
 
 /**
@@ -537,15 +373,6 @@ export function recordMcpjsonChoice(
   project.disabledMcpjsonServers = [...disabled];
   projects[key] = project;
   settings.projects = projects;
-}
-
-/** Where a server's entry is shown as coming from. */
-export function scopeWhere(entry: McpEntry): string {
-  return entry.scope === 'project'
-    ? MCP_JSON
-    : entry.scope === 'local'
-      ? 'settings.json, this project'
-      : 'settings.json';
 }
 
 export interface McpServersForRun {

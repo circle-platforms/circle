@@ -614,19 +614,19 @@ test(
     // His own Circle: the tools its model is offered
     const local = await openStory(t, { replies: [answer('hello')] });
     await local.app.submit('hello');
-    const own = local.model.requests[0]!.tools.map((tool) => tool.name);
+    // RemoteBot excludes `goal` because goals are set with a slash command (src/remote_bot_runtime.ts).
+    const own = local.model.requests[0]!.tools.map((tool) => tool.name).filter(
+      (name) => name !== 'goal',
+    );
     const scene = await botScene(t);
     const mac = scene.computer(MEMBER, 'mac');
     const { current } = await mac.discover();
     const sent = await mac.say(current, 'hello');
     await finishedRequest(mac, current, sent.request);
     const call = scene.model.calls[0]!;
-    const lacking = [
-      ...own,
-      'list_task_packs',
-      'get_nodes',
-      'start_run',
-    ].filter((name) => !offered(call, name));
+    const lacking = [...own, 'list_packs', 'get_nodes', 'start_run'].filter(
+      (name) => !offered(call, name),
+    );
     assert.deepEqual(
       lacking,
       [],
@@ -1869,13 +1869,13 @@ test(
       '',
     ]);
     const otherMade = await conversationsAbout(t, theirs, ['login.km']);
-    const found = await mine.search({ mindmap: 'login' });
+    const found = await mine.search({ file: 'login' });
     assert.deepEqual(
       found.conversations.map((item) => item.id),
       [made[0]!.id],
     );
     assert.deepEqual(
-      (await theirs.search({ mindmap: 'login' })).conversations.map(
+      (await theirs.search({ file: 'login' })).conversations.map(
         (item) => item.id,
       ),
       [otherMade[0]!.id],

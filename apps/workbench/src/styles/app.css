@@ -373,12 +373,8 @@ button.project-chip > span:first-of-type {
   justify-content: space-between;
   margin-top: 25px;
 }
-.dialog-overlay {
-  z-index: 80;
-}
 .dialog-content {
   position: fixed;
-  z-index: 81;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
@@ -400,19 +396,6 @@ textarea.short {
   /* A short answer: three lines before it is dragged taller. */
   min-height: 75px;
 }
-/* Menus are the design library's; here they only sit above the panels. */
-.ch-menu {
-  z-index: 90;
-}
-/* So are the popovers Radix places (a device's quick connect, over the terminal): above the
-   panels, as the menus. A native [popover] is in the top layer already. */
-.ch-popover:not([popover]) {
-  z-index: 95;
-}
-/* The project menu opens over the greeting: above the page, on the library's floating ground. */
-.ch-menu.project-menu {
-  z-index: 120;
-}
 .app-menu [role='menuitem'] {
   display: flex;
   align-items: center;
@@ -422,10 +405,6 @@ textarea.short {
 [data-radix-popper-content-wrapper]:has(.ch-tooltip),
 [data-radix-popper-content-wrapper]:has(.session-hover) {
   pointer-events: none !important;
-}
-/* Tooltips are the design library's; here they only stay above dialogs and overlays. */
-.ch-tooltip {
-  z-index: 110;
 }
 /* A recent session's lines are the design library's tooltip of lines; it reads only. */
 .ch-tooltip.session-hover {
@@ -444,7 +423,6 @@ textarea.short {
   right: auto;
   bottom: auto;
   transform: translateX(-50%);
-  z-index: 120;
   width: max-content;
   max-width: min(440px, calc(100vw - 32px));
   pointer-events: none;
@@ -517,6 +495,9 @@ textarea.short {
 .empty-state {
   justify-content: center;
   min-height: 220px;
+}
+.ch-drawer-file > .empty-state {
+  flex: 1;
 }
 /* The preview's note is the design library's quiet text; here only its room. */
 .preview-note {
@@ -733,10 +714,6 @@ textarea.short {
 }
 .message[data-interim] {
   margin-bottom: 16px;
-}
-.message-meta .ch-icon-btn {
-  width: 24px;
-  height: 24px;
 }
 .thinking {
   margin-bottom: 10px;

@@ -1,0 +1,421 @@
+[
+  {
+    "module": "src/probe.ts",
+    "export": "resolveEndpoint",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "probe_anthropic_partial_pages"
+    },
+    "output": {
+      "failed": {
+        "status": "failed",
+        "models": [],
+        "detail": {
+          "has": "http 503"
+        }
+      },
+      "cyclic": {
+        "status": "failed",
+        "models": [],
+        "detail": {
+          "has": "invalid model pagination"
+        }
+      }
+    },
+    "cell": "web-network | failed or cyclic Anthropic model page | empty failed result",
+    "why": "Partial Anthropic model lists must not be reported as complete when a later page fails or loops."
+  },
+  {
+    "module": "src/hub_connection.ts",
+    "export": "followHubComponents",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "follow_hub_components"
+    },
+    "output": {
+      "keptAdded": ["Hub-bed-manager"],
+      "keptComponentKeys": ["Hub-bed-manager"],
+      "afterRemoveResult": null,
+      "afterRemoveKeys": ["mine"],
+      "afterMoveResult": null,
+      "afterMoveComponentKeys": []
+    },
+    "cell": "web-network | late Hub component listing | ignored after removal or repoint",
+    "why": "A Hub removed while its component listing was in flight kept stale component entries."
+  },
+  {
+    "module": "src/probe.ts",
+    "export": "resolveEndpoint",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "probe_discovery_pagination"
+    },
+    "output": {
+      "openaiStatus": "discovered",
+      "openaiModels": ["one", "two"],
+      "anthCount": 21,
+      "anthLast": "model-20",
+      "anthCursor": "cursor /&?",
+      "badModes": {
+        "http": {
+          "status": "failed",
+          "models": []
+        },
+        "invalid": {
+          "status": "failed",
+          "models": []
+        },
+        "cycle": {
+          "status": "failed",
+          "models": []
+        },
+        "empty": {
+          "status": "failed",
+          "models": []
+        },
+        "missing": {
+          "status": "failed",
+          "models": []
+        }
+      }
+    },
+    "cell": "web-network | model discovery array and pagination | full list or failed empty",
+    "why": "Anthropic model lists stopped after 20 models and Together bare arrays were refused."
+  },
+  {
+    "module": "src/probe.ts",
+    "export": "resolveEndpoint",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "probe_slow_and_timeout"
+    },
+    "output": {
+      "slowStatus": "discovered",
+      "slowModels": ["kimi-for-coding"],
+      "silentStatus": "failed",
+      "silentIsTimeout": true,
+      "silentSeen": ["/models"]
+    },
+    "cell": "web-network | slow model list and timeout | >2.5s succeeds, timeout stops",
+    "why": "Endpoints taking over 2.5s failed discovery, and timeouts should stop after the first URL."
+  },
+  {
+    "module": "src/connection_models.ts",
+    "export": "availableModels",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "connection_models_sources"
+    },
+    "output": {
+      "mismatches": 0,
+      "editedModels": ["key-model"],
+      "editedAvailableModels": ["key-model"],
+      "editedCalls": ["https://api.deepseek.com", "https://api.deepseek.com"]
+    },
+    "cell": "web-network | provider model list source | preset skips probe, edited URL probes destination",
+    "why": "Preset providers used discovery instead of their selected source list."
+  },
+  {
+    "module": "src/hub_connection.ts",
+    "export": "hubEntryFor",
+    "input": [
+      {
+        "mcpServers": {
+          "Hub": {
+            "type": "http",
+            "url": "https://hub.example.test/mcp",
+            "headers": {
+              "Authorization": "Bearer HAND-ADDED-TOKEN",
+              "X-Custom": "keep"
+            }
+          }
+        }
+      },
+      "https://hub.example.test/mcp"
+    ],
+    "output": {
+      "type": "http",
+      "url": "https://hub.example.test/mcp",
+      "enabled": true,
+      "placeholders": {
+        "url": "HUB_URL",
+        "token": "HUB_TOKEN"
+      },
+      "headers": {
+        "Authorization": "Bearer HAND-ADDED-TOKEN",
+        "X-Custom": "keep"
+      }
+    },
+    "cell": "web-network | Hub reconnect same endpoint | preserves manual headers",
+    "why": "Reconnecting with /hub dropped manually added headers."
+  },
+  {
+    "module": "src/hub_connection.ts",
+    "export": "hubEntryFor",
+    "input": [
+      {
+        "mcpServers": {
+          "Hub": {
+            "type": "http",
+            "url": "https://hub.example.test/mcp",
+            "headers": {
+              "Authorization": "Bearer HAND-ADDED-TOKEN",
+              "X-Custom": "keep"
+            }
+          }
+        }
+      },
+      "https://different.example.test/mcp"
+    ],
+    "output": {
+      "type": "http",
+      "url": "https://different.example.test/mcp",
+      "enabled": true,
+      "placeholders": {
+        "url": "HUB_URL",
+        "token": "HUB_TOKEN"
+      }
+    },
+    "cell": "web-network | Hub reconnect different endpoint | drops manual headers",
+    "why": "Manually added headers must not follow to a different Hub origin."
+  },
+  {
+    "module": "src/net.ts",
+    "export": "networkError",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "network_error_aggregate"
+    },
+    "output": {
+      "message": {
+        "has": "timeout failure on fixture.invalid",
+        "lacks": [
+          "synthetic-password",
+          "synthetic-query",
+          "synthetic-token",
+          "synthetic-host-secret",
+          "synthetic-target-query"
+        ]
+      },
+      "code": "UND_ERR_CONNECT_TIMEOUT",
+      "causeSame": true,
+      "cyclicCauseSame": true
+    },
+    "cell": "web-network | aggregate network error | retains causes without leaking creds",
+    "why": "Web failures reported only 'fetch failed' without host or cause."
+  },
+  {
+    "module": "src/net.ts",
+    "export": "networkError",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "network_error_proxy_vs_conn"
+    },
+    "output": {
+      "port4071": "connection",
+      "port8407": "connection",
+      "tunnel407": "proxy",
+      "tunnel502": "proxy",
+      "status407": "proxy"
+    },
+    "cell": "web-network | proxy vs port digits | classified by status and tunnel wording",
+    "why": "Port digits like 4071 triggered proxy classification and undici 502 tunnel failures were missed."
+  },
+  {
+    "module": "src/net.ts",
+    "export": "networkError",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "network_error_dom_timeout"
+    },
+    "output": {
+      "message": "timeout failure on fixture.invalid: The operation was aborted due to timeout",
+      "code": null
+    },
+    "cell": "web-network | DOMException TimeoutError | omits numeric code 23",
+    "why": "DOMException numeric code 23 leaked into the error message and code field."
+  },
+  {
+    "module": "src/websearch.ts",
+    "export": "webSearch",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_network_vs_http"
+    },
+    "output": {
+      "msgNet": {
+        "has": "connection failure on lite.duckduckgo.com"
+      },
+      "msg500": {
+        "has": "HTTP 500",
+        "lacks": "HTTPS_PROXY"
+      }
+    },
+    "cell": "web-network | webSearch failure causes | proxy hint only on network errors",
+    "why": "Web tools omitted host, cause, and proxy hints."
+  },
+  {
+    "module": "src/websearch.ts",
+    "export": "webSearch",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_bot_challenge"
+    },
+    "output": {
+      "status200": {
+        "calls": 1,
+        "message": {
+          "has": "DuckDuckGo limits this machine",
+          "lacks": ["connection failure", "No results", "HTTPS_PROXY"]
+        }
+      },
+      "status202": {
+        "calls": 1,
+        "message": {
+          "has": "DuckDuckGo limits this machine",
+          "lacks": ["connection failure", "No results", "HTTPS_PROXY"]
+        }
+      },
+      "after503": {
+        "calls": 2,
+        "message": {
+          "has": "DuckDuckGo limits this machine",
+          "lacks": ["No results", "HTTPS_PROXY"]
+        }
+      }
+    },
+    "cell": "web-network | DuckDuckGo bot challenge | stops search and reports rate limit",
+    "why": "DuckDuckGo bot challenges were reported as connection failures and retried."
+  },
+  {
+    "module": "src/websearch.ts",
+    "export": "webSearch",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_body_timeout"
+    },
+    "output": {
+      "calls": 2,
+      "budgets": [15000, 15000],
+      "message": {
+        "has": "timeout failure on html.duckduckgo.com",
+        "lacks": "connection failure"
+      }
+    },
+    "cell": "web-network | response body timeout | keeps timeout classification",
+    "why": "Aborting a response body stream lost TimeoutError cause and read as connection failure."
+  },
+  {
+    "module": "src/websearch_service.ts",
+    "export": "WebSearchService.search",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_service_ignored_param"
+    },
+    "output": {
+      "first": {
+        "has": "Provider: DuckDuckGo",
+        "lacks": "fake.example"
+      },
+      "nativeDuringCooldown": 1,
+      "nativeAfterCooldown": 2
+    },
+    "cell": "web-network | ignored native search tool | falls back and cools down",
+    "why": "Gateways ignoring web_search returned memory answers instead of falling back."
+  },
+  {
+    "module": "src/websearch_service.ts",
+    "export": "WebSearchService.search",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_service_wait_budget"
+    },
+    "output": {
+      "results": [
+        {
+          "has": "Provider: custom"
+        },
+        {
+          "has": "Provider: custom"
+        }
+      ],
+      "native": 2
+    },
+    "cell": "web-network | concurrent search wait time | excluded from search budget",
+    "why": "Searches waiting behind another probe failed due to elapsed wait time."
+  },
+  {
+    "module": "src/websearch_service.ts",
+    "export": "WebSearchService.search",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_service_ddg_cooldown_and_gap"
+    },
+    "output": {
+      "msg1": {
+        "has": "in 5 minutes"
+      },
+      "sent1": 1,
+      "msg2": {
+        "has": "in 2 minutes"
+      },
+      "sent2": 1,
+      "msg3": {
+        "has": "Fallback source"
+      },
+      "sent3": 2,
+      "gapsOver30": true
+    },
+    "cell": "web-network | DuckDuckGo 5m cooldown and spacing | avoids immediate retry",
+    "why": "Limited machines immediately retried DuckDuckGo and kept failing."
+  },
+  {
+    "module": "src/websearch_service.ts",
+    "export": "WebSearchService.search",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "websearch_service_kimi_and_bailian"
+    },
+    "output": {
+      "kimiOpenaiOk": {
+        "seen": ["https://lite.duckduckgo.com/lite/?q=q"],
+        "result": {
+          "has": "Fallback source"
+        }
+      },
+      "kimiAnthropicLimited": {
+        "seen": [
+          "https://lite.duckduckgo.com/lite/?q=q",
+          "https://api.kimi.com/coding/v1/search"
+        ],
+        "result": {
+          "has": "https://kimi.example/two",
+          "lacks": "kimi.example/three"
+        }
+      },
+      "kimiCooldown": {
+        "firstHosts": [
+          "lite.duckduckgo.com",
+          "html.duckduckgo.com",
+          "api.kimi.com"
+        ],
+        "cachedHosts": ["api.kimi.com"],
+        "afterHosts": ["lite.duckduckgo.com"]
+      },
+      "bailianSecondOk": {
+        "native": 2,
+        "result": {
+          "has": "source.example/docs"
+        }
+      },
+      "bailianFallback": {
+        "native": 2,
+        "result": {
+          "has": "Provider: DuckDuckGo"
+        }
+      }
+    },
+    "cell": "web-network | Kimi Coding fallback and Bailian retry | uses own search and cools down",
+    "why": "Kimi Coding and Bailian search routes were bypassed, leaving only blocked DuckDuckGo."
+  }
+]

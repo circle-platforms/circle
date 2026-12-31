@@ -73,11 +73,6 @@ let current: number | undefined;
 export function consoleCodePage(): number {
   return (current ??= detectConsoleCodePage());
 }
-/** Sets the code page instead of finding it; undefined finds it again. Tests stand in a
- * Windows console with it. */
-export function useConsoleCodePage(codePage: number | undefined): void {
-  current = codePage;
-}
 
 // Code pages the WHATWG decoders in Node's full ICU know.
 const LABELS: Record<number, string> = {
@@ -150,10 +145,6 @@ function decoderFor(codePage: number): Decode | undefined {
     }
   decoders.set(codePage, decode);
   return decode;
-}
-/** Whether a code page other than UTF-8 can be decoded here. */
-export function decodesCodePage(codePage: number): boolean {
-  return codePage !== UTF8_CODE_PAGE && decoderFor(codePage) !== undefined;
 }
 
 function strictUtf8(bytes: Uint8Array, stream: boolean): string | undefined {

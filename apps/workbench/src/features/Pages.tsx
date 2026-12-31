@@ -53,7 +53,7 @@ import {
   Plug,
   MessageSquare,
 } from 'lucide-react';
-import { OPENCODE_PROTOCOL } from '../../../../src/protocols';
+import { OPENCODE_PROTOCOL, pricedPerCall } from '../../../../src/protocols';
 import { BUILTIN_SLASH } from '../../../../src/tui/slash_commands';
 import { slashText } from '../model/slash-text';
 import { useRuntime } from '../app/context';
@@ -118,6 +118,7 @@ import { SessionMenu } from '../components/SessionMenus';
 import {
   canArchiveSession,
   sessionActivityAt,
+  sessionOrderAt,
   topLevelSessions,
   visibleSessions,
 } from '../model/session-management';
@@ -158,7 +159,7 @@ function SessionsPage({ onSession, onDialog }: Props) {
     openHome(navigate, `${location.pathname}${location.search}`);
   });
   // Task conversations are reached from the conversation that started them.
-  const sessions = visibleSessions(
+  const filteredSessions = visibleSessions(
     topLevelSessions(snapshot.sessions, snapshot.agents),
   ).filter(
     (session) =>
@@ -167,6 +168,12 @@ function SessionsPage({ onSession, onDialog }: Props) {
       (session.title + ' ' + session.id)
         .toLowerCase()
         .includes(search.toLowerCase()),
+  );
+  const order = new Map(
+    filteredSessions.map((session) => [session, sessionOrderAt(session)]),
+  );
+  const sessions = filteredSessions.sort(
+    (a, b) => order.get(b)! - order.get(a)! || a.id.localeCompare(b.id),
   );
   return (
     <Page
@@ -288,8 +295,9 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
   // The list is the one from before: its date, and why there is no newer one
   const [kept, setKept] = useState('');
   const session = currentSession(snapshot);
-  // OpenCode's list alone says how a model is asked: an id it does not have is looked up there, and has no price
+  // OpenCode's list alone says how a model is asked: an id it does not have is looked up there.
   const openCode = snapshot.settings.protocol === OPENCODE_PROTOCOL;
+  const priced = pricedPerCall(snapshot.settings.protocol);
   const planUsage = usePlanUsage(runtime, snapshot);
   const cycled = cycledModels(snapshot);
   // models.dev prices are in US dollars per million tokens
@@ -543,21 +551,21 @@ export function ModelsPage({ onDialog }: { onDialog: Props['onDialog'] }) {
         {planUsage?.state === 'read' && <PlanUsageRows usage={planUsage} />}
         <Facts
           values={{
-            ...(openCode
-              ? {}
-              : {
+            ...(priced
+              ? {
                   [t('input price')]: price(usageModel?.inputPrice),
                   [t('output price')]: price(usageModel?.outputPrice),
-                }),
+                }
+              : {}),
             [t('cache usage')]: contextUsage(session).cache,
-            ...(openCode
-              ? {}
-              : {
+            ...(priced
+              ? {
                   [t('source')]:
                     runtime.mode === 'live'
                       ? t('models.dev and your settings')
                       : 'sample catalog; no endpoint queried',
-                }),
+                }
+              : {}),
           }}
         />
       </section>
@@ -692,14 +700,6 @@ export function SkillsPage() {
         </>
       }
     >
-      {snapshot.legacySkillPacks?.length ? (
-        <p className={`${BASE.meta} panel-note`} role="status">
-          {t(
-            'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.',
-            { packs: snapshot.legacySkillPacks.join(', ') },
-          )}
-        </p>
-      ) : null}
       {adding && (
         <form
           className="form-stack skill-draft"
@@ -1782,8 +1782,7 @@ export function ToolsPage() {
             );
             // The descriptions come from Markdown tables; their bold marks are not text.
             const line = (
-              known?.description ??
-              tool.description.split(/(?<=\.)\s|\n/)[0]!.slice(0, 160)
+              known?.description ?? tool.description.split(/(?<=\.)\s|\n/)[0]!
             ).replaceAll('**', '');
             return (
               <details

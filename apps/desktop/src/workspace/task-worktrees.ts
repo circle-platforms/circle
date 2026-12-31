@@ -10,7 +10,7 @@ const exec = promisify(execFile);
 async function git(workspace: string, args: string[]): Promise<string> {
   const result = await exec('git', ['-C', workspace, ...args], {
     encoding: 'utf8',
-    maxBuffer: 8 * 1024 * 1024,
+    maxBuffer: Infinity,
     env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
   });
   return result.stdout.trim();

@@ -59,7 +59,7 @@ const ZH_CN: Record<string, string> = {
   'Circle data is in use': 'Circle 数据正在使用中',
   'quit the other app using this data folder and try again':
     '请正常退出使用此数据目录的另一应用，然后重试',
-  'Circle needs your approval': 'Circle 需要你的批准',
+  'Circle needs your approval': 'Circle 需要您的批准',
   'Circle needs a secret': 'Circle 需要一个密钥',
   'Circle has a question': 'Circle 有一个问题',
   'Circle finished': 'Circle 已完成',

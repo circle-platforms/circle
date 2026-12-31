@@ -21,8 +21,6 @@ const KINDS: readonly ForeignActivityKind[] = [
   'gateway',
 ];
 const SHA256_HEX = /^[0-9a-f]{64}$/;
-// A real host lists hundreds of processes; this is the most a listing keeps
-const MAX_ITEMS = 10_000;
 
 export interface ForeignBaselineRecord {
   schema: typeof FOREIGN_BASELINE_SCHEMA;
@@ -103,7 +101,7 @@ export function saveForeignBaseline(
     schema: FOREIGN_BASELINE_SCHEMA,
     host: normalizeBedEndpoint(host),
     confirmed_at: confirmedAt,
-    items: read.slice(0, MAX_ITEMS).map((item) => ({
+    items: read.map((item) => ({
       digest: item.digest,
       kind: item.kind,
       ...(item.user ? { user: item.user } : {}),

@@ -88,21 +88,19 @@ export const TERMINAL_KEYS: Record<string, string> = {
   PageUp: '\x1b[5~',
   PageDown: '\x1b[6~',
 };
-const MAX_ARGS = 200_000;
 export function validateTerminalRequest(value: unknown): TerminalRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw Error('invalid terminal request');
   const request = value as TerminalRequest;
   if (
     typeof request.id !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(request.id) ||
+    !/^[a-zA-Z0-9_-]+$/.test(request.id) ||
     typeof request.sessionId !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(request.sessionId) ||
+    !/^[a-zA-Z0-9_-]+$/.test(request.sessionId) ||
     !terminalActions.includes(request.action) ||
     !request.args ||
     typeof request.args !== 'object' ||
-    Array.isArray(request.args) ||
-    JSON.stringify(request.args).length > MAX_ARGS
+    Array.isArray(request.args)
   )
     throw Error('invalid terminal request');
   return request;

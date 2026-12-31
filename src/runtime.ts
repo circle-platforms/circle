@@ -51,8 +51,10 @@ import { WebSearchService } from './websearch_service.js';
 import type { NativeSearchConnection } from './native_websearch.js';
 import {
   CheckpointStore,
+  readAgentMeta,
   type ContextState,
   type Session,
+  type SubagentMeta,
 } from './checkpoint_store.js';
 import { requestBudget, resolveBudget, contentHash } from './request_budget.js';
 import { atContextNoticeThreshold } from './middleware/context_notice.js';
@@ -76,13 +78,14 @@ import { browserToolsWanted } from './browser/tools.js';
 import { mcpPlaceholders } from './mcp_placeholders.js';
 import {
   loadSecrets,
-  MAX_SECRET,
   type Redacted,
   restoreRedacted,
+  secretByteLookaheadOf,
+  secretLookahead,
   secretRedactor,
   secretsPath,
-  shownPart,
   wholeUpTo,
+  withSecretLookahead,
   written,
   type Redactor,
 } from './secrets.js';
@@ -97,7 +100,6 @@ import {
 } from './system_prompt.js';
 import {
   instructionExcluder,
-  instructionSizeNotice,
   readInstructions,
   type HeldFile,
   type InstructionSnapshot,
@@ -105,8 +107,6 @@ import {
   type RuleListing,
 } from './instruction_files.js';
 import {
-  FILE_TOKENS as RESTORE_FILE_TOKENS,
-  FILES as RESTORE_FILES,
   loadedSkills,
   namedFiles,
   restoredMessage,
@@ -116,7 +116,6 @@ import {
   type Restored,
   type RestoredFile,
 } from './compaction_restore.js';
-import { tokenLen } from './middleware/tool_result_prune.js';
 import {
   agentMemoryDir,
   agentMemoryProblem,
@@ -197,9 +196,9 @@ import { KnowledgeConnection } from './knowledge/connection.js';
 import {
   loadSessionMemory,
   formatSessionMemory,
-  SESSION_MEMORY_BYTES,
   type SessionMemory,
 } from './knowledge/session-memory.js';
+import { installedMessages } from './message_index.js';
 import {
   connectionText,
   McpManager,
@@ -215,7 +214,6 @@ import {
   recordMcpjsonChoice,
   type McpEntry,
 } from './mcp_config.js';
-import { migrateMcpRuleNames } from './approval_rules.js';
 import {
   ExtensionError,
   ExtensionHost,
@@ -234,14 +232,15 @@ import {
   isRecord,
   loadSettings,
   loadCredentials,
-  migrateMcpSettings,
   CONNECTION_CHANGED,
   isSavedConnection,
   withConnectionLock,
   projectTurnsMemoryOff,
+  readJson,
   saveSettingsChange,
   settingsForRun,
   VARIABLE_NAME,
+  writePrivateJson,
 } from './settings.js';
 import { BUILTIN_SLASH } from './tui/slash_commands.js';
 import { discoverCustomCommands } from './commands.js';
@@ -253,7 +252,6 @@ import { FileSystemFileMutations } from './file_mutations_fs.js';
 import { readFileBytes } from './file_access.js';
 import { discoverWorkflows, type WorkflowSources } from './workflow_files.js';
 import {
-  MAX_DESCRIPTION,
   prepareWorkflowScript,
   type PreparedScript,
 } from './workflow_script.js';
@@ -272,12 +270,14 @@ import {
   type ReadRun,
   silenceWatch,
   workflowArgs,
+  workflowCommandEnv,
   workflowReturns,
   workflowSummary,
   type AgentOrigin,
   type AgentRequest,
   type AttemptHooks,
   type StallTimer,
+  type WorkflowCommandResult,
   type WorkflowRunView,
 } from './workflows.js';
 import {
@@ -297,6 +297,12 @@ import {
 } from './jobs.js';
 import { discardOutputOf } from './job_output.js';
 import { removeFiles, runsOf } from './conversation_files.js';
+import {
+  flushPendingDeletes as flushSavedDeletes,
+  loadPendingDeletes,
+  removePendingDelete,
+  savePendingDelete,
+} from './session_manager.js';
 import { ModelCatalog } from './model_catalog.js';
 import {
   priceCall,
@@ -339,7 +345,6 @@ import {
   titleNeedsRefresh,
   titleSources,
 } from './session_title.js';
-import { migrateHookFiles } from './hook_migration.js';
 import {
   combineOutcomes,
   HookRunner,
@@ -579,9 +584,6 @@ export interface RuntimeOptions {
    */
   preserveQueuedInputs?: boolean;
 }
-/** What one message to a running subagent may hold, and how many may wait for it. */
-export const SEND_MAX_CHARS = 4000;
-export const SEND_MAX_WAITING = 8;
 
 /** The prompt file of each subagent that ships with Circle, in `prompts/agent`. */
 export const BUILTIN_SUBAGENT_PROMPTS: Readonly<Record<string, string>> = {
@@ -632,8 +634,6 @@ const NOT_FOR_SUBAGENTS = new Set([
   'compact_conversation',
   'workflow',
 ]);
-/** The largest workflow script a call may name by its path. */
-const MAX_WORKFLOW_SCRIPT_BYTES = 1024 * 1024;
 /** The type a workflow's agent has when its script names none: its prompt is `prompts/agent/workflow.md`. */
 export const WORKFLOW_AGENT = 'workflow';
 /** The tool a workflow agent with a schema returns its value with. */
@@ -662,6 +662,7 @@ interface WorkflowLaunch {
   model?: string;
   effort?: string;
   schema?: Record<string, unknown>;
+  continueKey?: string;
   /** Structured-output attempts belong to the call, including any stall restarts. */
   structured: AttemptHooks['structured'];
   activity: AttemptHooks['activity'];
@@ -705,6 +706,25 @@ export function subagentApproval(
     mode: wanted === 'acceptEdits' ? 'accept-edits' : 'manual',
     readOnly: wanted === 'plan',
     dontAsk: wanted === 'dontAsk',
+  };
+}
+/** Tighter (meet) of spawn-time and live permission modes so resuming never loosens approvals. */
+function mergeSubagentApproval(
+  conversation: ApprovalMode,
+  saved: SubagentPermissionMode | undefined,
+  live: SubagentPermissionMode | undefined,
+): { mode: ApprovalMode; readOnly: boolean; dontAsk: boolean } {
+  const before = subagentApproval(conversation, saved);
+  const now = subagentApproval(conversation, live);
+  return {
+    mode:
+      before.mode === 'manual' || now.mode === 'manual'
+        ? 'manual'
+        : before.mode === 'accept-edits' || now.mode === 'accept-edits'
+          ? 'accept-edits'
+          : 'auto',
+    readOnly: before.readOnly || now.readOnly,
+    dontAsk: before.dontAsk || now.dontAsk,
   };
 }
 /** A subagent's own `task`: the subagents it starts run in the foreground, so it is not offered `background`. */
@@ -990,6 +1010,7 @@ export class AgentRuntime {
     return this.ensureHooks().listing();
   }
   readonly mcp: McpManager;
+  readonly messages;
   readonly knowledge: KnowledgeConnection;
   private sessionMemory?: SessionMemory;
   private memorySession?: string;
@@ -1012,7 +1033,7 @@ export class AgentRuntime {
     );
   }
   /** The conversations whose person was told of files cut short or large together: once each. */
-  private readonly instructionSizeTold = new Set<string>();
+  /** Conversations for which instruction-size notices are no longer tracked. */
   /** The files the project's instruction files import from outside the workspace that the last reading left out for want of the person's word. */
   private heldImports: HeldFile[] = [];
   /** The same for files a tool call would have brought: kept apart, since the next reading of the copy knows nothing of them. */
@@ -1243,9 +1264,15 @@ export class AgentRuntime {
         }
       },
       16,
-      JobRegistry.outputLimit(),
+      undefined,
       {
         commandLauncher: options.commandLauncher,
+        workflowEnv: (workflowExecutionId) => {
+          const run = this.workflowRuns.get(workflowExecutionId)?.run;
+          return workflowCommandEnv(
+            run ? run.maxConcurrent : this.workflowAgents,
+          );
+        },
         onExecution: (execution) => {
           this.userShells?.executionChanged(execution);
           options.onCommandExecution?.(execution);
@@ -1261,18 +1288,22 @@ export class AgentRuntime {
       () => this.runSecrets(),
       () => this.runVariables(),
     );
-    this.jobs.redact = (text, sessionId, own = [], screen, redacted) =>
-      this.redact(
-        text,
-        {},
-        () => [
-          // A job or a hook that closing ended can still say something once the store is closed
-          ...(this.store.open ? written(this.store.messages(sessionId)) : []),
-          ...own,
-        ],
-        screen,
-        redacted,
-      );
+    this.jobs.redact = withSecretLookahead(
+      (text, sessionId, own = [], screen, redacted) =>
+        this.redact(
+          text,
+          {},
+          () => [
+            // A job or a hook that closing ended can still say something once the store is closed
+            ...(this.store.open ? written(this.store.messages(sessionId)) : []),
+            ...own,
+          ],
+          screen,
+          redacted,
+        ),
+      () => secretLookahead(this.redact),
+      () => secretByteLookaheadOf(this.redact),
+    );
     this.userShells = new UserShells(this.jobs, this.store, {
       secrets: () => this.runSecrets(),
       sessionId: () => this.session.id,
@@ -1297,7 +1328,10 @@ export class AgentRuntime {
     const fileReads = options.fileMutations
       ? new FileMutationTools(this.sandbox, options.fileMutations)
       : undefined;
+    if (options.localContext !== false)
+      this.messages = installedMessages(this.packsRoot());
     this.mcp = new McpManager(options.workspace, undefined, undefined, {
+      messages: this.messages,
       ...(options.confinement ? { confinement: options.confinement } : {}),
       ...(options.mcpBearer ? { bearer: options.mcpBearer } : {}),
       secrets: () => this.savedSecrets(),
@@ -1365,39 +1399,12 @@ export class AgentRuntime {
         this.queueBackgroundLocalToolsSync(serverName);
       },
     });
-    // MCP servers written in the list format before this one move into mcpServers once, the file kept beside
-    try {
-      this.mcp.notes = migrateMcpSettings(this.options.home);
-    } catch (error) {
-      this.mcp.notes = [
-        `mcp_servers in settings.json could not be moved into mcpServers: ${error instanceof Error ? error.message : String(error)}`,
-      ];
-    }
     this.knowledge = new KnowledgeConnection(
       this.options.home,
       () => this.options.settings,
       () => this.savedSecrets(),
       this.mcp,
-      (authorizationChanged) => {
-        if (this.closing) return;
-        if (
-          (authorizationChanged ||
-            this.knowledge.status().condition === 'login-required') &&
-          this.sessionMemory?.documents.some((d) => d.scope === 'team')
-        ) {
-          this.sessionMemory = {
-            ...this.sessionMemory,
-            documents: this.sessionMemory.documents.filter(
-              (d) => d.scope !== 'team',
-            ),
-            warnings: [
-              ...this.sessionMemory.warnings,
-              'team memory authorization changed; it was removed',
-            ],
-          };
-          this.toolsStale = true;
-          this.scheduleToolRefresh();
-        }
+      () => {
         if (!this.closing)
           this.bus.emit('info', {
             payload: { knowledge_sync: this.knowledge.status().condition },
@@ -1668,6 +1675,16 @@ export class AgentRuntime {
         : {}),
       displayCommand: (raw, context) =>
         this.jobs.redact(raw, context.sessionId),
+      rawWorkflowCommand: (context) =>
+        Boolean(
+          context.callId &&
+          this.workflowScriptCommands.has(
+            `${context.sessionId}\0${context.callId}`,
+          ),
+        ),
+      onWorkflowCommandResult: (sessionId, callId, result) => {
+        this.workflowCommandResults.set(`${sessionId}\0${callId}`, result);
+      },
       localSkills: {
         onPackSync: (item) => this.syncPackHooks(item),
         home: this.options.home,
@@ -1928,7 +1945,6 @@ export class AgentRuntime {
             this.instructions?.session !== this.session.id)
         )
           this.refreshSystemPrompt();
-        this.tellInstructionSize();
         this.instructionHooks();
         this.tellFolder();
         this.userShells.flush();
@@ -2022,26 +2038,134 @@ export class AgentRuntime {
     // Who asks: the conversation, or a subagent that starts one of its own
     const spawner = this.childHarnesses.get(context.sessionId);
     const root = spawner?.parent ?? context.sessionId;
-    const depth = (spawner?.depth ?? 0) + 1;
+    const callerDepth = (spawner?.depth ?? 0) + 1;
     const maxDepth = maxSubagentDepth();
-    if (depth > maxDepth)
+    if (callerDepth > maxDepth)
       throw new Error(
         `a subagent at the depth limit of ${maxDepth} cannot start another`,
       );
-    const name = String(args.subagent_type || 'general-purpose');
     const description = String(args.description || '');
-    // As the folders hold them now: one written this step is found, and one a replaced pack took away is not
-    this.loadSubagentFiles();
-    const custom = this.customSubagents().find(
-      (agent) => agent.spec.name === name,
-    );
-    if (
-      !custom &&
-      !Object.hasOwn(BUILTIN_SUBAGENT_PROMPTS, name) &&
-      !(launch && name === WORKFLOW_AGENT)
-    ) {
-      this.describeSubagents(this.harness.tools);
-      throw new Error('unknown subagent type');
+    const resumeArg = args.resume;
+    const resuming = resumeArg !== undefined && resumeArg !== null;
+    let name: string;
+    let custom: CustomSubagent | undefined;
+    let meta: SubagentMeta | undefined;
+    let existing: Session | undefined;
+    let depth = callerDepth;
+    if (resuming) {
+      if (typeof resumeArg !== 'string' || !resumeArg.trim())
+        throw new Error('resume must be a subagent agent_id');
+      const resumeId = resumeArg.trim();
+      existing = this.store.get(resumeId);
+      if (!existing) throw new Error(`subagent ${resumeId} was not found`);
+      const seen = new Set<string>([existing.id]);
+      let cursor: Session = existing;
+      let storedDepth = 0;
+      while (cursor.parent_id) {
+        const parent = this.store.get(cursor.parent_id);
+        if (!parent)
+          throw new Error(
+            `cannot resume subagent ${resumeId}: parent session is missing`,
+          );
+        if (seen.has(parent.id))
+          throw new Error(
+            `cannot resume subagent ${resumeId}: session ancestry has a cycle`,
+          );
+        seen.add(parent.id);
+        cursor = parent;
+        storedDepth++;
+      }
+      if (storedDepth === 0)
+        throw new Error(`${resumeId} is not a subagent session`);
+      if (existing.workspace !== normalizeWorkspace(this.options.workspace))
+        throw new Error(
+          `subagent ${resumeId} belongs to a different workspace`,
+        );
+      if (cursor.id !== root)
+        throw new Error(
+          `subagent ${resumeId} does not belong to this conversation`,
+        );
+      if (existing.agent_origin && !launch?.continueKey)
+        throw new Error(
+          `cannot resume workflow agent ${resumeId}; relaunch the workflow with resume_from_run_id instead`,
+        );
+      if (
+        this.runningSubagents.has(resumeId) ||
+        this.childHarnesses.has(resumeId)
+      ) {
+        const liveJob = this.jobs
+          .list(root)
+          .find(
+            (job) =>
+              job.kind === 'agent' &&
+              job.agent === resumeId &&
+              job.status === 'running',
+          );
+        throw new Error(
+          liveJob
+            ? `subagent ${resumeId} is still running as ${liveJob.id}; use send_to_job to steer it instead`
+            : `subagent ${resumeId} is still running`,
+        );
+      }
+      meta = readAgentMeta(existing.agent_meta);
+      if (!meta)
+        throw new Error(
+          `cannot resume subagent ${resumeId}: its role metadata was not saved`,
+        );
+      const requestedType =
+        typeof args.subagent_type === 'string' ? args.subagent_type.trim() : '';
+      if (requestedType && requestedType !== meta.type)
+        throw new Error(
+          `cannot resume subagent ${resumeId}: expected subagent_type '${meta.type}', got '${requestedType}'`,
+        );
+      name = meta.type;
+      depth = Math.max(callerDepth, storedDepth);
+      if (meta.custom) {
+        this.loadSubagentFiles();
+        custom = this.customSubagents().find(
+          (agent) => agent.spec.name === name,
+        );
+        if (!custom)
+          throw new Error(
+            `cannot resume subagent ${resumeId}: definition '${name}' is not available`,
+          );
+        const hooksHeld = custom.file
+          ? this.agentHooksHeld(custom.file)
+          : undefined;
+        if (meta.hadHooks && (!custom.file?.hooks?.length || hooksHeld))
+          throw new Error(
+            `cannot resume subagent ${resumeId}: hooks for '${name}' cannot run (${hooksHeld ?? 'hooks removed'})`,
+          );
+        if (custom.file?.hooks?.length && hooksHeld)
+          throw new Error(
+            `cannot resume subagent ${resumeId}: hooks for '${name}' are held (${hooksHeld})`,
+          );
+        if (
+          meta.memoryScope &&
+          custom.file?.memory &&
+          custom.file.memory !== meta.memoryScope
+        )
+          throw new Error(
+            `cannot resume subagent ${resumeId}: definition '${name}' changed memory scope from '${meta.memoryScope}' to '${custom.file.memory}'`,
+          );
+      }
+    } else {
+      if (typeof args.subagent_type !== 'string' || !args.subagent_type.trim())
+        throw new Error(
+          'task requires subagent_type when resume is not set; no work was done',
+        );
+      name = args.subagent_type.trim();
+      // As the folders hold them now: one written this step is found, and one a replaced pack took away is not
+      this.loadSubagentFiles();
+      custom = this.customSubagents().find((agent) => agent.spec.name === name);
+      if (
+        !custom &&
+        !Object.hasOwn(BUILTIN_SUBAGENT_PROMPTS, name) &&
+        !(launch && name === WORKFLOW_AGENT)
+      ) {
+        this.describeSubagents(this.harness.tools);
+        throw new Error('unknown subagent type');
+      }
     }
     // A workflow's agents keep to the run's own limit, not to this one
     const limit = maxConcurrentSubagents();
@@ -2060,10 +2184,20 @@ export class AgentRuntime {
     const caller = spawner?.harness ?? this.harness;
     // A subagent without a model of its own runs on the model of the one that started it; a workflow's script
     // can name one for the call, which comes first
-    const ownModel = launch?.model ?? custom?.spec.model;
-    const model = ownModel
-      ? this.modelWithSearch(this.gatewayModel(this.options.settings, ownModel))
-      : this.wrapModel(caller.model);
+    const ownModel = resuming
+      ? launch?.model
+      : (launch?.model ?? custom?.spec.model);
+    const model = resuming
+      ? (ownModel ?? meta!.model) === caller.model.model
+        ? this.wrapModel(caller.model)
+        : this.modelWithSearch(
+            this.gatewayModel(this.options.settings, ownModel ?? meta!.model),
+          )
+      : ownModel
+        ? this.modelWithSearch(
+            this.gatewayModel(this.options.settings, ownModel),
+          )
+        : this.wrapModel(caller.model);
     const childModel = launch ? this.unattended(model) : model;
     // A resolved secret can be needed to run the call. The child label and title
     // request use the description from before argument expansion.
@@ -2071,31 +2205,35 @@ export class AgentRuntime {
       String(context.rawArgs?.description ?? description),
       context.sessionId,
     );
-    const session = this.store.create(
-      this.options.workspace,
-      childModel.model,
-      `${name}: ${displayedTask}`.slice(0, 160),
-      undefined,
-      context.sessionId,
-    );
+    const session =
+      existing ??
+      this.store.create(
+        this.options.workspace,
+        childModel.model,
+        `${name}: ${displayedTask}`,
+        undefined,
+        context.sessionId,
+      );
     if (launch) this.store.saveAgentOrigin(session.id, launch.origin);
     this.automation?.workerStarted(session.id, under);
     // Its place counts until it ends, here or as a job
     if (!launch) this.runningSubagents.set(session.id, root);
     launch?.session(session.id);
     try {
-      const parentState = this.store.contextState(context.sessionId);
       this.childJobOwners.set(session.id, {
         sessionId: root,
         parent: session.id,
         startedBy: 'model',
       });
-      this.store.setContextState(context.sessionId, {
-        ...parentState,
-        subagentSessionIds: [
-          ...new Set([...(parentState.subagentSessionIds ?? []), session.id]),
-        ],
-      });
+      if (!resuming) {
+        const parentState = this.store.contextState(context.sessionId);
+        this.store.setContextState(context.sessionId, {
+          ...parentState,
+          subagentSessionIds: [
+            ...new Set([...(parentState.subagentSessionIds ?? []), session.id]),
+          ],
+        });
+      }
       const childBus = new EventBus(session.id);
       let backgroundJob: Job | undefined;
       let backgroundLog: ((text: string) => void) | undefined;
@@ -2241,12 +2379,17 @@ export class AgentRuntime {
           parent_run_id: context.sessionId,
         });
       });
-      const builtinReadOnly = !custom && READ_ONLY_BUILTINS.has(name);
+      const builtinReadOnly = resuming
+        ? Boolean(meta!.builtinReadOnly)
+        : !custom && READ_ONLY_BUILTINS.has(name);
       const withholds = custom?.withholds ?? (() => false);
       const callerWithheld = this.skillScopes.withheld(context.sessionId);
       const serverTools = custom?.serverTools ?? [];
       // A memory of its own, where its definition gives it one and the session keeps memories
-      const memory = this.agentMemoryFor(file, name);
+      const memory =
+        resuming && (!meta!.memoryScope || file?.memory !== meta!.memoryScope)
+          ? undefined
+          : this.agentMemoryFor(file, name);
       // With a memory come the tools that read and write it, whatever its own list says;
       // `disallowedTools` still takes one away
       const memoryTools = memory
@@ -2256,7 +2399,9 @@ export class AgentRuntime {
               !custom?.tools?.some((item) => item.name === tool.name),
           )
         : [];
+      const savedToolNames = resuming ? new Set(meta!.toolNames) : undefined;
       const allows = (tool: Tool): boolean =>
+        (!savedToolNames || savedToolNames.has(tool.name)) &&
         tool.subagents !== false &&
         !NOT_FOR_SUBAGENTS.has(tool.name) &&
         (tool.name !== 'task' || depth < maxDepth) &&
@@ -2339,9 +2484,17 @@ export class AgentRuntime {
       ownedChildTools = sortTools(ownedChildTools);
       const workflowRun = launch?.run ?? spawner?.workflowRun;
       const workflowTraceId = launch?.traceId ?? spawner?.workflowTraceId;
+      const workflowStepId = launch
+        ? `${launch.run}-${launch.origin.index}`
+        : spawner?.workflowStepId;
       // Its permission mode, decided again for each call: the conversation's can change while it works
       const wanted = file?.permissionMode;
-      const approval = () => subagentApproval(this.policy.mode(root), wanted);
+      const savedWanted = meta?.permissionMode as
+        SubagentPermissionMode | undefined;
+      const approval = () =>
+        resuming
+          ? mergeSubagentApproval(this.policy.mode(root), savedWanted, wanted)
+          : subagentApproval(this.policy.mode(root), wanted);
       // A read-only conversation, or a read-only subagent that started this one, keeps it read-only
       const callerReadOnly = (): boolean =>
         spawner ? spawner.harness.readOnly : this.harness.planMode;
@@ -2350,64 +2503,37 @@ export class AgentRuntime {
         file?.hooks?.length && !this.agentHooksHeld(file)
           ? this.namedHooks(file.hooks)
           : undefined;
+      const effectiveEffort = resuming
+        ? (launch?.effort ?? meta!.effort)
+        : (launch?.effort ?? custom?.spec.effort);
+      const effectiveMaxTurns = resuming
+        ? meta!.maxTurns !== undefined && file?.maxTurns !== undefined
+          ? Math.min(meta!.maxTurns, file.maxTurns)
+          : (meta!.maxTurns ?? file?.maxTurns)
+        : file?.maxTurns;
+      const liveSuffix = this.subagentContextSuffix(
+        root,
+        ownedChildTools,
+        builtinReadOnly,
+        callerReadOnly() ||
+          ((wanted !== undefined || savedWanted !== undefined) &&
+            approval().readOnly),
+        approval().dontAsk,
+        agentHooks,
+      );
       // The instruction files the conversation goes by, as it read them: a subagent starts with
       // them, but for the read-only ones that ship with Circle and a definition that leaves
       // them out. What holds for a folder below the workspace comes to any of them as it
       // works there.
       const startFiles =
-        builtinReadOnly || file?.omitInstructions === true
+        resuming || builtinReadOnly || file?.omitInstructions === true
           ? undefined
           : (this.instructions?.files ?? this.sessionInstructions());
-      const child: Harness = new Harness({
-        ...(launch?.schema ? { resultTool: STRUCTURED_OUTPUT } : {}),
-        modelActivity:
-          launch?.activity ??
-          ((kind) => {
-            if (!silence) watch?.(kind);
-          }),
-        commandExecution: {
-          epoch: this.jobs.runName,
-          forCall: (sessionId, callId) =>
-            this.jobs.executionFor(sessionId, callId),
-        },
-        variables: () => this.runVariables(),
-        secrets: () => this.runSecrets(),
-        ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
-        redact: this.redact,
-        model: childModel,
-        // Hooks, MCP servers and its processes hear the conversation's session, with this one as the agent's
-        agent: { sessionId: root, type: name },
-        // A depth of its own: the workflow call's or the definition's, unless the run's CIRCLE_REASONING_EFFORT
-        // says otherwise (#549)
-        ...((launch?.effort ?? custom?.spec.effort)
-          ? {
-              effort: defaultEffort(
-                this.options.settings.auth.protocol,
-                (launch?.effort ?? custom?.spec.effort)!,
-              ),
-            }
-          : {}),
-        ...(agentHooks ? { agentHooks } : {}),
-        ...(wanted
-          ? {
-              approvalMode: () => approval().mode,
-              dontAsk: () => approval().dontAsk,
-            }
-          : {}),
-        ...(file?.maxTurns ? { maxTurns: file.maxTurns } : {}),
-        ...(workflowRun
-          ? {
-              extraAllowed: (tool: string, args: Record<string, unknown>) =>
-                this.workflowAllows(workflowRun, tool, args),
-            }
-          : {}),
-        ...(workflowTraceId ? { traceId: workflowTraceId } : {}),
-        tools: ownedChildTools,
-        store: this.store,
-        session,
-        policy: this.policy,
-        system:
-          (custom?.spec.system_prompt ??
+      const system = resuming
+        ? launch?.schema && !meta!.system.includes(STRUCTURED_OUTPUT_PROMPT)
+          ? meta!.system + '\n\n' + STRUCTURED_OUTPUT_PROMPT
+          : meta!.system
+        : (custom?.spec.system_prompt ??
             (launch && name === WORKFLOW_AGENT
               ? workflowAgentPrompt()
               : builtinSubagentPrompt(name))) +
@@ -2441,14 +2567,109 @@ export class AgentRuntime {
                   (wanted !== undefined && approval().readOnly),
               )
             : '') +
-          this.subagentContextSuffix(
-            root,
-            ownedChildTools,
-            builtinReadOnly,
-            callerReadOnly() || (wanted !== undefined && approval().readOnly),
-            approval().dontAsk,
-            agentHooks,
-          ),
+          liveSuffix;
+      if (!resuming && (!launch || launch.continueKey)) {
+        this.store.saveAgentMeta(session.id, {
+          type: name,
+          model: childModel.model,
+          ...(effectiveEffort ? { effort: effectiveEffort } : {}),
+          system,
+          contextSuffix: liveSuffix,
+          toolNames: ownedChildTools
+            .map((tool) => tool.name)
+            .filter((toolName) => toolName !== STRUCTURED_OUTPUT),
+          ...(wanted ? { permissionMode: wanted } : {}),
+          ...(file?.maxTurns ? { maxTurns: file.maxTurns } : {}),
+          ...(memory ? { memoryScope: memory.scope } : {}),
+          ...(agentHooks ? { hadHooks: true } : {}),
+          ...(builtinReadOnly ? { builtinReadOnly: true } : {}),
+          ...(custom ? { custom: true } : {}),
+          ...(launch?.continueKey ? { continueKey: launch.continueKey } : {}),
+        });
+      }
+      const missingTools = resuming
+        ? meta!.toolNames.filter(
+            (toolName) =>
+              !ownedChildTools.some((tool) => tool.name === toolName),
+          )
+        : [];
+      const suffixChanged =
+        resuming &&
+        meta!.contextSuffix !== undefined &&
+        liveSuffix !== meta!.contextSuffix;
+      const resumeReminder: Message | undefined =
+        missingTools.length || suffixChanged
+          ? {
+              id: randomUUID(),
+              role: 'user',
+              internal: 'subagent_resume',
+              content:
+                '<system-reminder data-source="circle-subagent-resume">\n' +
+                [
+                  missingTools.length
+                    ? `Tools no longer available in this resumed run: ${missingTools.join(', ')}.`
+                    : '',
+                  suffixChanged
+                    ? liveSuffix ||
+                      'Live subagent context constraints changed since the previous run.'
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n') +
+                '\n</system-reminder>',
+            }
+          : undefined;
+      const child: Harness = new Harness({
+        ...(launch?.schema ? { resultTool: STRUCTURED_OUTPUT } : {}),
+        modelActivity:
+          launch?.activity ??
+          ((kind) => {
+            if (!silence) watch?.(kind);
+          }),
+        commandExecution: {
+          epoch: this.jobs.runName,
+          forCall: (sessionId, callId) =>
+            this.jobs.executionFor(sessionId, callId),
+        },
+        variables: () => this.runVariables(),
+        secrets: () => this.runSecrets(),
+        ...(this.options.askBeforeSecrets ? { askBeforeSecrets: true } : {}),
+        redact: this.redact,
+        model: childModel,
+        // Hooks, MCP servers and its processes hear the conversation's session, with this one as the agent's
+        agent: { sessionId: root, type: name },
+        // A depth of its own: the workflow call's or the definition's, unless the run's CIRCLE_REASONING_EFFORT
+        // says otherwise (#549)
+        ...(effectiveEffort
+          ? {
+              effort: defaultEffort(
+                this.options.settings.auth.protocol,
+                effectiveEffort,
+              ),
+            }
+          : {}),
+        ...(agentHooks ? { agentHooks } : {}),
+        ...(wanted || savedWanted
+          ? {
+              approvalMode: () => approval().mode,
+              dontAsk: () => approval().dontAsk,
+            }
+          : {}),
+        ...(effectiveMaxTurns ? { maxTurns: effectiveMaxTurns } : {}),
+        ...(workflowRun
+          ? {
+              extraAllowed: (tool: string, args: Record<string, unknown>) =>
+                this.workflowAllows(workflowRun, tool, args),
+              workflowExecutionId: workflowRun,
+            }
+          : {}),
+        ...(workflowStepId ? { stepId: workflowStepId } : {}),
+        ...(workflowTraceId ? { traceId: workflowTraceId } : {}),
+        tools: ownedChildTools,
+        store: this.store,
+        session,
+        policy: this.policy,
+        system,
         bus: childBus,
         approve: this.options.approve
           ? (call, signal) =>
@@ -2479,7 +2700,9 @@ export class AgentRuntime {
         priceUsage: (model, usage) =>
           priceCall(this.catalog.facts(model, this.options.settings), usage),
         parentPlanMode: () =>
-          callerReadOnly() || (wanted !== undefined && approval().readOnly),
+          callerReadOnly() ||
+          ((wanted !== undefined || savedWanted !== undefined) &&
+            approval().readOnly),
         toolBoundary: (tool, args, context) =>
           this.extensionToolBoundary(tool, args, context),
         executeTool: this.options.executeTool,
@@ -2549,6 +2772,7 @@ export class AgentRuntime {
           depth,
           job: jobOf,
           ...(workflowRun ? { workflowRun } : {}),
+          ...(workflowStepId ? { workflowStepId } : {}),
           ...(workflowTraceId ? { workflowTraceId } : {}),
         });
         const agent = { sessionId: root, id: session.id, type: name };
@@ -2556,20 +2780,33 @@ export class AgentRuntime {
           signal.throwIfAborted();
           // SubagentStart hooks (#557): what they say back starts its conversation
           await this.subagentStartHooks(child, agent, description, signal);
-          // Named role subagents receive only their own declared skills unless sessionPrompt: true opts into caller skills.
-          await this.preloadSkills(
-            uniqueSkillNames([
-              ...(file?.skills ?? []),
-              ...(file?.sessionPrompt === true && !launch
-                ? this.callerLoadedSkills(context.sessionId)
-                : []),
-            ]),
-            session.id,
-            description,
-            signal,
-          );
-          if (this.options.agentTitles)
-            this.harness.nameAgent(session, displayedTask, childModel);
+          if (!resuming) {
+            // Named role subagents receive only their own declared skills unless sessionPrompt: true opts into caller skills.
+            await this.preloadSkills(
+              uniqueSkillNames([
+                ...(file?.skills ?? []),
+                ...(file?.sessionPrompt === true && !launch
+                  ? this.callerLoadedSkills(context.sessionId)
+                  : []),
+              ]),
+              session.id,
+              description,
+              signal,
+            );
+            if (this.options.agentTitles)
+              this.harness.nameAgent(session, displayedTask, childModel);
+          }
+          if (resumeReminder) this.store.append(session.id, [resumeReminder]);
+          if (resuming) {
+            const pending = child.recoverableInputs;
+            if (pending.items.length)
+              child.resolveInputs({
+                ids: pending.items.map((item) => item.id),
+                expectedVersion: pending.version,
+                operationId: `resume-${randomUUID()}`,
+                action: 'resume',
+              });
+          }
           let { answer } = await child.run(description);
           /** The goal it works for has spent its budget: nothing sends it on. */
           const spent = () =>
@@ -2624,7 +2861,7 @@ export class AgentRuntime {
           }
           if (silence) throw silence;
           return child.stoppedAtTurnLimit
-            ? `Partial result: this subagent used its ${file?.maxTurns} turns (maxTurns) before it finished.\n\n${answer.trim() || '(it wrote no report)'}`
+            ? `Partial result: this subagent used its ${effectiveMaxTurns} turns (maxTurns) before it finished.\n\n${answer.trim() || '(it wrote no report)'}`
             : answer;
         } catch (error) {
           if (silence && !signal.aborted) throw silence;
@@ -2680,9 +2917,14 @@ export class AgentRuntime {
           },
           session.id,
         );
-        return `In background: ${jobLine(job)}. The subagent report will arrive as a notice; do not poll or sleep.`;
+        return `In background: ${jobLine(job)} · agent ${session.id}. The subagent report will arrive as a notice; do not poll or sleep.`;
       }
-      return await runChild(context.signal);
+      const result = await runChild(context.signal);
+      return launch
+        ? result
+        : result
+          ? `${result}\n\nagent_id: ${session.id}`
+          : `agent_id: ${session.id}`;
     } catch (error) {
       this.runningSubagents.delete(session.id);
       this.childJobOwners.delete(session.id);
@@ -2745,15 +2987,7 @@ export class AgentRuntime {
         );
       }
     }
-    const maxDeny = 25;
-    if (denyLines.length > maxDeny) {
-      lines.push(
-        ...denyLines.slice(0, maxDeny),
-        `- …and ${denyLines.length - maxDeny} more deny rules.`,
-      );
-    } else {
-      lines.push(...denyLines);
-    }
+    lines.push(...denyLines);
     const runner = this.ensureHooks();
     if (!runner.loaded.disabled) {
       const seenHooks = new Set<string>();
@@ -2816,6 +3050,8 @@ export class AgentRuntime {
   /** The workflow runs this runtime started, by id: the engine and its job. */
   private workflowRuns = new Map<string, { run: WorkflowRun; job?: string }>();
   private workflowApprovals = new Map<string, readonly ToolGrant[]>();
+  private workflowScriptCommands = new Set<string>();
+  private workflowCommandResults = new Map<string, WorkflowCommandResult>();
   private workflowAllows(
     runId: string,
     tool: string,
@@ -2987,7 +3223,6 @@ export class AgentRuntime {
           : undefined,
         path,
         context,
-        MAX_WORKFLOW_SCRIPT_BYTES,
       );
       source = read.bytes.toString('utf8');
       file = path;
@@ -3013,7 +3248,7 @@ export class AgentRuntime {
       shown: {
         meta: {
           name: prepared.meta.name,
-          description: prepared.meta.description.slice(0, MAX_DESCRIPTION),
+          description: prepared.meta.description,
           phases: prepared.meta.phases.map((phase) => phase.title),
           ...(prepared.meta.commands?.length
             ? { commands: prepared.meta.commands }
@@ -3048,6 +3283,7 @@ export class AgentRuntime {
     // Where the model edits it: the file it ran from, or the run's own copy
     const script = options.path ?? `/${WORKFLOW_RUNS_FOLDER}/${id}/script.js`;
     const entry: { run?: WorkflowRun; job?: string } = {};
+    const continueTargets = new Map<number, string | null>();
     const traceId = newTraceId();
     let write: ((line: string) => void) | undefined;
     let summary = '';
@@ -3071,9 +3307,10 @@ export class AgentRuntime {
           phaseModel: prepared.meta.phases.find(
             (phase) => phase.title === request.phase,
           )?.model,
+          continueTargets,
         }),
       maskCommand: (text) => this.jobs.redact(text, options.sessionId),
-      cut: (text, at) => wholeUpTo(text, at, (text) => this.redact(text)),
+      cut: (text, at) => wholeUpTo(text, at, this.redact),
       commandRunner: (request, signal) =>
         this.runWorkflowCommand(request, signal, {
           run: id,
@@ -3087,6 +3324,7 @@ export class AgentRuntime {
       ...(this.options.workflowSliceMs
         ? { sliceMs: this.options.workflowSliceMs }
         : {}),
+      messages: this.messages,
       progress: (line) => write?.(line),
       changed: (view) => {
         const next = workflowSummary(view);
@@ -3115,6 +3353,8 @@ export class AgentRuntime {
         try {
           return await run.run(signal);
         } finally {
+          job.workflow!.line = run.view.logLine;
+          job.workflow!.lineZh = run.view.logLineZh;
           job.workflow!.agents = workflowReturns(run.view);
           this.workflowApprovals.delete(id);
         }
@@ -3146,32 +3386,45 @@ export class AgentRuntime {
     request: AgentRequest,
     signal: AbortSignal,
     run: { run: string; sessionId: string; traceId?: string },
-  ): Promise<CommandResult> {
+  ): Promise<WorkflowCommandResult> {
     if (this.harness.sessionId !== run.sessionId)
       throw new AgentCallError(
         'the conversation that started this workflow is not the open one, so its commands cannot run',
       );
-    const { message, command } = await this.harness.runCommandCall(
-      {
-        id: `${run.run}-${request.index}`,
-        name: 'execute',
-        args: {
-          command: request.command ?? '',
-          description: request.label,
-          timeout: request.timeout ?? COMMAND_SECONDS,
+    const callId = `${run.run}-${request.index}`;
+    const callKey = `${run.sessionId}\0${callId}`;
+    this.workflowScriptCommands.add(callKey);
+    try {
+      const { message, command } = await this.harness.runCommandCall(
+        {
+          id: callId,
+          name: 'execute',
+          args: {
+            command: request.command ?? '',
+            description: request.label,
+            timeout: request.timeout ?? COMMAND_SECONDS,
+          },
         },
-      },
-      signal,
-      {
-        extraAllowed: (tool, args) => this.workflowAllows(run.run, tool, args),
-        ...(run.traceId ? { traceId: run.traceId } : {}),
-      },
-    );
-    if (!command)
-      throw new AgentCallError(
-        message.content.trim() || 'the command did not run',
+        signal,
+        {
+          extraAllowed: (tool, args) =>
+            this.workflowAllows(run.run, tool, args),
+          workflowExecutionId: run.run,
+          stepId: callId,
+          ...(run.traceId ? { traceId: run.traceId } : {}),
+        },
       );
-    return command;
+      const captured = this.workflowCommandResults.get(callKey);
+      if (captured) return captured;
+      if (!command)
+        throw new AgentCallError(
+          message.content.trim() || 'the command did not run',
+        );
+      return command;
+    } finally {
+      this.workflowScriptCommands.delete(callKey);
+      this.workflowCommandResults.delete(callKey);
+    }
   }
   /** One attempt of one workflow agent, through the path `task` takes. */
   private async runWorkflowAgent(
@@ -3184,6 +3437,7 @@ export class AgentRuntime {
       traceId?: string;
       sessionId: string;
       phaseModel?: string;
+      continueTargets: Map<number, string | null>;
     },
   ): Promise<unknown> {
     const model = request.model ?? run.phaseModel;
@@ -3243,6 +3497,7 @@ export class AgentRuntime {
       ...(model ? { model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
       ...(schema ? { schema } : {}),
+      ...(request.continue ? { continueKey: request.continue } : {}),
       structured: hooks.structured,
       activity: hooks.activity,
       observe: (event) => {
@@ -3255,23 +3510,79 @@ export class AgentRuntime {
       },
       session: (id) => hooks.session(id),
     };
+    const agentType = request.agentType ?? WORKFLOW_AGENT;
+    const executeAttempt = async (): Promise<unknown> => {
+      let resumeId: string | undefined;
+      if (request.continue) {
+        if (!run.continueTargets.has(request.index)) {
+          const found = this.store.findContinueSession(
+            run.sessionId,
+            normalizeWorkspace(this.options.workspace),
+            request.continue,
+            agentType,
+          );
+          run.continueTargets.set(request.index, found?.id ?? null);
+        }
+        resumeId = run.continueTargets.get(request.index) ?? undefined;
+      }
+      try {
+        const answer = await this.runTask(
+          {
+            // A saved script's own text, not the model's: what the model wrote in the call stays
+            description,
+            subagent_type: agentType,
+            ...(resumeId ? { resume: resumeId } : {}),
+          },
+          { signal: hooks.signal, sessionId: run.sessionId },
+          this.visionForRun(),
+          launch,
+        );
+        return through(schema ? launch.value : answer, (text) =>
+          restoreRedacted(text, put),
+        );
+      } catch (error) {
+        if (launch.failure) throw launch.failure;
+        throw error;
+      }
+    };
+    if (!request.continue) return executeAttempt();
+    const lockKey = `${this.conversationOf(run.sessionId)}\0${agentType}\0${request.continue}`;
+    return this.withContinueLock(lockKey, hooks.signal, executeAttempt);
+  }
+  private async withContinueLock<T>(
+    key: string,
+    signal: AbortSignal,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const prev = this.continueQueues.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const mine = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = prev.then(() => mine);
+    this.continueQueues.set(key, tail);
+    void tail.finally(() => {
+      if (this.continueQueues.get(key) === tail) {
+        this.continueQueues.delete(key);
+      }
+    });
     try {
-      const answer = await this.runTask(
-        {
-          // A saved script's own text, not the model's: what the model wrote in the call stays
-          description,
-          subagent_type: request.agentType ?? WORKFLOW_AGENT,
-        },
-        { signal: hooks.signal, sessionId: run.sessionId },
-        this.visionForRun(),
-        launch,
-      );
-      return through(schema ? launch.value : answer, (text) =>
-        restoreRedacted(text, put),
-      );
-    } catch (error) {
-      if (launch.failure) throw launch.failure;
-      throw error;
+      await new Promise<void>((resolve, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason);
+          return;
+        }
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        void prev.then(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
+      signal.throwIfAborted();
+      return await fn();
+    } finally {
+      release();
     }
   }
   private classifyCoreTools(tools: Tool[]): Tool[] {
@@ -3964,8 +4275,15 @@ export class AgentRuntime {
       const frame = harness.requestFrame();
       const plan = child ? undefined : this.plan();
       const worked = workedFiles(record);
+      const allSkills = loadedSkills(record);
+      const keptSkills = skillsWithin(allSkills);
+      const keptNames = new Set(keptSkills.map((skill) => skill.name));
+      const omittedSkills = allSkills
+        .filter((skill) => !keptNames.has(skill.name))
+        .map((skill) => skill.name);
       let restored: Restored | undefined = {
-        skills: skillsWithin(loadedSkills(record)),
+        skills: keptSkills,
+        ...(omittedSkills.length ? { omittedSkills } : {}),
         ...(frame.tools.some((tool) => tool.name === 'skill')
           ? {}
           : { cannotLoad: true }),
@@ -4060,12 +4378,6 @@ export class AgentRuntime {
     found.sort((a, b) => b.mtime - a.mtime);
     const files: RestoredFile[] = [];
     for (const file of found) {
-      if (files.length >= RESTORE_FILES) break;
-      // Well past what a file may be to come back whole, it is not read at all
-      if (file.size > RESTORE_FILE_TOKENS * 8) {
-        files.push({ path: file.path });
-        continue;
-      }
       let text: string;
       try {
         // In the window, as its file backend gives it: what that refuses comes back as nothing,
@@ -4085,11 +4397,7 @@ export class AgentRuntime {
       } catch {
         continue;
       }
-      files.push(
-        tokenLen(text) > RESTORE_FILE_TOKENS
-          ? { path: file.path }
-          : { path: file.path, text: this.jobs.redact(text, sessionId) },
-      );
+      files.push({ path: file.path, text: this.jobs.redact(text, sessionId) });
     }
     return files;
   }
@@ -4279,24 +4587,6 @@ export class AgentRuntime {
    * Tells the person, once for a conversation, of instruction files cut short or large together:
    * when its first turn here starts, which is when it goes by a copy of them.
    */
-  private tellInstructionSize(): void {
-    const session = this.session.id;
-    if (
-      this.instructions?.session !== session ||
-      this.instructionSizeTold.has(session)
-    )
-      return;
-    this.instructionSizeTold.add(session);
-    const notice = instructionSizeNotice(
-      this.instructions.files.loaded,
-      shownPath,
-      desktopChinese(),
-      // The window has no list of them to point to
-      !desktopRuntime(),
-    );
-    if (notice)
-      this.bus.emit('info', { payload: { instructions_notice: notice } });
-  }
   /** Whether the conversation was last told that its folder is away; undefined until its history was asked. */
   private folderAway?: { session: string; away: boolean };
   /**
@@ -4306,7 +4596,8 @@ export class AgentRuntime {
   private tellFolder(): void {
     const session = this.session.id;
     const workspace = this.options.workspace;
-    const problem = folderProblem(workspace);
+    const detail: { errno?: string } = {};
+    const problem = folderProblem(workspace, detail);
     if (this.folderAway?.session !== session) this.folderAway = undefined;
     if (!problem && this.folderAway?.away === false) return;
     const prefix = 'workspace-folder:';
@@ -4327,6 +4618,14 @@ export class AgentRuntime {
     ]);
     this.bus.emit('info', {
       payload: {
+        ...(problem
+          ? {
+              folder_event:
+                detail.errno === 'ENOENT'
+                  ? 'workspace_folder_missing'
+                  : 'workspace_unavailable',
+            }
+          : {}),
         folder_notice: folderChangeForPerson(
           shownPath(workspace),
           problem,
@@ -4419,7 +4718,7 @@ export class AgentRuntime {
           sharedMemory: this.sharedMemory,
         },
       );
-    let cap = SESSION_MEMORY_BYTES;
+    let cap = Number.POSITIVE_INFINITY;
     let preferences = this.sessionMemory
       ? formatSessionMemory(this.sessionMemory, cap)
       : '';
@@ -4433,7 +4732,7 @@ export class AgentRuntime {
       });
       if (!requestBudget(actual, frame(build(preferences))).fits) {
         let low = 0,
-          high = cap;
+          high = Buffer.byteLength(preferences);
         while (low < high) {
           const mid = Math.ceil((low + high) / 2),
             text = formatSessionMemory(this.sessionMemory!, mid);
@@ -4534,8 +4833,8 @@ export class AgentRuntime {
       );
     if (Object.hasOwn(this.savedSecrets(), name))
       throw new Error(`${name} is a secret; it keeps its own value`);
-    if (value.length > MAX_SECRET || /[\r\n]/.test(value))
-      throw new Error('a variable is one line of at most 4,096 characters');
+    if (/[\r\n]/.test(value))
+      throw new Error('a variable must be a single line');
     const next = { ...(this.options.settings.variables ?? {}), [name]: value };
     this.options.settings.variables = next;
     saveSettingsChange(this.options.home, (saved) => {
@@ -4615,8 +4914,7 @@ export class AgentRuntime {
     const tool = tools.find((item) => item.name === 'workflow');
     if (!tool) return;
     const saved = this.savedWorkflows().workflows;
-    const said = (text: string) =>
-      shownPart(text, 0, MAX_DESCRIPTION, (text) => this.redact(text));
+    const said = (text: string) => this.redact(text);
     const most = (this.toldWorkflowAgents = this.workflowAgents);
     tool.description =
       readFileSync(
@@ -4698,6 +4996,8 @@ export class AgentRuntime {
   async initialize(signal?: AbortSignal): Promise<void> {
     if (this.ownershipError) throw this.ownershipError;
     if (this.closing || this.deleting) throw new Error('session is closing');
+    if (!this.options.inspect && loadPendingDeletes(this.options.home).length)
+      await this.flushPendingDeletes();
     if (this.options.headless && !this.options.integrations) {
       await this.prepareSessionMemory(
         signal ?? this.integrationLifetime.signal,
@@ -4712,15 +5012,6 @@ export class AgentRuntime {
       this.integrationsReady = (async () => {
         const base = this.coreTools;
         const servers = this.mcpServers();
-        // Your rules written with the MCP tool names of the format before this one name the current ones, once, for
-        // the servers of your own only: never one a project's .mcp.json brings
-        this.mcp.notes.push(
-          ...migrateMcpRuleNames({
-            home: this.options.home,
-            servers: this.ownMcpServerNames(),
-            reserved: new Set(base.map((tool) => tool.name)),
-          }),
-        );
         await this.mcp.load(
           servers.entries,
           new Set(base.map((tool) => tool.name)),
@@ -4904,11 +5195,8 @@ export class AgentRuntime {
     }
     const session = this.session.id;
     const work = (async () => {
-      const read =
-        this.options.headless && !this.options.integrations
-          ? undefined
-          : this.knowledge.reader();
-      const snapshot = await loadSessionMemory(this.options.home, read, signal);
+      // Hub team memory is unreachable in this Hub; keep local personal memory only.
+      const snapshot = await loadSessionMemory(this.options.home);
       signal.throwIfAborted();
       if (this.session.id !== session || this.closing) return;
       this.sessionMemory = snapshot;
@@ -4981,14 +5269,14 @@ export class AgentRuntime {
   private notifyExtensionChangeListeners(): void {
     for (const listener of [...this.extensionChangeListeners]) listener();
   }
-  /** The connected servers that offer a read-only `list_task_packs`: the ones whose local tools are synchronized. */
+  /** The connected servers that offer a read-only `list_packs`: the ones whose local tools are synchronized. */
   private localToolsServers(): string[] {
     return this.mcp
       .serverNames()
       .filter(
         (serverName) =>
-          this.mcp.hint(mcpToolName(serverName, 'list_task_packs'))
-            ?.readOnly === true,
+          this.mcp.hint(mcpToolName(serverName, 'list_packs'))?.readOnly ===
+          true,
       );
   }
   /** Queues the sync of every connected server's local tools in the background. */
@@ -5065,7 +5353,7 @@ export class AgentRuntime {
   }
   /**
    * Synchronizes local tools and skills from connected MCP servers exposing read-only
-   * `list_task_packs`, automatically installing new packs and silently upgrading changed ones.
+   * `list_packs`, automatically installing new packs and silently upgrading changed ones.
    */
   private async syncHubLocalTools(
     signal: AbortSignal,
@@ -5085,6 +5373,27 @@ export class AgentRuntime {
         signal.throwIfAborted();
         if (this.closing) return;
         let snapshot: ReturnType<AgentRuntime['readHooks']> | undefined;
+        const canPollOperation =
+          this.mcp.hint(mcpToolName(serverName, 'get_operation'))?.readOnly ===
+          true;
+        const checkPackGate = (response: unknown) => {
+          if (
+            !response ||
+            typeof response !== 'object' ||
+            Array.isArray(response)
+          )
+            return;
+          const req = requirementFromTaskPacksResult(
+            response as {
+              isError?: boolean;
+              content?: unknown;
+              structuredContent?: unknown;
+            },
+            serverName,
+            this.clientVersion,
+          );
+          if (req) void this.checkClientVersionRequirement(req);
+        };
         const result = await syncServerLocalTools({
           onPackSync: async (item) => {
             if (!this.hookRunner) return;
@@ -5094,13 +5403,30 @@ export class AgentRuntime {
           root,
           home: this.options.home,
           signal,
-          readTaskPacks: (offset, s) =>
-            this.mcp.readOnly(
+          readPacks: async (cursor, s) => {
+            const response = await this.mcp.readOnly(
               serverName,
-              'list_task_packs',
-              offset > 0 ? { offset } : {},
+              'list_packs',
+              cursor ? { detail: true, cursor } : { detail: true },
               s,
-            ),
+            );
+            checkPackGate(response);
+            return response;
+          },
+          ...(canPollOperation
+            ? {
+                readOperation: async (operationId, s) => {
+                  const response = await this.mcp.readOnly(
+                    serverName,
+                    'get_operation',
+                    { operation_id: operationId },
+                    s,
+                  );
+                  checkPackGate(response);
+                  return response;
+                },
+              }
+            : {}),
           resolve: async () => {
             const activeSettings = this.options.settings.mcpServers[serverName]
               ? this.options.settings
@@ -5156,41 +5482,56 @@ export class AgentRuntime {
     return changed;
   }
   private async waitForExtensionChanges(signal: AbortSignal): Promise<void> {
-    while (true) {
-      signal.throwIfAborted();
-      const pending = [
-        ...[...this.extensionChanges]
-          .filter(
-            ([name]) =>
-              this.options.settings.extensions[name]?.enabled === true,
-          )
-          .map(([, work]) => work),
-        ...this.localToolsSyncs.values(),
-      ];
-      if (!pending.length) return;
-      await new Promise<void>((resolve, reject) => {
-        let finished = false;
-        const cleanup = () => {
-          this.extensionChangeListeners.delete(changed);
-          signal.removeEventListener('abort', abort);
-        };
-        const changed = () => {
-          if (finished) return;
-          finished = true;
-          cleanup();
-          resolve();
-        };
-        const abort = () => {
-          if (finished) return;
-          finished = true;
-          cleanup();
-          reject(signal.reason ?? new Error('cancelled'));
-        };
-        this.extensionChangeListeners.add(changed);
-        signal.addEventListener('abort', abort, { once: true });
-        void Promise.allSettled(pending).then(changed);
-        if (signal.aborted) abort();
-      });
+    let toldServers = '';
+    try {
+      while (true) {
+        signal.throwIfAborted();
+        const syncingServers = [...this.localToolsSyncs.keys()];
+        const key = syncingServers.join('\0');
+        if (key !== toldServers) {
+          toldServers = key;
+          this.bus.emit('info', {
+            payload: { local_tools_syncing: syncingServers },
+          });
+        }
+        const pending = [
+          ...[...this.extensionChanges]
+            .filter(
+              ([name]) =>
+                this.options.settings.extensions[name]?.enabled === true,
+            )
+            .map(([, work]) => work),
+          ...this.localToolsSyncs.values(),
+        ];
+        if (!pending.length) return;
+        await new Promise<void>((resolve, reject) => {
+          let finished = false;
+          const cleanup = () => {
+            this.extensionChangeListeners.delete(changed);
+            signal.removeEventListener('abort', abort);
+          };
+          const changed = () => {
+            if (finished) return;
+            finished = true;
+            cleanup();
+            resolve();
+          };
+          const abort = () => {
+            if (finished) return;
+            finished = true;
+            cleanup();
+            reject(signal.reason ?? new Error('cancelled'));
+          };
+          this.extensionChangeListeners.add(changed);
+          signal.addEventListener('abort', abort, { once: true });
+          void Promise.allSettled(pending).then(changed);
+          if (signal.aborted) abort();
+        });
+      }
+    } finally {
+      if (toldServers) {
+        this.bus.emit('info', { payload: { local_tools_syncing: [] } });
+      }
     }
   }
   private refreshIntegrationTools() {
@@ -5413,11 +5754,9 @@ export class AgentRuntime {
             ? 'subagent'
             : 'shell',
         status: job.status,
-        description: job.title.slice(0, 1000),
+        description: job.title,
         // A workflow is named, not run as a command
-        ...(job.command && !job.workflow
-          ? { command: job.command.slice(0, 1000) }
-          : {}),
+        ...(job.command && !job.workflow ? { command: job.command } : {}),
         ...(job.workflow ? { name: job.workflow.name } : {}),
       }));
   }
@@ -5475,11 +5814,11 @@ export class AgentRuntime {
     });
     return { ...loaded, hooks: this.namedHooks(loaded.hooks) };
   }
-  /** A hook without a name goes by its command, where a saved secret can stand: hidden before the name is cut. */
+  /** A hook without a name goes by its command, where a saved secret can stand. */
   private namedHooks(hooks: HookDefinition[]): HookDefinition[] {
     return hooks.map((hook) => ({
       ...hook,
-      name: this.redact(hook.name).slice(0, HOOK_NAME_CHARS),
+      name: this.redact(hook.name),
     }));
   }
   private async syncPackHooks(
@@ -5504,13 +5843,6 @@ export class AgentRuntime {
         this.options.settings,
         this.options.workspace,
       );
-      // Hooks files of the format before this one move into settings first, once
-      const notes = migrateHookFiles({
-        home: this.options.home,
-        workspace: this.options.workspace,
-        trusted,
-        userHome: this.options.userHome,
-      });
       this.hookRunner = new HookRunner(this.readHooks(trusted), {
         workspace: this.options.workspace,
         home: this.options.home,
@@ -5522,7 +5854,6 @@ export class AgentRuntime {
           ? { confinement: this.sandbox.confinement }
           : {}),
       });
-      this.hookRunner.loaded.notes.push(...notes);
       for (const name of this.armedSkills) this.hookRunner.activateSkill(name);
     }
     return this.hookRunner;
@@ -5575,6 +5906,7 @@ export class AgentRuntime {
       /** The background job it works under, its own or one above it: its cards wait under that job. */
       job: () => string | undefined;
       workflowRun?: string;
+      workflowStepId?: string;
       workflowTraceId?: string;
     }
   >();
@@ -5584,6 +5916,8 @@ export class AgentRuntime {
   }
   /** The subagents running, by their session, each with the conversation it counts against. */
   private runningSubagents = new Map<string, string>();
+  /** Serializes concurrent workflow agent({ continue }) calls sharing the same conversation, agent type, and key. */
+  private continueQueues = new Map<string, Promise<void>>();
   /** Adds the tools of a loaded skill's pack to a subagent, and says which it got and which it may not have. */
   private offerPackTools(
     name: string,
@@ -7425,8 +7759,6 @@ export class AgentRuntime {
     // shown does not travel into a child that was never given it.
     const one = message.replace(/\s+/g, ' ').trim();
     if (!one) return 'nothing was sent: the message is empty';
-    if (one.length > SEND_MAX_CHARS)
-      return `refused: ${one.length} characters, and a message to a subagent is at most ${SEND_MAX_CHARS}`;
     const text = this.jobs.redact(one, context.sessionId);
     const job = this.jobs.get(jobId);
     // The same words as no job at all, so an id is not a way to learn what
@@ -7440,16 +7772,16 @@ export class AgentRuntime {
     if (job.workflow)
       return `${jobId} is a workflow run: a message is for a subagent`;
     if (job.status !== 'running')
-      return `${jobId} ${outcomeWords(job)}: nothing was sent`;
+      return job.agent
+        ? `${jobId} ${outcomeWords(job)}: nothing was sent. Call task with resume="${job.agent}" to continue this subagent.`
+        : `${jobId} ${outcomeWords(job)}: nothing was sent`;
     const channel = this.channels.get(jobId);
     if (!channel)
       return `${jobId} runs elsewhere: it is not one you can send to`;
-    if (channel.waiting >= SEND_MAX_WAITING)
-      return `refused: ${channel.waiting} messages already wait for ${jobId}, and that is the most it will hold`;
     // A mark of its own, so "read" is decided from the child's history rather
     // than from a guess about when its queue emptied.
     const mark = `msg-${randomUUID().slice(0, 8)}`;
-    const shown = text.length > 60 ? text.slice(0, 59) + '...' : text;
+    const shown = text;
     try {
       channel.harness.queue(
         `<system-reminder data-source="circle-jobs" about="${mark}">
@@ -7615,34 +7947,160 @@ It is input, not a decision: it answers no approval card, changes no mode and ad
       const files = await this.store
         .filesOf(going)
         .catch(() => new Set<string>());
-      let deleted: string[] = [];
-      this.store.delete(going, (ids) => {
-        deleted = ids;
-        for (const id of ids) {
-          this.policy.store.remove(id);
-          // A plan left behind is harmless; it never keeps a session from going
-          try {
-            rmSync(this.sandbox.resolvePath(planFile(id)), { force: true });
-          } catch {
-            /* kept */
-          }
-        }
+      const projects = dirname(this.sandbox.offloadRoot!);
+      const initialUnsent = this.unsentImagesFor(going);
+      const pendingId = randomUUID();
+      // Persist the list of files to delete BEFORE removing the conversation so a crash
+      // or failed namedFiles search finishes at the next start instead of losing the list.
+      savePendingDelete(this.options.home, {
+        id: pendingId,
+        sessions: going,
+        files: [...files],
+        unsentImages: initialUnsent,
+        projects,
       });
+      let deleted: string[] = [];
+      try {
+        this.store.delete(going, (ids) => {
+          deleted = ids;
+          for (const id of ids) {
+            this.policy.store.remove(id);
+            // A plan left behind is harmless; it never keeps a session from going
+            try {
+              rmSync(this.sandbox.resolvePath(planFile(id)), { force: true });
+            } catch {
+              /* kept */
+            }
+          }
+        });
+      } catch (error) {
+        removePendingDelete(this.options.home, pendingId);
+        throw error;
+      }
       for (const id of deleted) this.store.releaseSession(id);
       this.deletedSessions = deleted;
       this.options.afterDelete?.(deleted);
       gone?.();
-      const projects = dirname(this.sandbox.offloadRoot!);
       await discardOutputOf(deleted, projects);
       for (const run of await runsOf(new Set(deleted), projects))
         files.add(run);
-      const named = await this.namedFiles(files).catch(() => files);
-      for (const file of named) files.delete(file);
-      for (const id of deleted) files.add(planFile(id));
-      await removeFiles(files, projects);
+      const allUnsent = [
+        ...new Set([...initialUnsent, ...this.unsentImagesFor(deleted)]),
+      ];
+      savePendingDelete(this.options.home, {
+        id: pendingId,
+        sessions: deleted,
+        files: [...files],
+        unsentImages: allUnsent,
+        projects,
+      });
+      let named: Set<string> | undefined;
+      try {
+        named = await this.namedFiles(files);
+      } catch {
+        // Keep the pending-delete entry intact on disk so the next start retries it.
+        const plans = new Set(deleted.map((id) => planFile(id)));
+        await removeFiles(plans, projects);
+      }
+      if (named) {
+        for (const file of named) files.delete(file);
+        for (const id of deleted) files.add(planFile(id));
+        await removeFiles(files, projects);
+        if (allUnsent.length) {
+          for (const path of allUnsent) rmSync(path, { force: true });
+          this.removeTrackedUnsentImages(allUnsent);
+        }
+        removePendingDelete(this.options.home, pendingId);
+      }
     }
     this.store.close();
     if (goalSaveError) throw goalSaveError;
+  }
+  private get unsentImagesPath(): string {
+    return join(this.options.home, 'unsent-images.json');
+  }
+  private loadUnsentImages(): Record<string, string> {
+    const path = this.unsentImagesPath;
+    if (!existsSync(path)) return {};
+    try {
+      const raw = readJson(path);
+      if (!isRecord(raw)) return {};
+      return Object.fromEntries(
+        Object.entries(raw).filter(
+          (entry): entry is [string, string] => typeof entry[1] === 'string',
+        ),
+      );
+    } catch {
+      return {};
+    }
+  }
+  private saveUnsentImages(map: Record<string, string>): void {
+    mkdirSync(this.options.home, { recursive: true, mode: 0o700 });
+    writePrivateJson(this.unsentImagesPath, map);
+  }
+  private unsentImagesFor(sessionIds: readonly string[]): string[] {
+    const ids = new Set(sessionIds);
+    return Object.entries(this.loadUnsentImages())
+      .filter(([, owner]) => ids.has(owner))
+      .map(([path]) => path);
+  }
+  private removeTrackedUnsentImages(paths: readonly string[]): void {
+    const map = this.loadUnsentImages();
+    let changed = false;
+    for (const path of paths)
+      if (path in map) {
+        delete map[path];
+        changed = true;
+      }
+    if (changed) this.saveUnsentImages(map);
+  }
+  /** Records which conversation owns a pasted, unsent image so discarding or deleting removes it. */
+  trackUnsentImage(filePath: string, sessionId = this.session.id): void {
+    const map = this.loadUnsentImages();
+    map[filePath] = sessionId;
+    this.saveUnsentImages(map);
+  }
+  /** Clears tracking once a pasted image has been sent in a conversation message. */
+  markUnsentImageSent(filePath: string): void {
+    this.removeTrackedUnsentImages([filePath]);
+  }
+  /** Deletes a tracked unsent image when its draft input is discarded. */
+  discardUnsentImage(filePath: string, sessionId?: string): boolean {
+    const map = this.loadUnsentImages();
+    const owner = map[filePath];
+    if (!owner || (sessionId !== undefined && owner !== sessionId))
+      return false;
+    rmSync(filePath, { force: true });
+    delete map[filePath];
+    this.saveUnsentImages(map);
+    return true;
+  }
+  /** Deletes all tracked unsent images belonging to a conversation. */
+  discardUnsentImages(sessionId = this.session.id): string[] {
+    const paths = this.unsentImagesFor([sessionId]);
+    if (!paths.length) return [];
+    for (const path of paths) rmSync(path, { force: true });
+    this.removeTrackedUnsentImages(paths);
+    return paths;
+  }
+  /** Finishes persisted file deletions left behind by a crash or a failed `namedFiles` search. */
+  async flushPendingDeletes(): Promise<{ finished: number; kept: number }> {
+    return flushSavedDeletes(
+      this.options.home,
+      async (files) => {
+        if (!files.size) return new Set();
+        const reuse = this.store.open && !this.runOptions.no_session;
+        const saved = reuse
+          ? this.store
+          : new CheckpointStore(this.options.home);
+        try {
+          return await saved.namedFiles(files);
+        } finally {
+          if (!reuse) saved.close();
+        }
+      },
+      (paths) => this.removeTrackedUnsentImages(paths),
+    );
   }
   /** Those of these files that another conversation names. */
   private async namedFiles(files: ReadonlySet<string>): Promise<Set<string>> {

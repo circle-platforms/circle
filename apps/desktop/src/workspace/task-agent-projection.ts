@@ -268,7 +268,7 @@ export function wroteIn(
   store: CheckpointStore,
   { id, opening }: TaskConversation,
 ): boolean {
-  if (store.goal(id) || store.inputs.list(id).length) return true;
+  if (store.hasGoal(id) || store.inputs.list(id).length) return true;
   const sent = store
     .tree(id)
     .map(({ message }) => message)

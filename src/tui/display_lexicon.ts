@@ -193,7 +193,7 @@ export function toolArgSummary(
     'path',
     'name',
     'batch',
-    'autoid',
+    'item_id',
     'query',
     'pattern',
   ]) {

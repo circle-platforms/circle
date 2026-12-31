@@ -1,4 +1,11 @@
-import { SYNC_PROTOCOL, validateAnswer } from './protocol.js';
+import {
+  isNodeBufferBoundaryError,
+  isV8StringBoundaryError,
+  nodeBufferBoundaryError,
+  SYNC_PROTOCOL,
+  v8BoundaryError,
+  validateAnswer,
+} from './protocol.js';
 import { parseStrictJson } from './strict-json.js';
 import { formatJcs, sha256 } from './canonical.js';
 import { wellFormedText } from './unicode.js';
@@ -49,7 +56,6 @@ export class SyncHttpError extends Error {
 export function serverDetail(value: unknown): string | undefined {
   return typeof value === 'string' &&
     value.trim().length > 0 &&
-    value.length <= 2000 &&
     wellFormedText(value)
     ? value
     : undefined;
@@ -77,6 +83,8 @@ export function confirmationOf(value: unknown): PurgeConfirmation | undefined {
   }
 }
 export interface SyncTransport {
+  readonly discovery?: ServerDiscovery;
+  resolve?(signal: AbortSignal): Promise<ServerDiscovery>;
   request<T>(
     route: string,
     options: {
@@ -142,7 +150,7 @@ export class SyncHttp implements SyncTransport {
   ): Promise<T> {
     const def = SYNC_PROTOCOL.routes[route];
     if (!def) throw Error('unknown sync route');
-    if (options.id !== undefined && !/^[A-Za-z0-9_-]{1,128}$/.test(options.id))
+    if (options.id !== undefined && !/^[A-Za-z0-9_-]+$/.test(options.id))
       throw Error('invalid sync route identity');
     if (!def.path.startsWith(SYNC_V1_TEMPLATE_PREFIX + '/'))
       throw Error('unknown sync route template');
@@ -160,6 +168,16 @@ export class SyncHttp implements SyncTransport {
     options.signal.throwIfAborted();
     if (!bearer || /[\r\n]/.test(bearer))
       throw Error('sync bearer unavailable');
+    let serializedBody: string | undefined;
+    if (options.body !== undefined) {
+      try {
+        serializedBody = JSON.stringify(options.body);
+      } catch (error) {
+        if (isV8StringBoundaryError(error))
+          throw v8BoundaryError('sync HTTP request body', undefined, 'utf8');
+        throw error;
+      }
+    }
     let response: Response;
     try {
       response = await this.fetcher(url, {
@@ -172,8 +190,7 @@ export class SyncHttp implements SyncTransport {
             ? {}
             : { 'content-type': 'application/json' }),
         },
-        body:
-          options.body === undefined ? undefined : JSON.stringify(options.body),
+        body: serializedBody,
         redirect: 'error',
         credentials: 'omit',
         cache: 'no-store',
@@ -183,38 +200,46 @@ export class SyncHttp implements SyncTransport {
       options.signal.throwIfAborted();
       throw new SyncHttpError(0, 'SOURCE_RETRYABLE');
     }
-    const maximum = 16 * 1024 * 1024;
-    if (Number(response.headers.get('content-length')) > maximum) {
-      await response.body?.cancel();
-      throw new RangeError('sync response byte limit');
-    }
     const chunks: Uint8Array[] = [];
-    let size = 0;
     if (!response.body) throw new TypeError('sync response missing');
     const reader = response.body.getReader();
     try {
       while (true) {
         const part = await reader.read();
         if (part.done) break;
-        size += part.value.length;
-        if (size > maximum) throw new RangeError('sync response byte limit');
         chunks.push(part.value);
       }
-    } catch (error) {
+    } catch {
       options.signal.throwIfAborted();
-      if (error instanceof RangeError) throw error;
       throw new SyncHttpError(0, 'SOURCE_RETRYABLE');
     } finally {
       await reader.cancel().catch(() => {});
     }
+    let rawBytes: Buffer;
+    try {
+      rawBytes = Buffer.concat(chunks);
+    } catch (error) {
+      const totalBytes = chunks.reduce((n, c) => n + c.byteLength, 0);
+      if (isNodeBufferBoundaryError(error))
+        throw nodeBufferBoundaryError('sync HTTP response body', totalBytes);
+      if (isV8StringBoundaryError(error))
+        throw v8BoundaryError('sync HTTP response body', totalBytes, 'utf8');
+      throw error;
+    }
     let value: unknown;
     try {
-      value = parseStrictJson(
-        new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
-          Buffer.concat(chunks),
-        ),
-      );
-    } catch {
+      const text = new TextDecoder('utf-8', {
+        fatal: true,
+        ignoreBOM: true,
+      }).decode(rawBytes);
+      value = parseStrictJson(text);
+    } catch (error) {
+      if (isV8StringBoundaryError(error))
+        throw v8BoundaryError(
+          'sync HTTP response body',
+          rawBytes.byteLength,
+          'utf8',
+        );
       throw new TypeError('invalid sync JSON response');
     }
     if (!response.ok) {
@@ -222,7 +247,6 @@ export class SyncHttp implements SyncTransport {
       const error = value as {
         code: string;
         state?: unknown;
-        retry_after_seconds?: number;
         detail?: unknown;
         confirmation?: unknown;
       };
@@ -236,10 +260,7 @@ export class SyncHttp implements SyncTransport {
         response.status,
         error.code,
         error.state,
-        Math.max(
-          error.retry_after_seconds ?? 0,
-          Number.isFinite(seconds) ? seconds : 0,
-        ),
+        Number.isFinite(seconds) ? seconds : 0,
         serverDetail(error.detail),
         error.code === 'SYNC_PURGE_CONFIRMATION_REQUIRED'
           ? confirmationOf(error.confirmation)

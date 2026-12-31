@@ -1,6 +1,8 @@
+import { readDesktopErrorMeta } from '../../../desktop/src/desktop-error';
 import { desktopHost } from '../host';
 import { folderErrorText } from './folder-problem';
 import { presentHostError } from './host-error';
+import { formatDesktopError } from './desktop-error-text';
 import type {
   WorkspaceService,
   WorkspaceServiceEvent,
@@ -22,18 +24,69 @@ export async function workspaceCall<T>(
   params: Record<string, unknown> = {},
 ): Promise<T> {
   const host = desktopHost();
-  if (!host) throw Error('native workspace services are not connected');
-  const reply = await host.runtimeCommand({
-    id: crypto.randomUUID(),
-    name: 'workspace-service',
-    sessionId,
-    payload: { service, method, params },
-  });
-  if (!reply.ok)
-    throw Error(
+  if (!host)
+    throw Object.assign(Error('native workspace services are not connected'), {
+      errorNumber: 5001,
+      errorLevel: 'error' as const,
+      rawError: 'native workspace services are not connected',
+    });
+  let reply: Awaited<ReturnType<typeof host.runtimeCommand>>;
+  try {
+    reply = await host.runtimeCommand({
+      id: crypto.randomUUID(),
+      name: 'workspace-service',
+      sessionId,
+      payload: { service, method, params },
+    });
+  } catch (error) {
+    const meta = readDesktopErrorMeta(error);
+    const raw =
+      error instanceof Error && error.message
+        ? error.message
+        : error &&
+            typeof error === 'object' &&
+            'message' in error &&
+            typeof (error as { message?: unknown }).message === 'string' &&
+            (error as { message: string }).message
+          ? (error as { message: string }).message
+          : 'workspace operation failed';
+    if (meta) {
+      const formatted = formatDesktopError({
+        errorNumber: meta.errorNumber,
+        errorLevel: meta.errorLevel,
+        rawError: raw,
+      });
+      throw Object.assign(Error(formatted.headline), {
+        errorNumber: meta.errorNumber,
+        errorLevel: meta.errorLevel,
+        rawError: raw,
+        detail: formatted.detail,
+      });
+    }
+    throw error instanceof Error ? error : Error(raw);
+  }
+  if (!reply.ok) {
+    const raw = reply.error ?? 'workspace operation failed';
+    if (reply.errorNumber !== undefined) {
+      const formatted = formatDesktopError({
+        errorNumber: reply.errorNumber,
+        errorLevel: reply.errorLevel ?? 'error',
+        rawError: raw,
+      });
+      throw Object.assign(Error(formatted.headline), {
+        code: reply.errorCode,
+        errorNumber: reply.errorNumber,
+        errorLevel: reply.errorLevel ?? 'error',
+        rawError: raw,
+        detail: formatted.detail,
+      });
+    }
+    const error = Error(
       folderErrorText(reply.errorCode, reply.errorReason, reply.errorDetail) ??
-        presentHostError(reply.error ?? 'workspace operation failed'),
+        presentHostError(raw),
     );
+    throw Object.assign(error, { code: reply.errorCode });
+  }
   return reply.data as T;
 }
 const listeners = new Set<(event: WorkspaceServiceEvent) => void>();

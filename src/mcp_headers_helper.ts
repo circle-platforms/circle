@@ -84,17 +84,17 @@ export function runHeadersHelper(
     timer.unref?.();
     options.signal?.addEventListener('abort', stop, { once: true });
     child.stdout.on('data', (chunk: Buffer) => {
-      if (stdout.length < 1_000_000) stdout += chunk.toString('utf8');
+      stdout += chunk.toString('utf8');
     });
     child.stderr.on('data', (chunk: Buffer) => {
-      if (stderr.length < 10_000) stderr += chunk.toString('utf8');
+      stderr += chunk.toString('utf8');
     });
     child.on('error', (error) =>
       finish(new Error(`headersHelper could not start: ${error.message}`)),
     );
     child.on('close', (code) => {
       if (code !== 0) {
-        const why = stderr.trim().split(/\r?\n/)[0]?.slice(0, 200);
+        const why = stderr.trim();
         finish(
           new Error(
             `headersHelper exited ${code ?? 'without a code'}${why ? `: ${why}` : ''}`,

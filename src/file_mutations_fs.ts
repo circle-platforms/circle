@@ -17,12 +17,6 @@ import type {
   FileMutationSnapshot,
 } from './file_mutations.js';
 
-/**
- * The largest file whose text is kept so a turn can be undone. A bigger write still
- * happens: the turn is only marked as one Circle cannot rewind.
- */
-export const RECORD_MAX_BYTES = 2 * 1024 * 1024;
-
 /** A write Circle can put back exactly: the bytes that were there, and their bits. */
 interface Receipt {
   path: string;
@@ -39,10 +33,10 @@ const hash = (bytes: Buffer): string =>
  * mode, print mode and RPC. Approval and path policy stay with the tools that call this;
  * it only says what is on disk and puts bytes back.
  *
- * `read` reports an existing file it cannot bring back byte for byte (a NUL inside it, or
- * more than `RECORD_MAX_BYTES`) with `content` null and a `revision`. A journal needs the
- * difference: "nothing to undo" is not "cannot undo". `null` in both fields means missing,
- * and an `expectedRevision` of null means "must still be missing".
+ * `read` reports an existing file it cannot bring back byte for byte (a NUL inside it)
+ * with `content` null and a `revision`. A journal needs the difference: "nothing to undo"
+ * is not "cannot undo". `null` in both fields means missing, and an `expectedRevision`
+ * of null means "must still be missing".
  */
 export class FileSystemFileMutations implements FileMutations {
   constructor(private sandbox: Sandbox) {}
@@ -57,8 +51,7 @@ export class FileSystemFileMutations implements FileMutations {
     const mode = stats.mode & 0o7777;
     const revision = hash(bytes);
     // A NUL is the cheapest honest sign of bytes no text tool meant to write.
-    if (bytes.length > RECORD_MAX_BYTES || bytes.includes(0))
-      return { path, content: null, revision, mode };
+    if (bytes.includes(0)) return { path, content: null, revision, mode };
     return { path, content: bytes.toString('utf8'), revision, mode };
   }
 

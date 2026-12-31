@@ -24,7 +24,9 @@ import { agentName, agentSeconds } from './strip_rows.js';
 import type { SubagentView } from './subagents.js';
 import {
   fitSummary,
+  messageColour,
   reasoningSummary,
+  stripHtmlComments,
   tintedRow,
   toolResultLines,
   toolTint,
@@ -162,7 +164,7 @@ export function taskAgents(
       if (call.name !== 'task') continue;
       const type = String(call.args.subagent_type || 'general-purpose');
       const description = String(call.args.description || '');
-      const title = `${type}: ${description}`.slice(0, 160);
+      const title = `${type}: ${description}`;
       const agent = agents.find(
         (agent) => !taken.has(agent.id) && agent.description === title,
       );
@@ -386,7 +388,8 @@ function callLine(step: ToolStep, width: number, now: number): string {
     ...callSegments(step, width - 1, now),
   ];
   if (step.status !== 'running') {
-    const output = terminalText(step.result?.content ?? '').trim();
+    const raw = step.result;
+    const output = terminalText(raw?.resultLine ?? raw?.content ?? '').trim();
     const lines = output
       ? toolResultLines(
           step.call.name,
@@ -403,7 +406,11 @@ function callLine(step: ToolStep, width: number, now: number): string {
       segments.push(
         ['', ' '],
         [
-          step.recoverable ? p.muted_strike : p.dim,
+          step.recoverable
+            ? p.muted_strike
+            : raw?.resultLine
+              ? messageColour(raw.resultLine)
+              : p.dim,
           truncate(summary || 'returned', room - 1),
         ],
       );
@@ -424,16 +431,19 @@ function thinkingLines(
   },
 ): string[] {
   const p = palette();
-  const parsed = reasoningSummary(step.text);
+  const cleaned = stripHtmlComments(step.text).trim();
+  if (!cleaned.replace(/[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g, '').length)
+    return [];
+  const parsed = reasoningSummary(cleaned);
   const title = options.live
-    ? (parsed.title ?? thinkingActivitySummary(step.text))
+    ? (parsed.title ?? thinkingActivitySummary(cleaned))
     : parsed.title;
-  const body = options.live && !parsed.title ? step.text.trim() : parsed.body;
+  const body = options.live && !parsed.title ? cleaned : parsed.body;
   let header = options.live ? '∴ Thinking' : '∴ Thought';
   if (!options.live && options.seconds !== undefined)
     header += ` ${formatElapsed(options.seconds)}`;
   if (title) header += ` · ${clip(title, 120)}`;
-  header += ` · ${formatChars(Array.from(step.text.trim()).length)}`;
+  header += ` · ${formatChars(Array.from(cleaned).length)}`;
   const style = sgrJoin(options.expanded ? p.reason_dim : p.reason, '\x1b[3m');
   const head: [string, string][] = [
     ['', ' '],
@@ -527,8 +537,10 @@ export function detailRows(
         };
         thoughtRows.set(step, cached);
       }
-      for (const row of cached.rows) rows.push(row);
-      thinking++;
+      if (cached.rows.length) {
+        for (const row of cached.rows) rows.push(row);
+        thinking++;
+      }
     }
   }
   const running = agentRunning(agent);
@@ -536,7 +548,7 @@ export function detailRows(
   if (running) {
     if (
       agent.liveThinking &&
-      agent.liveThinking.replace(
+      stripHtmlComments(agent.liveThinking).replace(
         /[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g,
         '',
       ).length > 0

@@ -10,14 +10,15 @@ const RUNS_COPY = new RegExp(`(?:^| -(?:exec|execdir|ok|okdir) )${COPIES}`);
 const NAMES_COPY = new RegExp(`(?:^|[\\s;&|({\`])${COPIES}`);
 
 /** Whether a command, or one inside it, copies, moves or links files. */
-function copies(text: string, depth = 0): boolean {
+function copies(text: string, seen = new Set<string>()): boolean {
+  if (seen.has(text)) return false;
+  seen.add(text);
   if (/\bshutil\.(?:copy|move)/.test(text)) return true;
   const tokens = commandTokens(text);
   if (!tokens) return NAMES_COPY.test(text);
   return (
     commandSegments(text)!.segments.some((one) => RUNS_COPY.test(one)) ||
-    (depth < 4 &&
-      tokens.some((token) => /\s/.test(token) && copies(token, depth + 1)))
+    tokens.some((token) => /\s/.test(token) && copies(token, seen))
   );
 }
 

@@ -23,10 +23,9 @@ export function differentInstanceBuild(
     other.protocol === own.protocol &&
     typeof other.build === 'string' &&
     other.build.length > 0 &&
-    other.build.length <= 8192 &&
     !/[\x00-\x1f\x7f-\x9f]/.test(other.build) &&
     typeof other.version === 'string' &&
-    /^[a-zA-Z0-9.+-]{1,100}$/.test(other.version) &&
+    /^[a-zA-Z0-9.+-]+$/.test(other.version) &&
     (other.build !== own.build || other.version !== own.version)
   );
 }

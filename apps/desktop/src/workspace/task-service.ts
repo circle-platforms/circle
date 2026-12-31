@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs';
 import {
@@ -11,7 +10,6 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative } from 'node:path';
-import { promisify } from 'node:util';
 import {
   CollaborationScheduler,
   type CollaborationResources,
@@ -31,7 +29,6 @@ import {
   type TaskChanges,
   type AgentTaskExecutorOptions,
 } from './task-executor.js';
-import { TaskIntegrator } from './task-merge.js';
 import {
   type DeletedConversations,
   taskArtifactDirectory,
@@ -39,7 +36,6 @@ import {
   TASK_RESOURCES,
   taskResourceGrants,
 } from './task-store.js';
-const exec = promisify(execFile);
 const settingsQueues = new Map<string, Promise<unknown>>();
 export interface TaskServiceOptions extends AgentTaskExecutorOptions {
   dataDir: string;
@@ -58,8 +54,8 @@ function object(value: unknown, description: string): Record<string, unknown> {
     throw new Error(`invalid ${description}`);
   return value as Record<string, unknown>;
 }
-function string(value: unknown, description: string, maximum = 256): string {
-  if (typeof value !== 'string' || !value.trim() || value.length > maximum)
+function string(value: unknown, description: string): string {
+  if (typeof value !== 'string' || !value.trim())
     throw new Error(`invalid ${description}`);
   return value;
 }
@@ -69,9 +65,8 @@ function strings(
   optional = false,
 ): string[] {
   if (value === undefined && optional) return [];
-  if (!Array.isArray(value) || value.length > 1000)
-    throw new Error(`invalid ${description}`);
-  return value.map((item) => string(item, description, 8192));
+  if (!Array.isArray(value)) throw new Error(`invalid ${description}`);
+  return value.map((item) => string(item, description));
 }
 function limits(
   value: unknown,
@@ -89,7 +84,8 @@ function limits(
     if (
       !Number.isInteger(count) ||
       count < 1 ||
-      count > (key === 'ui' ? 1 : 32)
+      // Foreground UI remains serialized to a single task across the app.
+      (key === 'ui' && count > 1)
     )
       throw new Error(`invalid ${key} concurrency`);
   return next;
@@ -212,7 +208,6 @@ export class TaskService {
   private readonly pending = new Set<Promise<unknown>>();
   private readonly records = new Map<string, TaskRecord>();
   private readonly lifetime = new AbortController();
-  private integrator?: Promise<TaskIntegrator>;
   private unsubscribe: () => void;
   private closing = false;
   private closed = false;
@@ -433,7 +428,7 @@ export class TaskService {
       sessionId,
       workspace: this.workspace,
       access: value.access,
-      prompt: string(value.prompt, 'task prompt', 1024 * 1024),
+      prompt: string(value.prompt, 'task prompt'),
       acceptanceCriteria,
       dependencies: strings(value.dependencies, 'dependencies', true),
       ...(value.parentId !== undefined
@@ -478,11 +473,7 @@ export class TaskService {
           params.id === undefined ? undefined : string(params.id, 'task id'),
         );
       case 'enqueue': {
-        if (
-          !Array.isArray(params.tasks) ||
-          !params.tasks.length ||
-          params.tasks.length > 1000
-        )
+        if (!Array.isArray(params.tasks) || !params.tasks.length)
           throw new Error('tasks are required');
         const tasks = await this.scheduler.enqueue(
           params.tasks.map((task) => this.task(task, sessionId)),
@@ -525,47 +516,6 @@ export class TaskService {
           () => this.scheduler.getLimits(),
           (next) => this.scheduler.setLimits(next),
         );
-      case 'createIntegration':
-        return (await this.integration()).create(
-          params.baseline === undefined
-            ? 'HEAD'
-            : string(params.baseline, 'baseline'),
-        );
-      case 'mergeCandidates': {
-        const ids = strings(params.taskIds, 'candidate task ids');
-        if (!ids.length || new Set(ids).size !== ids.length)
-          throw new Error('unique candidate task ids are required');
-        if (
-          Object.hasOwn(params, 'tasks') ||
-          Object.hasOwn(params, 'patchPath') ||
-          Object.hasOwn(params, 'path')
-        )
-          throw new Error('candidate artifacts must come from the task ledger');
-        const tasks = ids.map((id) => {
-          const task = this.scheduler.get(id);
-          if (!task) throw new Error(`unknown task ${id}`);
-          return task;
-        });
-        return (await this.integration()).mergeCandidates(
-          string(params.integrationId, 'integration id'),
-          tasks,
-          {
-            expectedHead: string(
-              params.expectedHead,
-              'expected integration commit',
-            ),
-            ...(params.expectedBaseline === undefined
-              ? {}
-              : {
-                  expectedBaseline: string(
-                    params.expectedBaseline,
-                    'expected candidate baseline',
-                  ),
-                }),
-            signal: this.lifetime.signal,
-          },
-        );
-      }
       default:
         throw new Error('unknown task operation');
     }
@@ -627,13 +577,11 @@ export class TaskService {
         );
     };
     assertSource();
-    const shown = await this.readArtifact({
-      id: artifact.taskId,
+    const proposalText = await this.readFullArtifact(
+      artifact.taskId,
       artifactId,
-      limit: 1024 * 1024,
-    });
-    if (shown.truncated) throw Error('task proposal is too large');
-    const proposal = object(JSON.parse(shown.content), 'task proposal');
+    );
+    const proposal = object(JSON.parse(proposalText), 'task proposal');
     const origin = object(proposal.source, 'proposal source');
     if (
       proposal.version !== 1 ||
@@ -672,13 +620,11 @@ export class TaskService {
       );
     if (!acceptance)
       throw Error('proposal has no independent acceptance artifact');
-    const accepted = await this.readArtifact({
-      id: source!.spec.id,
-      artifactId: acceptance.id,
-      limit: 1024 * 1024,
-    });
-    if (accepted.truncated) throw Error('proposal acceptance is too large');
-    const report = object(JSON.parse(accepted.content), 'proposal acceptance');
+    const acceptedText = await this.readFullArtifact(
+      source!.spec.id,
+      acceptance.id,
+    );
+    const report = object(JSON.parse(acceptedText), 'proposal acceptance');
     if (
       report.taskId !== source!.spec.id ||
       report.attempt !== source!.attempt ||
@@ -767,7 +713,7 @@ export class TaskService {
     if (this.options.autoStart !== false) this.scheduler.start();
     return created;
   }
-  private async readArtifact(params: Record<string, unknown>) {
+  private async readVerifiedArtifactText(params: Record<string, unknown>) {
     if (Object.hasOwn(params, 'path') || Object.hasOwn(params, 'patchPath'))
       throw new Error('renderer cannot select artifact paths');
     const id = string(params.id, 'task id'),
@@ -821,19 +767,37 @@ export class TaskService {
     )
       throw new Error('artifact is outside its owned task resources');
     const info = await stat(target);
-    if (!info.isFile() || info.size > 64 * 1024 * 1024)
+    if (!info.isFile())
       throw new Error('artifact is not a supported text file');
     const bytes = await readFile(target);
-    if (bytes.length > 64 * 1024 * 1024)
-      throw new Error('artifact is too large');
     if (createHash('sha256').update(bytes).digest('hex') !== artifact.sha256)
       throw new Error('artifact changed after it was recorded');
     let content: string;
     try {
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
+    } catch (error) {
+      if (
+        error instanceof RangeError ||
+        (error as NodeJS.ErrnoException)?.code === 'ERR_STRING_TOO_LONG'
+      ) {
+        throw new Error(
+          `artifact (${bytes.length} bytes) exceeds the V8 string length limit`,
+        );
+      }
       throw new Error('artifact is not UTF-8 text');
     }
+    return { artifact, bytes, content };
+  }
+  private async readFullArtifact(
+    id: string,
+    artifactId: string,
+  ): Promise<string> {
+    const { content } = await this.readVerifiedArtifactText({ id, artifactId });
+    return content;
+  }
+  private async readArtifact(params: Record<string, unknown>) {
+    const { artifact, bytes, content } =
+      await this.readVerifiedArtifactText(params);
     const offset = params.offset === undefined ? 0 : (params.offset as number),
       limit =
         params.limit === undefined ? 256 * 1024 : (params.limit as number);
@@ -842,8 +806,7 @@ export class TaskService {
       offset < 0 ||
       offset > content.length ||
       !Number.isSafeInteger(limit) ||
-      limit < 2 ||
-      limit > 1024 * 1024
+      limit < 2
     )
       throw new Error('invalid artifact page');
     const low = (value: number) => value >= 0xdc00 && value <= 0xdfff,
@@ -962,14 +925,14 @@ export class TaskService {
       this.reviewVersion(params);
     const task = this.scheduler.get(id);
     if (!task) throw new Error('unknown task');
-    if (!Array.isArray(params.checks) || params.checks.length > 1000)
+    if (!Array.isArray(params.checks))
       throw new Error('explicit acceptance evidence is required');
     const checks = params.checks
       .map((input) => {
         const value = object(input, 'acceptance evidence');
         return {
-          criterion: string(value.criterion, 'acceptance criterion', 8192),
-          evidence: string(value.evidence, 'acceptance evidence', 8192),
+          criterion: string(value.criterion, 'acceptance criterion'),
+          evidence: string(value.evidence, 'acceptance evidence'),
         };
       })
       .sort((a, b) =>
@@ -1056,7 +1019,6 @@ export class TaskService {
     const reason = string(
       params.reason,
       'reason for sending the task back',
-      8192,
     ).trim();
     const task = this.scheduler.get(id);
     if (!task) throw new Error('unknown task');
@@ -1102,43 +1064,6 @@ export class TaskService {
         this.options.allowedResources ?? TASK_RESOURCES,
       ),
     });
-  }
-  private integration(): Promise<TaskIntegrator> {
-    this.integrator ??= (async () => {
-      let identity = this.options.identity;
-      if (!identity) {
-        try {
-          const name = (
-            await exec(
-              'git',
-              ['-C', this.workspace, 'config', '--get', 'user.name'],
-              { encoding: 'utf8' },
-            )
-          ).stdout.trim();
-          const email = (
-            await exec(
-              'git',
-              ['-C', this.workspace, 'config', '--get', 'user.email'],
-              { encoding: 'utf8' },
-            )
-          ).stdout.trim();
-          identity = { name, email };
-        } catch {
-          throw new Error(
-            'set Git author name and email before integrating tasks',
-          );
-        }
-      }
-      return new TaskIntegrator({
-        workspace: this.workspace,
-        dataDir: this.options.dataDir,
-        identity,
-      });
-    })().catch((error) => {
-      this.integrator = undefined;
-      throw error;
-    });
-    return this.integrator;
   }
   close(): Promise<void> {
     if (this.closePromise) return this.closePromise;

@@ -248,8 +248,7 @@ export function openCodeFailure(
     .map((row) => (typeof row.message === 'string' ? row.message.trim() : ''))
     .filter(Boolean)
     .at(-1)
-    ?.replace(/^\d{3}\s+/, '')
-    .slice(0, 400);
+    ?.replace(/^\d{3}\s+/, '');
   // An empty balance is a 402, and a 401 of another kind is not about the key: the service says what is
   const aboutKey = !said || !kinds.length || kinds.some((k) => /auth/i.test(k));
   if (status === 402)

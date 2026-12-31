@@ -1,3 +1,4 @@
+import { constants as bufferConstants } from 'node:buffer';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import type { AnySchema, ValidateFunction } from 'ajv';
 import { knowledgeAsset } from '../knowledge_assets.js';
@@ -14,8 +15,6 @@ function freeze<T>(value: T): T {
 }
 export const SYNC_PROTOCOL = freeze(knowledgeAsset('protocol.json')) as {
   limits: {
-    objectBytes: number;
-    chunkBytes: number;
     batchObjects: number;
     pageItems: number;
     sessionSeconds: number;
@@ -31,26 +30,84 @@ export const SYNC_PROTOCOL = freeze(knowledgeAsset('protocol.json')) as {
   schemas: string[];
 };
 export const SYNC_LIMITS = Object.freeze(SYNC_PROTOCOL.limits);
+export const V8_MAX_STRING_LENGTH = bufferConstants.MAX_STRING_LENGTH;
+export const V8_MAX_UTF8_BYTES = V8_MAX_STRING_LENGTH * 3;
+export const V8_MAX_BASE64_BYTES = Math.floor(V8_MAX_STRING_LENGTH / 4) * 3;
+export const NODE_MAX_BUFFER_LENGTH = bufferConstants.MAX_LENGTH;
+export function isV8StringBoundaryError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === 'ERR_STRING_TOO_LONG') return true;
+  if (!(error instanceof RangeError)) return false;
+  return /string|length|cannot create|too long/i.test(error.message);
+}
+export function isNodeBufferBoundaryError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  return (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE';
+}
+export function nodeBufferBoundaryError(
+  what: string,
+  actualBytes?: number,
+): RangeError {
+  const actual = actualBytes === undefined ? '' : `, got ${actualBytes} bytes`;
+  return new RangeError(
+    `${what} exceeds Node.js Buffer limit (ERR_BUFFER_TOO_LARGE, ${NODE_MAX_BUFFER_LENGTH} bytes${actual})`,
+  );
+}
+export function v8BoundaryError(
+  what: string,
+  actualBytes?: number,
+  encoding: 'utf8' | 'base64' = 'utf8',
+): RangeError {
+  const actual = actualBytes === undefined ? '' : `, got ${actualBytes} bytes`;
+  return encoding === 'base64'
+    ? new RangeError(
+        `${what} exceeds V8 string limit (${V8_MAX_STRING_LENGTH} chars / ${V8_MAX_BASE64_BYTES} raw base64 bytes${actual})`,
+      )
+    : new RangeError(
+        `${what} exceeds V8 string limit (${V8_MAX_STRING_LENGTH} UTF-16 chars / up to ${V8_MAX_UTF8_BYTES} UTF-8 bytes${actual})`,
+      );
+}
 export const isObjectId = (value: string): boolean =>
   /^[0-9a-f]{64}$/.test(value);
-const sortedUnique = (values: string[]): boolean =>
+export const sortedUnique = (values: string[]): boolean =>
   values.every((value, i) => i === 0 || values[i - 1]! < value);
 const unique = (values: string[]): boolean =>
   new Set(values).size === values.length;
-function requireRule(condition: boolean, rule: string): asserts condition {
+export function requireRule(
+  condition: boolean,
+  rule: string,
+): asserts condition {
   if (!condition) throw new TypeError(`invalid personal sync: ${rule}`);
 }
 export function decodeBase64(value: string): Buffer {
-  requireRule(
-    value.length <= 12 * 1024 * 1024 &&
-      /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
-        value,
-      ),
-    'base64',
-  );
-  const bytes = Buffer.from(value, 'base64');
-  requireRule(bytes.toString('base64') === value, 'base64 padding');
-  return bytes;
+  requireRule(value.length % 4 === 0, 'base64');
+  const pad = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  const bodyEnd = value.length - pad;
+  for (let i = 0; i < bodyEnd; i++) {
+    const c = value.charCodeAt(i);
+    requireRule(
+      (c >= 65 && c <= 90) ||
+        (c >= 97 && c <= 122) ||
+        (c >= 48 && c <= 57) ||
+        c === 43 ||
+        c === 47,
+      'base64',
+    );
+  }
+  try {
+    const bytes = Buffer.from(value, 'base64');
+    requireRule(bytes.toString('base64') === value, 'base64 padding');
+    return bytes;
+  } catch (error) {
+    if (isV8StringBoundaryError(error))
+      throw v8BoundaryError(
+        'base64 object',
+        Math.floor(value.length / 4) * 3,
+        'base64',
+      );
+    throw error;
+  }
 }
 // The documents name formats this validator has no check for (`uri`); it leaves them unchecked and says nothing.
 const ajv = new Ajv2020({
@@ -186,34 +243,7 @@ function objectRules(object: SyncObject): void {
     requireRule(sortedUnique(body.parents), 'ordered unique parents');
   switch (object.kind) {
     case 'bytes':
-      requireRule(
-        decodeBase64(object.body.bytes_base64).length <= SYNC_LIMITS.chunkBytes,
-        'byte chunk limit',
-      );
-      break;
-    case 'source_revision':
-      requireRule(
-        object.body.name === null || wellFormedText(object.body.name),
-        'source name Unicode',
-      );
-      break;
-    case 'entry_revision':
-      requireRule(
-        object.body.grounds.every(
-          (ground) => !('source' in ground) || wellFormedText(ground.selector),
-        ),
-        'selector Unicode',
-      );
-      break;
-    case 'directory_revision':
-      requireRule(wellFormedText(object.body.name), 'directory Unicode');
-      break;
-    case 'memory_revision':
-      requireRule(
-        wellFormedText(object.body.title) &&
-          wellFormedText(object.body.markdown),
-        'memory Unicode',
-      );
+      decodeBase64(object.body.bytes_base64);
       break;
     case 'inventory_page':
       requireRule(
@@ -259,8 +289,8 @@ export function validateSync(
   let validate = validators.get(key);
   let schema = schemas.get(key);
   if (!schema) {
-    schema = knowledgeAsset(file) as AnySchema;
-    if (answer) schema = openObjects(schema) as AnySchema;
+    const raw = knowledgeAsset(file) as AnySchema;
+    schema = answer ? (openObjects(raw) as AnySchema) : raw;
     schemas.set(key, schema);
   }
   if (!validate) {

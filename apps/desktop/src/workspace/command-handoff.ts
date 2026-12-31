@@ -46,12 +46,7 @@ function object(
 }
 function identity(value: unknown, label: string): string {
   // Provider call IDs are opaque: trimming could bind another call's identity.
-  if (
-    typeof value !== 'string' ||
-    !value.length ||
-    value.length > 500 ||
-    value.includes('\0')
-  )
+  if (typeof value !== 'string' || !value.length || value.includes('\0'))
     throw Error(`invalid ${label}`);
   return value;
 }

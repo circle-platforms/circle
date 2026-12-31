@@ -16,8 +16,9 @@ name: release
 # before the tag: the version agrees with the tag, each package is built and smoke-tested, each
 # desktop package is launched and, on macOS and Linux, updates itself, and the MSI installs and
 # is removed. The release exists as a draft from the start; publish puts every package that
-# passed in it and publishes it once all of its files are there. A target that failed leaves the
-# draft unpublished, and re-running the failed jobs finishes it.
+# passed in it and publishes it once all required macOS and Linux files are there.
+# Windows packages are attached when present, and any missing Windows packages are
+# noted in the release notes.
 # A manual run never publishes. With rehearse it goes through a tag's steps without a tag: it
 # fills a draft named rehearsal-<run> and deletes it at the end.
 # Steps to cut a release: docs/development/releasing.md.
@@ -236,6 +237,9 @@ jobs:
         run: npm --prefix apps/desktop run test:runtime
         # Bound leaked native handles without forcing tests to report success.
         timeout-minutes: 20
+      - if: env.VERIFY_ONLY != 'true' && env.WORKBENCH_ON_MAIN != 'true'
+        run: npm --prefix apps/desktop test
+        timeout-minutes: 10
       - run: npm --prefix apps/desktop run package
         timeout-minutes: 20
       # Built and installed before the packaged folder is started, so both hold exactly what
@@ -446,8 +450,9 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   # Every package that passed goes into the draft, even when another target failed; the
-  # release is published only once all 23 files are in it and match what was built.
-  # Re-running the failed jobs of the run builds what is missing and comes back here.
+  # release is published once all required macOS and Linux files are in it and match what
+  # was built. Windows packages are attached when present, and missing ones are noted in
+  # the release notes.
   publish:
     needs: [draft, build, desktop]
     if: always() && needs.draft.result == 'success'
@@ -477,44 +482,111 @@ jobs:
             sha256sum --check circle-*.sha256
             gh release upload "$TAG" circle-* --clobber
           fi
-      - name: Every package is in the draft
+      - name: Required macOS and Linux packages are in the draft
         shell: bash
         run: |
-          expected=()
+          required=()
           for target in linux-x64 linux-arm64 darwin-x64 darwin-arm64; do
-            expected+=("circle-$VERSION-$target.tar.gz")
+            required+=("circle-$VERSION-$target.tar.gz")
           done
+          for asset in darwin-arm64.dmg darwin-x64.dmg linux-x64.tar.gz; do
+            required+=("circle-desktop-$VERSION-$asset")
+          done
+          optional_windows=()
           for target in windows-x64 windows-arm64; do
-            expected+=("circle-$VERSION-$target.zip")
+            optional_windows+=("circle-$VERSION-$target.zip")
           done
-          for asset in darwin-arm64.dmg darwin-x64.dmg windows-x64.msi linux-x64.tar.gz; do
-            expected+=("circle-desktop-$VERSION-$asset")
-          done
+          optional_windows+=("circle-desktop-$VERSION-windows-x64.msi")
           gh release view "$TAG" --json assets --jq '.assets[].name' > drafted.txt
           missing=()
-          for name in "${expected[@]}"; do
+          for name in "${required[@]}"; do
             for file in "$name" "$name.sha256"; do
               grep -qxF "$file" drafted.txt || missing+=("$file")
             done
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::the draft $TAG lacks ${missing[*]}; re-run the failed jobs of this run to build them"
+            echo "::error::the draft $TAG lacks required macOS/Linux files: ${missing[*]}; re-run the failed jobs of this run to build them"
             exit 1
           fi
-          # The checksums below are made from the packages themselves, so this run must have them
-          # all; artifacts are kept for a week
-          for name in "${expected[@]}"; do
-            if ! [ -s "dist-release/$name" ]; then
-              echo "::error::$name is in the draft but not in this run's artifacts; push the tag's run again"
+          # The checksums below are made from the packages themselves, so this run must have
+          # every required file; artifacts are kept for a week.
+          allowed=("${required[@]}")
+          : > missing-windows.txt
+          for name in "${optional_windows[@]}"; do
+            has_asset=0
+            has_sum=0
+            grep -qxF "$name" drafted.txt && has_asset=1
+            grep -qxF "$name.sha256" drafted.txt && has_sum=1
+            if [ "$has_asset" -eq 1 ] || [ "$has_sum" -eq 1 ]; then
+              if [ "$has_asset" -ne 1 ] || [ "$has_sum" -ne 1 ]; then
+                echo "::error::the draft $TAG has an incomplete Windows package pair for $name"
+                exit 1
+              fi
+              allowed+=("$name")
+            else
+              echo "$name" >> missing-windows.txt
+            fi
+          done
+          for name in "${allowed[@]}"; do
+            if ! [ -s "dist-release/$name" ] || ! [ -s "dist-release/$name.sha256" ]; then
+              echo "::error::$name (or its .sha256) is in the draft but missing from this run's artifacts; push the tag's run again"
               exit 1
             fi
           done
-          test "$(ls dist-release | wc -l)" -eq 20
+          for actual in dist-release/*; do
+            base="$(basename "$actual")"
+            ok=0
+            for name in "${allowed[@]}"; do
+              if [ "$base" = "$name" ] || [ "$base" = "$name.sha256" ]; then
+                ok=1
+                break
+              fi
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "::error::unexpected file in dist-release: $base"
+              exit 1
+            fi
+          done
+      - name: Note missing Windows packages in release notes
+        shell: bash
+        run: |
+          gh release view "$TAG" --json body --jq '.body // ""' > notes.md
+          has_section=0
+          if grep -qE '^### Missing Windows packages[[:space:]]*$' notes.md; then
+            has_section=1
+          fi
+          if [ ! -s missing-windows.txt ] && [ "$has_section" -eq 0 ]; then
+            exit 0
+          fi
+          awk '
+            /^### Missing Windows packages[[:space:]]*$/ { skip=1; next }
+            skip && /^### / { skip=0 }
+            skip { next }
+            /^[[:space:]]*$/ { pending=pending $0 "\n"; next }
+            { printf "%s%s\n", pending, $0; pending="" }
+          ' notes.md > updated-notes.md
+          if [ -s missing-windows.txt ]; then
+            {
+              if [ -s updated-notes.md ]; then echo; fi
+              echo "### Missing Windows packages"
+              echo
+              echo "The following Windows packages were not produced for this release:"
+              while IFS= read -r name; do
+                echo "- \`$name\`"
+              done < missing-windows.txt
+            } >> updated-notes.md
+          fi
+          if ! cmp -s notes.md updated-notes.md; then
+            gh release edit "$TAG" --notes-file updated-notes.md
+          fi
       - name: Checksums and installers
+        shell: bash
         run: |
           cp install.sh install.ps1 dist-release/
           cd dist-release
-          sha256sum circle-*.tar.gz circle-*.zip circle-*.dmg circle-*.msi install.sh install.ps1 > SHA256SUMS
+          shopt -s nullglob
+          files=(circle-*.tar.gz circle-*.zip circle-*.dmg circle-*.msi install.sh install.ps1)
+          sha256sum "${files[@]}" > SHA256SUMS
           gh release upload "$TAG" SHA256SUMS install.sh install.ps1 --clobber
       - name: The draft holds exactly what was built
         run: |

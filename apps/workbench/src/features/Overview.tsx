@@ -61,6 +61,7 @@ import {
 } from '../model/overview';
 import { endedToolCalls, useGitChanges } from '../model/git-changes';
 import { failedRunLog, usePullRequests } from '../model/pull-requests';
+import { pricedPerCall } from '../../../../src/protocols';
 import { currentSession } from '../model/state';
 import type { Job, PanelId, SessionMemoryDocument, Todo } from '../model/types';
 import { workspaceLabel } from '../model/workspace-label';
@@ -598,7 +599,9 @@ export function Overview({
       {goal && showsGoal(goal) && (
         <Card
           id="goal"
-          title={goal.goal || left ? t('goal') : t('loops')}
+          title={
+            goal.goal || goal.goalUnreadable || left ? t('goal') : t('loops')
+          }
           open={open.goal}
           onToggle={() => toggle('goal')}
           summary={<GoalSummary {...goal} />}
@@ -647,7 +650,7 @@ export function Overview({
         <dl className={`${OVERVIEW_PARTS.facts} overview-facts`}>
           <dt>{t('tokens')}</dt>
           <dd>{usage.fill}</dd>
-          {usage.cost && (
+          {pricedPerCall(snapshot.settings.protocol) && usage.cost && (
             <>
               <dt>{t('cost')}</dt>
               <dd title={t('estimated from the model’s published prices')}>

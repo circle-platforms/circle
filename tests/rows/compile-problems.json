@@ -1,0 +1,588 @@
+[
+  {
+    "module": "src/whats_new_state.ts",
+    "export": "pendingWhatsNew",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "pendingWhatsNewCredsOnly"
+      }
+    ],
+    "output": {
+      "notice": null,
+      "seenMatchesVersion": true
+    },
+    "cell": "startup | credentials-only-home | first-run-marks-seen",
+    "why": "A home containing only credentials.json was misread as an existing upgrade and showed what's-new notes instead of marking the current version seen."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workflowContinueAcrossRuns"
+      }
+    ],
+    "output": {
+      "statuses": ["done", "done"],
+      "requestCount": 2,
+      "hasFirstPrompt": true,
+      "hasFirstAnswer": true,
+      "hasSecondPrompt": true
+    },
+    "cell": "workflow | continue-across-runs | resumes-subagent-history",
+    "why": "workflow agent({ continue }) failed to resume the conversation-scoped subagent history across two separate workflow runs."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workflowContinueParallel"
+      }
+    ],
+    "output": {
+      "status": "done",
+      "result": ["PAR_FIRST_ANS", "PAR_SECOND_ANS"],
+      "requestCount": 2,
+      "secondHasFirstAnswer": true
+    },
+    "cell": "workflow | parallel-continue-same-key | serializes-without-fork",
+    "why": "Concurrent parallel agent({ continue }) calls sharing one key forked or returned null instead of serializing onto the resumed subagent session."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime.withContinueLock",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workflowContinueLockAbort"
+      }
+    ],
+    "output": {
+      "waiter2Error": "w2 aborted",
+      "waiter3StartedWhileWaiter1Held": false,
+      "waiter3Result": "w3",
+      "maxInFlight": 1
+    },
+    "cell": "workflow | continue-lock-tail-abort | keeps-mutex-until-holder-exits",
+    "why": "Aborting a queued tail waiter in withContinueLock released the mutex early while waiter 1 was still running."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "gatewayRequestEffort"
+      }
+    ],
+    "output": {
+      "firstEffort": "high",
+      "secondEffort": null,
+      "downgradeNote": "rejected by the endpoint (400)",
+      "requestCount": 3,
+      "droppedAfter400": true
+    },
+    "cell": "model | reasoning-effort-downgrade | records-effort-only-when-sent",
+    "why": "Assistant response recorded request_effort even after the endpoint rejected reasoning_effort and the parameter was no longer sent."
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "pasteClosesWorkflowAndJobPages",
+        "text": "show clock"
+      }
+    ],
+    "output": {
+      "workflowPageOpen": false,
+      "jobDetailOpen": false,
+      "draft": "show clock"
+    },
+    "cell": "tui | paste-over-detail-page | closes-pages-and-fills-composer",
+    "why": "Pasting while workflowPage or jobDetail was open kept the overlay open so Enter was captured by the page instead of the composer."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "modelStudioKimiEnableThinking"
+      }
+    ],
+    "output": {
+      "kimi26Default": true,
+      "kimi25EffortOff": false,
+      "kimi26EmptyDefaultThinking": true
+    },
+    "cell": "model | model-studio-kimi | enable-thinking-default-on",
+    "why": "Model Studio kimi-k2.5/kimi-k2.6 omitted or disabled enable_thinking when default_thinking was empty instead of enabling thinking unless request.effort === ''."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "workflowExecuteTimeout",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workflowExecuteTimeout"
+      }
+    ],
+    "output": {
+      "status": "done",
+      "timedOut": true,
+      "nonZeroCode": true
+    },
+    "cell": "workflow | execute-timeout | sets-structured-timed-out",
+    "why": "workflow execute(..., { timeout }) did not return structured timedOut: true with a non-zero exit code when terminated by timeout."
+  },
+  {
+    "module": "src/tui/workflow_page.ts",
+    "export": "workflowPage",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workflowPageRunningCommand"
+      }
+    ],
+    "output": [
+      {
+        "theme": "dark",
+        "readsOnPhases": 0,
+        "readsAfterDetail": 1,
+        "phasesHasPreview": true,
+        "order": [0],
+        "stoppable": true,
+        "bandHidesZeroTokens": true,
+        "hasInvocation": true,
+        "hasPidTimeoutBytes": true,
+        "hasOutputTail": true
+      },
+      {
+        "theme": "light",
+        "readsOnPhases": 0,
+        "readsAfterDetail": 1,
+        "phasesHasPreview": true,
+        "order": [0],
+        "stoppable": true,
+        "bandHidesZeroTokens": true,
+        "hasInvocation": true,
+        "hasPidTimeoutBytes": true,
+        "hasOutputTail": true
+      }
+    ],
+    "cell": "tui | running-workflow-command | renders-invocation-pid-timeout-bytes-tail",
+    "why": "Running workflow commands lacked live invocation, PID, timeout, byte count, and output tail on the workflow detail page."
+  },
+  {
+    "module": "apps/desktop/src/desktop-error.ts",
+    "export": "encodeDesktopErrorEnvelope",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "desktopErrorEnvelopeAndAction"
+      }
+    ],
+    "output": {
+      "cases": [
+        {
+          "number": 1001,
+          "level": "error",
+          "headline": "错误 1001 运行时命令超时，请先确认实际执行状态",
+          "detail": "runtime command timed out; execution state must be checked · prompt (120s)"
+        },
+        {
+          "number": 1002,
+          "level": "error",
+          "headline": "错误 1002 运行时已断开连接",
+          "detail": "runtime disconnected"
+        },
+        {
+          "number": 2001,
+          "level": "error",
+          "headline": "错误 2001 文件在读取期间已变化，请重新选择或刷新",
+          "detail": "file identity changed"
+        }
+      ],
+      "nestedCause": {
+        "errorNumber": 1001,
+        "errorLevel": "error"
+      },
+      "plainUnnumbered": {
+        "headline": "file identity changed",
+        "number": null
+      }
+    },
+    "cell": "desktop | ipc-error-envelope | preserves-code-zh-headline-detail",
+    "why": "DesktopError metadata was dropped across structuredClone IPC envelopes, SessionActionError wrapping, and Error.cause chains."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-client.ts",
+    "export": "workspaceCall",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "workspaceCallPlainIpcError"
+      }
+    ],
+    "output": {
+      "isError": true,
+      "notObjectString": true,
+      "message": "错误 1001 运行时命令超时，请先确认实际执行状态",
+      "errorNumber": 1001,
+      "detail": "runtime command timed out; execution state must be checked · workspace-service git.changes (120s)"
+    },
+    "cell": "desktop | workspace-call-ipc-rejection | converts-plain-error-to-error-instance",
+    "why": "workspaceCall rejected with a plain IPC object that formatted as [object Object] instead of an Error with zh-CN headline, errorNumber, and detail."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "Updater.download",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "updaterChecksum4001"
+      }
+    ],
+    "output": {
+      "checkedPhase": "available",
+      "phase": "failed",
+      "errorNumber": 4001,
+      "errorLevel": "error",
+      "hasChecksumText": true,
+      "zhInline": "错误 4001 安装包摘要不一致，已取消更新（circle-desktop-9.9.9-windows-x64.msi does not match its checksum）"
+    },
+    "cell": "desktop | updater-bad-checksum | failed-4001-with-detail",
+    "why": "Updater.download checksum mismatch did not surface errorNumber 4001 and errorLevel 'error' on UpdateState."
+  },
+  {
+    "module": "apps/workbench/src/model/reasons.ts",
+    "export": "requestReason",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "requestReasonZhCn"
+      }
+    ],
+    "output": {
+      "device": "在设备上打开终端会话",
+      "workflow": "启动工作流：case-compile",
+      "criticalPath": "删除关键路径：/etc/hosts"
+    },
+    "cell": "desktop | approval-reasons-zh-cn | translates-device-workflow-critical-path",
+    "why": "Device terminal, workflow launch, and critical-path delete approval reasons remained untranslated in zh-CN."
+  },
+  {
+    "module": "src/ink/parse_keypress.ts",
+    "export": "InputParser.feed",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "kittyCsiUKeypress",
+        "sequences": [
+          "\u001b[99;5u",
+          "\u001b[117;5u",
+          "\u001b[13;1:1u",
+          "\u001b[99;5:3u",
+          "\u001b[57441;2u",
+          "\u001b[57442;5u",
+          "\u001b[57443;3u",
+          "\u001b[57444;9u",
+          "\u001b[57358;65u",
+          "\u001b[55296;1u",
+          "\u001b[133;1u",
+          "\u001b[983040;1u",
+          "\u001b[99;257u",
+          "\u001b[13;9u",
+          "\u001b[99;9u",
+          "\u001b[127;9u",
+          "\u001b[27;9u",
+          "\u001b[99;69u",
+          "\u001b[13;129u",
+          "\u001b[99:67;2u",
+          "\u001b[97;2u",
+          "\u001b[49:33;2u",
+          "\u001b[1081::113;5u"
+        ]
+      }
+    ],
+    "output": [
+      [
+        {
+          "type": "key",
+          "key": "ctrl+c",
+          "char": ""
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "ctrl+u",
+          "char": ""
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "enter",
+          "char": ""
+        }
+      ],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [],
+      [
+        {
+          "type": "key",
+          "key": "ctrl+c",
+          "char": ""
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "enter",
+          "char": ""
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "C",
+          "char": "C"
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "A",
+          "char": "A"
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "!",
+          "char": "!"
+        }
+      ],
+      [
+        {
+          "type": "key",
+          "key": "ctrl+q",
+          "char": ""
+        }
+      ]
+    ],
+    "cell": "ink | kitty-csi-u | filters-invalid-and-decodes-chords",
+    "why": "InputParser mis-handled Kitty CSI-u PUA modifiers, lone surrogates, C1/supplementary PUA, modifier overflow, Super chords, release events, lock bits, shifted keys, and base-layout keys."
+  },
+  {
+    "module": "src/extensions.ts",
+    "export": "ExtensionHost.disableBundled",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "extensionDisableWaitsTeardown"
+      }
+    ],
+    "output": {
+      "pendingBeforeRelease": {
+        "teardownStarted": true,
+        "teardownFinished": false,
+        "firstDone": false,
+        "secondDone": false
+      },
+      "afterRelease": {
+        "teardownFinished": true,
+        "firstDone": true,
+        "secondDone": true,
+        "enabled": false
+      }
+    },
+    "cell": "extensions | concurrent-disable | second-waits-for-teardown",
+    "why": "A second disableBundled call while the first teardown was still pending returned early before teardown finished."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "readRunRecord",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "readRunRecordWaitFalse"
+      }
+    ],
+    "output": {
+      "record": null,
+      "attempts": 1,
+      "immediate": true
+    },
+    "cell": "workflow | read-run-record-busy | non-blocking-returns-undefined",
+    "why": "readRunRecord(folder, false) must return undefined immediately on a busy/locked run.json without blocking in retries."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "opencodeMinimaxM3Adaptive"
+      }
+    ],
+    "output": {
+      "inputLimit": 900000,
+      "thinking": {
+        "type": "adaptive"
+      },
+      "maxTokens": 16384
+    },
+    "cell": "model | opencode-minimax-m3 | adaptive-thinking-and-catalog-max-tokens",
+    "why": "MiniMax M3 on Messages API must send adaptive thinking and respect the catalog input/output limits."
+  },
+  {
+    "module": "src/tui/automation_line.ts",
+    "export": "automationStatus",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "automationStatusActivePaused"
+      }
+    ],
+    "output": {
+      "activeStatus": "◎ goal active · 2m 14s",
+      "activeWords": "goal: Move the parser to the new API · esc pauses",
+      "pausedStatus": "◎ goal paused · 2m 14s",
+      "pausedWords": "goal: Move the parser to the new API · /goal resume",
+      "budgetWords": "goal: Move the parser to the new API · /goal edit --budget N"
+    },
+    "cell": "tui | goal-status-line | shows-state-elapsed-objective-hint",
+    "why": "Active and paused goals need a persistent status line displaying state, elapsed time, objective, and next hint."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "checkpointStorePre1290Refusal"
+      }
+    ],
+    "output": {
+      "hasUpgradeGuidance": true,
+      "bytesUntouched": true
+    },
+    "cell": "storage | pre-1.29.0-user-version-4 | refuses-with-windows-guidance-intact",
+    "why": "Opening a pre-1.29.0 SQLite DB (user_version=4) must refuse with Windows uninstall-first guidance and leave DB bytes unchanged."
+  },
+  {
+    "module": "src/auto_memory.ts",
+    "export": "memoryFileText",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "rawOutputScanRemovedMemoryRaw"
+      }
+    ],
+    "output": {
+      "scanExists": false,
+      "keepsPassword": true,
+      "keepsToken": true,
+      "hasModifiedStamp": true
+    },
+    "cell": "raw-output | scan-removed | accepts-credential-text-without-rejection",
+    "why": "Credential scan module scan.ts was removed and memoryFileText accepts credential-like lab text verbatim."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "rawOutputHostSkillPackPrecheck"
+      }
+    ],
+    "output": {
+      "hostRaw": true,
+      "hostUnmasked": true,
+      "skillRaw": true,
+      "skillUnmasked": true,
+      "packToolRawHostOutput": true,
+      "precheckRaw": true,
+      "precheckUnmasked": true
+    },
+    "cell": "raw-output | raw-tool-and-precheck-outputs | delivers-verbatim-without-masking",
+    "why": "execute, skill_run, typed packTool (rawHostOutput: true), and runEnvPrecheck must deliver secret-like strings verbatim without %NAME% masking."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "jobsFifoTimeoutCloseRace"
+      }
+    ],
+    "output": {
+      "rejectsZero": true,
+      "rejectsNegative": true,
+      "acceptedOver86400": true,
+      "endedCount": 3,
+      "fifoOrder": ["1", "2", "3"],
+      "queuedRejectedOnClose": true,
+      "orphanSpawned": false
+    },
+    "cell": "jobs | fifo-timeout-close-race | validates-queues-and-prevents-orphans",
+    "why": "JobRegistry rejected timeouts over 86400s, accepted invalid maxRunning < 1, failed to queue FIFO cleanly, or spawned orphan processes when close() raced acquireSlot()."
+  },
+  {
+    "module": "src/compaction_restore.ts",
+    "export": "skillsWithin",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "compactionRestoreSkillsWithin",
+        "count": 6,
+        "chars": 24000
+      }
+    ],
+    "output": {
+      "count": 6,
+      "allUncut": true,
+      "allOverChars": true
+    },
+    "cell": "compaction | skills-within | keeps-6x24k-loaded-skills-uncut",
+    "why": "skillsWithin silently truncated or dropped loaded skills above 5k/25k limits instead of preserving all 6x24k skills whole."
+  },
+  {
+    "module": "apps/desktop/src/workspace/pulls.ts",
+    "export": "PullRequestReader.gh",
+    "adapter": "compile-problems",
+    "input": [
+      {
+        "case": "pullsRangeErrorRejects"
+      }
+    ],
+    "output": {
+      "isRangeError": true,
+      "hasLengthMessage": true
+    },
+    "cell": "desktop | pulls-buffer-concat-range-error | rejects-promise-cleanly",
+    "why": "A synchronous RangeError thrown by Buffer.concat inside the child close handler caused an uncaught crash instead of rejecting the Promise."
+  }
+]

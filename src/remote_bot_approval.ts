@@ -4,21 +4,13 @@
 // and a device's address are the member's own words or the model's and stay as written in every language; only the words around them
 // are the host's.
 
-/** The most secrets a card names; one that takes more says how many are left out. */
-export const SECRETS_NAMED_ON_CARD = 8;
-
 /**
  * What a card says of a call that puts saved secrets in: which, by name, and that it asks every time. The call it is made from has
  * the names where the values would go: a value is never in it.
  */
 export function secretsSentence(names: readonly string[] | undefined): string {
   if (!names?.length) return '';
-  const shown = names.slice(0, SECRETS_NAMED_ON_CARD).join(', ');
-  const more =
-    names.length > SECRETS_NAMED_ON_CARD
-      ? ` and ${names.length - SECRETS_NAMED_ON_CARD} more`
-      : '';
-  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${shown}${more} in, and asks every time`;
+  return `; puts your saved ${names.length > 1 ? 'secrets' : 'secret'} ${names.join(', ')} in, and asks every time`;
 }
 
 /** The question whether the bot may trust the host key of a device it has not met before it logs in. */
@@ -29,12 +21,6 @@ export function hostKeySummary(
 ): string {
   return `trust the ${keyType ? keyType + ' ' : ''}host key ${fingerprint} of ${host}`;
 }
-
-/**
- * The most of an entry's own words a question carries. An entry whose definition is longer is not asked about (`mcpEntryTooLong`):
- * he cannot agree to what he is not shown, and a cut would hide the end of a long command or its last header.
- */
-export const MCP_DETAILS_MAX = 1500;
 
 /** The fields of an entry that say what it would run or reach, which the question words itself; every other field is listed after them. */
 const MCP_SHOWN_FIELDS = new Set([
@@ -95,11 +81,11 @@ function mcpEntryDetails(config: Readonly<Record<string, unknown>>): {
   return { verb: runs ? 'run' : reaches ? 'reach' : 'use', details };
 }
 
-/** Whether the question about this entry would have to leave part of its definition out, so that he cannot be asked about it. */
+/** Always false: the full MCP entry definition is shown in the approval question without truncation. */
 export function mcpEntryTooLong(
-  config: Readonly<Record<string, unknown>>,
+  _config: Readonly<Record<string, unknown>>,
 ): boolean {
-  return mcpEntryDetails(config).details.length > MCP_DETAILS_MAX;
+  return false;
 }
 
 /**

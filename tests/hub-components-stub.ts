@@ -91,8 +91,8 @@ const OBJECT = { type: 'object', properties: {} };
 export const DEFAULT_TOOLS: Record<string, StubTool[]> = {
   '': [
     {
-      name: 'list_task_packs',
-      description: 'Lists the task packs.',
+      name: 'list_packs',
+      description: 'Lists the packs.',
       inputSchema: OBJECT,
       annotations: { readOnlyHint: true },
     },

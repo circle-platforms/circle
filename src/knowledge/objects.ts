@@ -16,7 +16,14 @@ import { constants } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { decodeSyncObject } from './canonical.js';
-import { isObjectId, SYNC_LIMITS } from './protocol.js';
+import {
+  isNodeBufferBoundaryError,
+  isObjectId,
+  isV8StringBoundaryError,
+  nodeBufferBoundaryError,
+  V8_MAX_UTF8_BYTES,
+  v8BoundaryError,
+} from './protocol.js';
 import type { SyncObject } from './types.js';
 import { sleepSync } from '../session_lock.js';
 
@@ -67,15 +74,27 @@ export class ObjectFiles {
   readBytes(id: string): Buffer {
     const path = this.path(id),
       stat = lstatSync(path);
-    if (
-      !stat.isFile() ||
-      stat.isSymbolicLink() ||
-      stat.size > SYNC_LIMITS.objectBytes
-    )
+    if (!stat.isFile() || stat.isSymbolicLink())
       throw Error('invalid knowledge object file');
+    if (stat.size > V8_MAX_UTF8_BYTES)
+      throw v8BoundaryError('knowledge object file', stat.size, 'utf8');
     const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
-      const bytes = readFileSync(fd);
+      let bytes: Buffer;
+      try {
+        bytes = readFileSync(fd);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code;
+        if (code === 'ERR_FS_FILE_TOO_LARGE')
+          throw new RangeError(
+            `knowledge object file exceeds Node.js file read limit (ERR_FS_FILE_TOO_LARGE, got ${stat.size} bytes)`,
+          );
+        if (isNodeBufferBoundaryError(error))
+          throw nodeBufferBoundaryError('knowledge object file', stat.size);
+        if (isV8StringBoundaryError(error))
+          throw v8BoundaryError('knowledge object file', stat.size, 'utf8');
+        throw error;
+      }
       decodeSyncObject(bytes, id);
       return bytes;
     } finally {

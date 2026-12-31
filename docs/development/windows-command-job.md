@@ -6,7 +6,7 @@ The implementation reuses root `koffi` 3.3.3. It creates an unnamed, non-inherit
 
 An actual root exit, a native empty Job, and original PTY/log closure are independent facts. Root exit is persisted before its acknowledgement. Natural completion requires the only remaining member to be the retained supervisor before requesting its exit. Stop first requests the actual root's exit, then terminates the retained Job to end remaining associated members. A missing root exit stays failed; wrapper exit and successful termination never synthesize a command result. Descendant coverage remains `unknown`: external brokers can launch processes outside the Job.
 
-`windows-command-job.test.ts` includes portable handle-boundary tests and a Windows-only native inherited-child test. `workspace-command-windows.test.ts` includes Windows-only original ConPTY input, actual port release, full original output, natural completion and preload isolation. The existing runtime test runner discovers both files automatically, including on the existing Windows CI job. Skips on macOS do not validate these native cases.
+`windows-command-job.test.ts` and `workspace-command-windows.test.ts` were removed when desktop unit tests migrated to `tests/rows/desktop-runtime.json`. `runtime-tests.mjs` no longer discovers those files; desktop replay rows run under `npm --prefix apps/desktop test` (`runtime-tests.mjs --rows`). Skips on macOS do not validate Windows-native cases.
 
 Still open, beyond the Windows native journey and the runtime tests on the Windows CI runner:
 

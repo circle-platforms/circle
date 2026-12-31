@@ -4,8 +4,6 @@ import {
   type CardResult,
   type DialogState,
 } from './dialog_card.js';
-// The longest value the entry takes, in characters.
-export const SECRET_MAX_CHARS = 512;
 /**
  * The masked entry of a secret. The value stays in memory and goes straight to the
  * request's answer file; it never reaches the conversation. `enter` sends it (an empty
@@ -59,8 +57,6 @@ export class SecretCard implements Card<string | null> {
     const text = raw.replace(/[\x00-\x1f\x7f-\x9f]/g, '');
     if (!text) return;
     this.empty = false;
-    this.value = Array.from(this.value + text)
-      .slice(0, SECRET_MAX_CHARS)
-      .join('');
+    this.value += text;
   }
 }

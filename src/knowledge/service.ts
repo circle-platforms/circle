@@ -6,9 +6,8 @@ import {
 } from './store.js';
 import { computeObjectDigest, encodeSyncObject, sha256 } from './canonical.js';
 import { validateGraph, itemKey } from './graph.js';
-import { decodeBase64, isObjectId, SYNC_LIMITS } from './protocol.js';
+import { isObjectId, SYNC_LIMITS } from './protocol.js';
 import { itemKind, type ItemObject, type SyncObject } from './types.js';
-import { requireClean } from './verification.js';
 import { shownPart } from '../secrets.js';
 
 export const SOURCE_CHUNK_BYTES = 262_144;
@@ -89,7 +88,6 @@ export class KnowledgeService {
       throw Error(
         'locked tasks require an explicit immutable address; search cannot supply task inputs',
       );
-    if (Buffer.byteLength(query) > 4096) throw Error('knowledge query limit');
     return this.withStore((store) => store.search(query, options));
   }
   read(
@@ -106,8 +104,7 @@ export class KnowledgeService {
       !Number.isInteger(offset) ||
       offset < 0 ||
       !Number.isInteger(limit) ||
-      limit < 1 ||
-      limit > 16000
+      limit < 1
     )
       throw Error('invalid knowledge read window');
     const access = this.access();
@@ -142,26 +139,12 @@ export class KnowledgeService {
     const expectedHead = input.expected_head;
     if (input.expected_head !== null && !isObjectId(input.expected_head))
       throw Error('expected_head is required');
-    if (
-      !Array.isArray(input.objects) ||
-      !input.objects.length ||
-      input.objects.length > SYNC_LIMITS.batchObjects
-    )
+    if (!Array.isArray(input.objects) || !input.objects.length)
       throw Error('knowledge change object limit');
-    let size = 0;
     const proposed = input.objects.map((input) => {
       const entry = normalized(input);
-      size += entry.bytes.length;
       return { id: entry.id, object: entry.object };
     });
-    if (size > SYNC_LIMITS.objectBytes)
-      throw Error('knowledge change byte limit');
-    for (const { object } of proposed)
-      requireClean(
-        object.kind === 'bytes'
-          ? decodeBase64(object.body.bytes_base64)
-          : Buffer.from(JSON.stringify(object)),
-      );
     return this.withStore((store) => {
       if (store.head !== input.expected_head)
         throw new KnowledgeVersionConflict(store.head);
@@ -225,46 +208,18 @@ export class KnowledgeService {
         snapshot,
         (id) => pending.get(id) ?? store.read(id),
       );
-      let count = 0,
-        total = 0;
       for (const item of graph.items) {
-        let memoryBytes: number | null = null;
         for (const id of item.heads) {
           const object = graph.objects.get(id)!;
           if (object.kind === 'source_revision' && pending.has(id)) {
-            const bytes = Buffer.concat(
-              object.body.chunks.map((id) => {
-                const chunk = graph.objects.get(id)!;
-                if (chunk.kind !== 'bytes')
-                  throw Error('source chunk unavailable');
-                return decodeBase64(chunk.body.bytes_base64);
-              }),
-            );
-            requireClean(bytes);
-          }
-          if (object.kind === 'memory_revision') {
-            const path = graph.paths.get(object.body.directory_id);
-            if (Buffer.byteLength(object.body.markdown) > 24000)
-              throw Error('memory document exceeds 24000 UTF-8 bytes');
-            if (
-              item.heads.length > 1 ||
-              path == null ||
-              object.body.state === 'enabled'
-            ) {
-              const bytes =
-                Buffer.byteLength(object.body.title + object.body.markdown) +
-                (path == null ? 8000 : Buffer.byteLength(path));
-              memoryBytes = Math.max(memoryBytes ?? 0, bytes);
+            for (const chunkId of object.body.chunks) {
+              const chunk = graph.objects.get(chunkId)!;
+              if (chunk.kind !== 'bytes')
+                throw Error('source chunk unavailable');
             }
           }
         }
-        if (memoryBytes !== null) {
-          count++;
-          total += memoryBytes;
-        }
       }
-      if (count > 20 || total > 48000)
-        throw Error('memory space exceeds 20 documents or 48000 UTF-8 bytes');
       const preview = {
         expected_head: input.expected_head,
         snapshot,
@@ -397,7 +352,7 @@ export class KnowledgeService {
       item_id: randomUUID(),
       parents: [],
       directory_id: directory!,
-      name: (args.name || args.label || 'capture.txt').slice(0, 300),
+      name: args.name || args.label || 'capture.txt',
       media_type: `text/plain; charset=utf-8; circle-origin=${args.originKind}`,
       raw_sha256: rawSha256,
       size,
