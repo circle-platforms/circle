@@ -104,7 +104,7 @@ try {
     await changed(second, 'the mode changes with nothing focused');
 
     // Esc stops the goal's work. An Esc that closes something does that alone, also while a turn
-    // runs, and while the goal waits for a background job there is nothing to stop
+    // runs, and while the goal waits for a background job Esc pauses it.
     await fixture('set', { objective: OBJECTIVE });
     const jobs = page.locator(`${wbModes} > [data-mode="jobs"]`).first();
     const pressed = (on) =>
@@ -164,7 +164,12 @@ try {
       await stopped(0, 'clearing a draft stops nothing');
       await page.evaluate(() => document.activeElement?.blur());
       await page.keyboard.press('Escape');
-      await stopped(0, 'there is no turn to stop');
+      await until(
+        async () => (await fixture('goal'))?.status === 'paused',
+        'Esc pauses the waiting goal',
+      );
+      await stopped(0, 'pausing a waiting goal sends no abort');
+      await fixture('set', { objective: OBJECTIVE });
       await page.setViewportSize(NARROW);
       await toggleOverview.click();
       await card.waitFor();

@@ -458,7 +458,10 @@ async function verify(language) {
       // The loop that was started before is said beside the goal
       await place
         .getByText(
-          words(/^1 loop · next \d\d:\d\d$/, /^1 个循环 · 下次 \d\d:\d\d$/),
+          words(
+            /^loop active · next \d\d:\d\d$/,
+            /^循环执行中 · 下次 \d\d:\d\d$/,
+          ),
         )
         .waitFor();
       await page.screenshot({

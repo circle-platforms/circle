@@ -112,6 +112,10 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       # The pinned Node.js runtime archive, kept between runs: build-release
       # reuses an entry while its digest matches, so a run does not download
       # the same archive once per target and an unreachable nodejs.org cannot
@@ -121,6 +125,12 @@ jobs:
           path: .tmp/node-runtime-cache
           key: node-runtime-${{ hashFiles('scripts/node-runtime.json') }}
       - run: npm ci
+      - if: env.VERIFY_ONLY != 'true' && matrix.check
+        run: npm --prefix apps/workbench ci
+      - if: env.VERIFY_ONLY != 'true' && matrix.check
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm --prefix apps/desktop ci
       - name: Tag, version files and changelog agree
         if: env.VERIFY_ONLY == 'true'
         shell: bash

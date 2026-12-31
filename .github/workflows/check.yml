@@ -57,10 +57,22 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       # npm ci and the suite have limits of their own, below the job's: a step that stalls fails,
       # and the job still ends with its log and keeps the test output (#348)
       - run: npm ci
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        timeout-minutes: 10
+      - run: npm --prefix apps/workbench ci
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        timeout-minutes: 10
+      - run: npm --prefix apps/desktop ci
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         timeout-minutes: 10
       # Before the suite, so that a misformatted file fails a pull request early (#670), and in this
       # job, which a merge requires. Neither depends on the system
@@ -133,7 +145,17 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       - run: npm ci
+        timeout-minutes: 10
+      - run: npm --prefix apps/workbench ci
+        timeout-minutes: 10
+      - run: npm --prefix apps/desktop ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         timeout-minutes: 10
       - run: npm run typecheck
       - timeout-minutes: 15

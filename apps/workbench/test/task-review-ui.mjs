@@ -247,7 +247,7 @@ try {
     // The files link shows what the task changed, in the changes mode.
     const { page, errors } = await open(browser, 'light', 'zh-CN');
     const card = page.locator('.task-review-card');
-    assert.match(await card.innerText(), /需核对/);
+    assert.match(await card.innerText(), /需审核/);
     assert.match(await card.innerText(), /第 1 次执行/);
     await card.getByRole('button', { name: '改了 2 个文件' }).click();
     await page.locator('[data-drawer-mode="changes"]').waitFor();

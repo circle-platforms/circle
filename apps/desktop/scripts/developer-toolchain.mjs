@@ -315,8 +315,9 @@ export async function prepareDeveloperTools(
           'powershell.exe',
           [
             '-NoProfile',
+            '-NonInteractive',
             '-Command',
-            'Expand-Archive -LiteralPath $env:CIRCLE_TOOL_ARCHIVE -DestinationPath $env:CIRCLE_TOOL_EXTRACT',
+            '$ErrorActionPreference="Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:CIRCLE_TOOL_ARCHIVE, $env:CIRCLE_TOOL_EXTRACT)',
           ],
           {
             env: {

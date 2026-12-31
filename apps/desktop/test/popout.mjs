@@ -643,10 +643,11 @@ try {
     'a window of its own has no full view',
   );
   const title = (await titles()).find((one) => one.startsWith('browser · '));
-  assert.ok(title, 'the window is titled for the mode and the conversation');
-  assert.ok(title.length <= 200, 'and the title is cut short to fit');
-  assert.ok(title.startsWith('browser · a conversation whose title runs on'));
-  assert.ok(title.endsWith('…'));
+  assert.equal(
+    title,
+    `browser · ${longTitle}`,
+    'the window is titled for the mode and the full conversation title',
+  );
   // The drawer let go of the mode, and its button is marked as popped out,
   // not as the open drawer.
   await main.locator('.work-drawer').waitFor({ state: 'hidden' });
