@@ -2789,9 +2789,7 @@ export class Harness {
         const asking = this.options.askBeforeSecrets === true;
         const console = tool.deviceConsole === true;
         const saved =
-          asking && !console && tool.secretsUsed
-            ? this.options.secrets?.()
-            : undefined;
+          !console && tool.secretsUsed ? this.options.secrets?.() : undefined;
         const named =
           saved === undefined
             ? []
@@ -2807,6 +2805,7 @@ export class Harness {
             )
           : usedSecrets;
         const putIn = [...new Set([...elsewhere, ...named])];
+        const secretNames = [...new Set([...usedSecrets, ...named])];
         const secretsAsk = asking && putIn.length > 0;
         // What this call does, which can be more than what the tool does: a read that sends
         // a local file or a secret's value elsewhere asks, and read-only mode refuses it
@@ -2844,6 +2843,7 @@ export class Harness {
           plain,
           resolved,
           usedSecrets,
+          secretNames,
           secretsAsk,
           putIn,
           effect,
@@ -2931,6 +2931,7 @@ export class Harness {
         plain,
         resolved,
         usedSecrets,
+        secretNames,
         secretsAsk,
         putIn,
         effect,
@@ -3139,9 +3140,9 @@ export class Harness {
             });
         },
         ...(used.size ? { rawArgs: structuredClone(raw) } : {}),
+        ...(secretNames.length ? { secretNames } : {}),
         ...(usedSecrets.length
           ? {
-              secretNames: usedSecrets,
               named: {
                 args: expandVariables(
                   plain,

@@ -1447,5 +1447,22 @@
     },
     "cell": "secrets | job-origin-secret-redaction | masks-only-expanded-secret-names",
     "why": "Background jobs that actually expanded /secrets must redact only origin.secretNames in job.output, notices, and skill_run displayCommand while leaving unexpanded secrets and jobs without secretNames verbatim."
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "harnessSecretsUsedOriginRedaction"
+      }
+    ],
+    "output": {
+      "originSecretNames": ["HUB_TOKEN"],
+      "outputMasked": true,
+      "noticeMasked": true
+    },
+    "cell": "secrets | harness-secrets-used-origin | passes-secret-names-without-ask-before-secrets",
+    "why": "Tools with variables: false that declare secretsUsed (such as skill_run) must still pass context.secretNames when askBeforeSecrets is false so background job output and notices redact only expanded secrets."
   }
 ]
