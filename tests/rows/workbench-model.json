@@ -1,0 +1,2092 @@
+[
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "d",
+        "code": "KeyD",
+        "metaKey": true,
+        "ctrlKey": false,
+        "altKey": false,
+        "shiftKey": false
+      },
+      true
+    ],
+    "output": "meta+d",
+    "cell": "workbench-shortcuts | macOS command key chord | keeps meta separate from ctrl",
+    "why": "On macOS Command stood for Control, so Command+C cleared the draft and Command+D asked to close the session."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "archiveBlockReason",
+    "adapter": "workbench-model",
+    "input": ["archive-block-zh", {}],
+    "output": {
+      "has": {
+        "loopReason": "循环",
+        "goalReason": "目标",
+        "refusedMessage": "归档"
+      }
+    },
+    "cell": "workbench-session-management | archive blocked in zh-CN | says loop, goal, and archive refusal in Chinese",
+    "why": "Archiving a conversation with a loop or active goal gave an English sentence that did not say what blocked it."
+  },
+  {
+    "module": "apps/workbench/src/model/browser.ts",
+    "export": "currentTurnTools+browserRing",
+    "adapter": "workbench-model",
+    "input": [
+      "browser-ring-turn-not-started",
+      {
+        "messages": [
+          {
+            "role": "user"
+          },
+          {
+            "role": "tool",
+            "tool": {
+              "name": "browser_handoff",
+              "status": "success"
+            }
+          },
+          {
+            "role": "assistant"
+          }
+        ]
+      }
+    ],
+    "output": {
+      "has": {
+        "notStarted": "idle",
+        "started": "driving",
+        "operating": "driving"
+      }
+    },
+    "cell": "workbench-browser | busy session before new turn begins | stays idle until turn starts or operating",
+    "why": "Sending a new message after a turn that used the browser flashed the ring before the new turn started."
+  },
+  {
+    "module": "apps/workbench/src/model/live.ts",
+    "export": "LiveRuntime.appendNotice",
+    "adapter": "workbench-model",
+    "input": ["command-notice-lifecycle", {}],
+    "output": {
+      "s1Added": {
+        "heard": 1,
+        "delta": 1,
+        "role": "notice",
+        "text": "unknown command /hub"
+      },
+      "s1AfterRepublish": {
+        "keptCount": 1,
+        "inSession2": false
+      },
+      "otherSessionOnly": {
+        "differentFromActive": true,
+        "role": "notice",
+        "text": "mode · plan",
+        "inSession1": false
+      },
+      "orderKept": ["first answer", "second answer"],
+      "hiddenWithBranch": 0,
+      "droppedWithSession": 0,
+      "emptyAboveLater": {
+        "role": "notice",
+        "text": "no previous session"
+      }
+    },
+    "cell": "workbench-live | command notice persistence and anchoring | stays once in asking session, follows branch and lifecycle",
+    "why": "A command's one-line answer only appeared in a 4s toast and disappeared or was dropped when switching sessions."
+  },
+  {
+    "module": "apps/workbench/src/model/live.ts",
+    "export": "LiveRuntime.appendNotice",
+    "adapter": "workbench-model",
+    "input": ["command-notice-passing", {}],
+    "output": {
+      "whileCallsRun": {
+        "withStop": ["asked", "answer", "r1", "r2", "goal paused", "stopped"],
+        "resumedNext": [
+          "asked",
+          "answer",
+          "r1",
+          "r2",
+          "goal paused",
+          "goal active",
+          "next"
+        ],
+        "switchedBranch": ["asked"]
+      },
+      "whileAnswerWritten": {
+        "kept": {
+          "between": ["asked", "goal paused"],
+          "stopped": ["asked", "answer", "goal paused", "stopped"],
+          "resumed": ["asked", "answer", "goal paused", "goal active", "next"]
+        },
+        "dropped": {
+          "between": ["asked", "goal paused"],
+          "stopped": ["asked", "goal paused", "stopped"],
+          "resumed": ["asked", "goal paused", "goal active", "next"]
+        }
+      },
+      "goalAlone": ["goal paused", "goal active", "next"]
+    },
+    "cell": "workbench-notice-anchor | notice after passing rows | survives replacement in order and hides on branch switch",
+    "why": "Notices anchored to temporary streaming or running rows disappeared when replaced and left stale goal-paused lines."
+  },
+  {
+    "module": "apps/workbench/src/model/live.ts",
+    "export": "LiveRuntime.appendNotice",
+    "adapter": "workbench-model",
+    "input": ["command-notice-goal-review", {}],
+    "output": {
+      "withReview": [
+        "asked",
+        "answer",
+        "review",
+        "goal paused",
+        "goal active",
+        "next"
+      ],
+      "afterRestart": ["asked", "answer", "goal paused", "goal active", "next"]
+    },
+    "cell": "workbench-notice-anchor | goal pause and resume across review row | keeps spoken order before and after restart",
+    "why": "Pausing and resuming a goal after a review line and streaming row failed to keep lines in spoken order."
+  },
+  {
+    "module": "apps/workbench/src/model/desktop-error-text.ts",
+    "export": "formatDesktopError",
+    "adapter": "workbench-model",
+    "input": [
+      "format-desktop-error-zh",
+      {
+        "code": 2001,
+        "message": "file identity changed"
+      }
+    ],
+    "output": {
+      "numbered": {
+        "headline": "错误 2001 文件在读取期间已变化，请重新选择或刷新",
+        "detail": "file identity changed",
+        "inline": "错误 2001 文件在读取期间已变化，请重新选择或刷新（file identity changed）",
+        "number": 2001,
+        "level": "error"
+      },
+      "plain": {
+        "headline": "file identity changed",
+        "number": null
+      }
+    },
+    "cell": "workbench-errors | DesktopError 2001 in zh-CN | formats code headline with verbatim detail and leaves plain Error alone",
+    "why": "The desktop passed English errors straight to a Chinese interface."
+  },
+  {
+    "module": "apps/workbench/src/model/reasons.ts",
+    "export": "requestReason",
+    "adapter": "workbench-model",
+    "input": [
+      "request-reason-zh",
+      {
+        "reasons": [
+          "opens a terminal session on a device",
+          "starts a workflow: case-compile",
+          "deletes a critical path: /etc/hosts"
+        ]
+      }
+    ],
+    "output": [
+      "在设备上打开终端会话",
+      "启动工作流：case-compile",
+      "删除关键路径：/etc/hosts"
+    ],
+    "cell": "workbench-reasons | device and workflow approval reasons in zh-CN | translates known reasons with details intact",
+    "why": "The desktop passed English approval reasons straight to a Chinese interface."
+  },
+  {
+    "module": "apps/workbench/src/features/extension-actions.ts",
+    "export": "reconcileExtensionAction",
+    "input": [
+      "hub",
+      {
+        "target": true,
+        "revision": 1,
+        "phase": "waiting"
+      },
+      {
+        "enabled": true,
+        "commands": []
+      }
+    ],
+    "output": "keep",
+    "cell": "workbench-extensions | hub enabling without command | stays waiting",
+    "why": "The Hub extension has no view, so waiting for a view never completed its switch."
+  },
+  {
+    "module": "apps/workbench/src/features/extension-actions.ts",
+    "export": "reconcileExtensionAction",
+    "input": [
+      "hub",
+      {
+        "target": true,
+        "revision": 1,
+        "phase": "waiting"
+      },
+      {
+        "enabled": true,
+        "commands": ["hub"]
+      }
+    ],
+    "output": {
+      "target": true,
+      "revision": 1,
+      "phase": "complete"
+    },
+    "cell": "workbench-extensions | hub enabling with command registered | completes",
+    "why": "The Hub extension has no view, so it must complete once its command is registered."
+  },
+  {
+    "module": "apps/workbench/src/features/extension-actions.ts",
+    "export": "reconcileExtensionAction",
+    "input": [
+      "hub",
+      {
+        "target": false,
+        "revision": 1,
+        "phase": "complete"
+      },
+      {
+        "enabled": true,
+        "commands": ["hub"]
+      }
+    ],
+    "output": {
+      "target": false,
+      "revision": 1,
+      "phase": "waiting"
+    },
+    "cell": "workbench-extensions | hub stale enabled snapshot after disable | returns to waiting",
+    "why": "A stale snapshot after disabling Hub must keep waiting until disabled and unregistered."
+  },
+  {
+    "module": "apps/workbench/src/features/extension-actions.ts",
+    "export": "reconcileExtensionAction",
+    "input": [
+      "hub",
+      {
+        "target": false,
+        "revision": 1,
+        "phase": "waiting"
+      },
+      {
+        "enabled": false,
+        "commands": ["hub"]
+      }
+    ],
+    "output": "keep",
+    "cell": "workbench-extensions | hub disabling with command still registered | stays waiting",
+    "why": "Disabling Hub must stay waiting while the hub command is still registered."
+  },
+  {
+    "module": "apps/workbench/src/features/extension-actions.ts",
+    "export": "reconcileExtensionAction",
+    "input": [
+      "hub",
+      {
+        "target": false,
+        "revision": 1,
+        "phase": "waiting"
+      },
+      {
+        "enabled": false,
+        "commands": []
+      }
+    ],
+    "output": {
+      "target": false,
+      "revision": 1,
+      "phase": "complete"
+    },
+    "cell": "workbench-extensions | hub disabled and command removed | completes",
+    "why": "Disabling Hub completes once enabled is false and commands no longer lists hub."
+  },
+  {
+    "module": "apps/workbench/src/model/runtime-notice.ts",
+    "export": "describeModelConnectionFailure",
+    "input": ["invalid api key"],
+    "output": {
+      "has": {
+        "headline": "endpoint rejected the API key or permission"
+      }
+    },
+    "cell": "workbench-notice | statusless invalid api key | classifies as auth failure",
+    "why": "An API key error with no HTTP status was not classified as an authentication failure."
+  },
+  {
+    "module": "apps/workbench/src/model/runtime-notice.ts",
+    "export": "describeModelConnectionFailure",
+    "input": ["400 Incorrect API key"],
+    "output": {
+      "has": {
+        "headline": "endpoint rejected the API key or permission"
+      }
+    },
+    "cell": "workbench-notice | 400 incorrect api key | classifies as auth failure",
+    "why": "An API key error with a status other than 401 was not classified as an authentication failure."
+  },
+  {
+    "module": "apps/workbench/src/model/completion.ts",
+    "export": "withoutDuplicateStops",
+    "input": [
+      [
+        {
+          "id": "user:hello",
+          "parentId": null,
+          "role": "user",
+          "text": "hello",
+          "at": "2026-10-16T00:00:00.000Z"
+        },
+        {
+          "id": "assistant:partial answer",
+          "parentId": null,
+          "role": "assistant",
+          "text": "partial answer",
+          "at": "2026-10-16T00:00:00.000Z",
+          "interrupted": true
+        },
+        {
+          "id": "tool:",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "2026-10-16T00:00:00.000Z"
+        },
+        {
+          "id": "notice:✖ Interrupted",
+          "parentId": null,
+          "role": "notice",
+          "text": "✖ Interrupted",
+          "at": "2026-10-16T00:00:00.000Z",
+          "interrupted": true
+        },
+        {
+          "id": "user:again",
+          "parentId": null,
+          "role": "user",
+          "text": "again",
+          "at": "2026-10-16T00:00:00.000Z"
+        },
+        {
+          "id": "notice:✖ 已中断",
+          "parentId": null,
+          "role": "notice",
+          "text": "✖ 已中断",
+          "at": "2026-10-16T00:00:00.000Z",
+          "interrupted": true
+        }
+      ]
+    ],
+    "output": [
+      {
+        "id": "user:hello",
+        "parentId": null,
+        "role": "user",
+        "text": "hello",
+        "at": "2026-10-16T00:00:00.000Z"
+      },
+      {
+        "id": "assistant:partial answer",
+        "parentId": null,
+        "role": "assistant",
+        "text": "partial answer",
+        "at": "2026-10-16T00:00:00.000Z",
+        "interrupted": true
+      },
+      {
+        "id": "tool:",
+        "parentId": null,
+        "role": "tool",
+        "text": "",
+        "at": "2026-10-16T00:00:00.000Z"
+      },
+      {
+        "id": "user:again",
+        "parentId": null,
+        "role": "user",
+        "text": "again",
+        "at": "2026-10-16T00:00:00.000Z"
+      },
+      {
+        "id": "notice:✖ 已中断",
+        "parentId": null,
+        "role": "notice",
+        "text": "✖ 已中断",
+        "at": "2026-10-16T00:00:00.000Z",
+        "interrupted": true
+      }
+    ],
+    "cell": "workbench-completion | stopped reply followed by interrupt notice | drops duplicate notice and keeps standalone notice",
+    "why": "A stopped reply showed its interrupted mark twice after reopening the session view."
+  },
+  {
+    "module": "apps/workbench/src/model/completion.ts",
+    "export": "withoutDuplicateStops",
+    "input": [
+      [
+        {
+          "id": "assistant:",
+          "parentId": null,
+          "role": "assistant",
+          "text": "",
+          "at": "2026-10-16T00:00:00.000Z",
+          "interrupted": true,
+          "thinking": "only"
+        },
+        {
+          "id": "notice:✖ Interrupted",
+          "parentId": null,
+          "role": "notice",
+          "text": "✖ Interrupted",
+          "at": "2026-10-16T00:00:00.000Z",
+          "interrupted": true
+        }
+      ]
+    ],
+    "output": [
+      {
+        "id": "assistant:",
+        "parentId": null,
+        "role": "assistant",
+        "text": "",
+        "at": "2026-10-16T00:00:00.000Z",
+        "interrupted": true,
+        "thinking": "only"
+      },
+      {
+        "id": "notice:✖ Interrupted",
+        "parentId": null,
+        "role": "notice",
+        "text": "✖ Interrupted",
+        "at": "2026-10-16T00:00:00.000Z",
+        "interrupted": true
+      }
+    ],
+    "cell": "workbench-completion | interrupted thinking-only assistant | keeps interrupt notice",
+    "why": "An interrupted assistant with empty text still needs its interrupt notice."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "formatChord",
+    "input": ["f3"],
+    "output": "f3",
+    "cell": "workbench-shortcuts | format function key f3 | preserves spelling",
+    "why": "A captured function key was upper-cased so the settings row did not show the saved chord."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "formatChord",
+    "input": ["f12"],
+    "output": "f12",
+    "cell": "workbench-shortcuts | format function key f12 | preserves spelling",
+    "why": "A captured function key was upper-cased so the settings row did not show the saved chord."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "formatChord",
+    "input": ["F2"],
+    "output": "F2",
+    "cell": "workbench-shortcuts | format function key F2 | preserves spelling",
+    "why": "A captured function key was changed instead of keeping the saved spelling."
+  },
+  {
+    "module": "apps/workbench/src/model/dialog-focus.ts",
+    "export": "focusMarkedField",
+    "adapter": "workbench-model",
+    "input": ["focus-marked-field", {}],
+    "output": {
+      "marked": {
+        "returned": true,
+        "selector": "[data-initial-focus]",
+        "prevented": true,
+        "focused": true
+      },
+      "absent": {
+        "returned": false,
+        "prevented": false
+      }
+    },
+    "cell": "workbench-dialog-focus | initial focus attribute | focuses marked field and prevents default only when present",
+    "why": "The search dialog opened with focus on its close button instead of the search field."
+  },
+  {
+    "module": "apps/workbench/src/model/browser.ts",
+    "export": "browserEventAddress",
+    "input": [
+      {
+        "sessionId": "browser:conversation1",
+        "tab": "t2",
+        "url": "about:blank",
+        "title": "",
+        "loading": false,
+        "canGoBack": false,
+        "canGoForward": false
+      },
+      true,
+      false,
+      true
+    ],
+    "output": "",
+    "cell": "workbench-browser | switch to new empty tab while editing | clears failed draft to empty string",
+    "why": "After a failed address the bar kept it when switching to a new empty tab or session."
+  },
+  {
+    "module": "apps/workbench/src/model/browser.ts",
+    "export": "browserEventAddress",
+    "input": [
+      {
+        "sessionId": "browser:conversation1",
+        "tab": "t2",
+        "url": "https://localhost/other",
+        "title": "",
+        "loading": false,
+        "canGoBack": false,
+        "canGoForward": false
+      },
+      true,
+      true,
+      true
+    ],
+    "output": "https://localhost/other",
+    "cell": "workbench-browser | switch to loaded tab while editing | replaces failed draft with tab url",
+    "why": "After a failed address the bar kept it when switching to a loaded tab instead of showing the tab URL."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "input": [
+      {
+        "defaultPrevented": true,
+        "isComposing": false,
+        "keyCode": 27
+      },
+      {
+        "state": "waiting"
+      }
+    ],
+    "output": false,
+    "cell": "workbench-stop-key | Esc already handled | does not stop turn",
+    "why": "Esc that closed a panel, find, or draft also paused the goal."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "input": [
+      {
+        "defaultPrevented": false,
+        "isComposing": false,
+        "keyCode": 229
+      },
+      {
+        "state": "waiting"
+      }
+    ],
+    "output": false,
+    "cell": "workbench-stop-key | IME composing Esc (keyCode 229) | does not stop turn",
+    "why": "Esc belonging to an input method also paused the goal."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "input": [
+      {
+        "defaultPrevented": false,
+        "isComposing": false,
+        "keyCode": 27
+      },
+      {
+        "state": "idle",
+        "goal": {
+          "status": "active",
+          "waits": {
+            "jobs": ["j1 sleep 60"]
+          }
+        }
+      }
+    ],
+    "output": true,
+    "cell": "workbench-stop-key | idle goal waiting for background job | bare Esc pauses waiting goal",
+    "why": "On the desktop a bare Esc also pauses an active goal waiting for background jobs."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "input": [
+      {
+        "defaultPrevented": false,
+        "isComposing": false,
+        "keyCode": 27
+      },
+      {
+        "state": "waiting"
+      }
+    ],
+    "output": true,
+    "cell": "workbench-stop-key | unhandled Esc while waiting | stops turn",
+    "why": "Unhandled Esc while a turn runs must still stop the turn."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "input": [
+      {
+        "defaultPrevented": false,
+        "isComposing": false,
+        "keyCode": 27
+      },
+      {
+        "state": "idle",
+        "goal": {
+          "status": "active"
+        }
+      }
+    ],
+    "output": true,
+    "cell": "workbench-stop-key | unhandled Esc with active unblocked goal | stops goal work",
+    "why": "Unhandled Esc with an active goal not waiting on jobs must stop it."
+  },
+  {
+    "module": "apps/workbench/src/model/live.ts",
+    "export": "LiveRuntime.send",
+    "adapter": "workbench-model",
+    "input": ["live-goal-refusal-restores-draft", {}],
+    "output": {
+      "err1": "a goal is active · /goal pause or /goal clear first",
+      "clearedWhilePending": true,
+      "restored": "/goal  port the printer",
+      "payload": {
+        "name": "goal",
+        "args": "port the printer"
+      },
+      "keptMeanwhile": "a message",
+      "untrustedRestored": [
+        "/goal port the printer",
+        "/goal edit --budget 5 port it",
+        "/goal resume please"
+      ],
+      "untrustedBare": "",
+      "goalRefusedBare": ""
+    },
+    "cell": "workbench-live | refused /goal command | restores draft with words unless edited or bare",
+    "why": "A long goal was lost when the folder was untrusted or gone because only a goal refusal restored the line."
+  },
+  {
+    "module": "apps/workbench/src/model/live.ts",
+    "export": "LiveRuntime.request",
+    "adapter": "workbench-model",
+    "input": ["live-stopped-runtime-zh", {}],
+    "output": {
+      "updateBefore": {
+        "message": "Circle 运行时已退出 (1) · 等待重启中…",
+        "actionError": "Circle 运行时已退出 (1) · 等待重启中…"
+      },
+      "rejectBefore": [
+        {
+          "said": "Circle runtime exited (1)",
+          "message": "Circle 运行时已退出 (1) · 等待重启中…",
+          "actionError": "Circle 运行时已退出 (1) · 等待重启中…",
+          "connected": false
+        },
+        {
+          "said": "runtime disconnected",
+          "message": "Circle 运行时已退出 (1) · 等待重启中…",
+          "actionError": "Circle 运行时已退出 (1) · 等待重启中…",
+          "connected": false
+        }
+      ],
+      "other": {
+        "message": "Error invoking remote method 'circle:runtime-command': Error: the folder is not open",
+        "actionError": "Error invoking remote method 'circle:runtime-command': Error: the folder is not open",
+        "connected": true
+      }
+    },
+    "cell": "workbench-live | command cut off by stopped runtime in zh-CN | localizes exit message and leaves other errors unchanged",
+    "why": "A Chinese window showed the main process's English exit sentence instead of the localized toast."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "TerminalInputQueue",
+    "adapter": "workbench-model",
+    "input": ["terminal-input-burst", {}],
+    "output": {
+      "inFlightAfterBurst": 1,
+      "writes": ["a", "bc\r"],
+      "mostInFlight": 1
+    },
+    "cell": "workbench-terminal-input | burst typed while write in flight | coalesces into one follow-up write",
+    "why": "Keys typed while a terminal write was in flight were not coalesced into one follow-up write."
+  },
+  {
+    "module": "apps/workbench/src/model/pull-requests.ts",
+    "export": "keepLastPullRequests",
+    "input": [
+      {
+        "git": {
+          "repository": true,
+          "branch": "fix/reconnect",
+          "defaultBranch": "main",
+          "github": "acme/orbit",
+          "files": 2,
+          "additions": 20,
+          "deletions": 2,
+          "ahead": 1,
+          "unpushed": 0
+        },
+        "access": "ready",
+        "current": {
+          "number": 186,
+          "title": "t",
+          "url": "https://github.com/acme/orbit/pull/186",
+          "state": "open",
+          "draft": true,
+          "headRef": "fix/reconnect"
+        },
+        "recent": [
+          {
+            "number": 181,
+            "title": "t",
+            "url": "https://github.com/acme/orbit/pull/181",
+            "state": "merged",
+            "draft": true,
+            "headRef": "fix/reconnect"
+          }
+        ]
+      },
+      {
+        "git": {
+          "repository": true,
+          "branch": "fix/reconnect",
+          "defaultBranch": "main",
+          "github": "acme/orbit",
+          "files": 3,
+          "additions": 30,
+          "deletions": 3,
+          "ahead": 1,
+          "unpushed": 0
+        },
+        "access": "unreachable",
+        "current": null,
+        "recent": []
+      }
+    ],
+    "output": {
+      "has": {
+        "access": "ready",
+        "git": {
+          "files": 3
+        },
+        "current": {
+          "number": 186
+        },
+        "recent": [
+          {
+            "number": 181
+          }
+        ]
+      }
+    },
+    "cell": "workbench-pull-requests | unreachable read on same branch | keeps last PRs with new file counts",
+    "why": "Pull requests disappeared when GitHub did not answer instead of keeping the last PRs with updated file counts."
+  },
+  {
+    "module": "apps/workbench/src/model/pull-requests.ts",
+    "export": "keepLastPullRequests",
+    "input": [
+      {
+        "git": {
+          "repository": true,
+          "branch": "fix/reconnect",
+          "defaultBranch": "main",
+          "github": "acme/orbit",
+          "files": 2,
+          "additions": 20,
+          "deletions": 2,
+          "ahead": 1,
+          "unpushed": 0
+        },
+        "access": "ready",
+        "current": {
+          "number": 186,
+          "title": "t",
+          "url": "https://github.com/acme/orbit/pull/186",
+          "state": "open",
+          "draft": true,
+          "headRef": "fix/reconnect"
+        },
+        "recent": []
+      },
+      {
+        "git": {
+          "repository": true,
+          "branch": "fix/reconnect",
+          "defaultBranch": "main",
+          "github": "acme/orbit",
+          "files": 0,
+          "additions": 0,
+          "deletions": 0,
+          "ahead": 0,
+          "unpushed": 0
+        },
+        "access": "signed-out",
+        "current": null,
+        "recent": []
+      }
+    ],
+    "output": {
+      "has": {
+        "access": "signed-out",
+        "current": null,
+        "recent": []
+      }
+    },
+    "cell": "workbench-pull-requests | signed-out read on same branch | drops cached PRs",
+    "why": "A signed-out response must replace previously cached pull requests instead of keeping them."
+  },
+  {
+    "module": "apps/workbench/src/model/overview.ts",
+    "export": "agentLabel",
+    "input": [
+      {
+        "id": "a1",
+        "sessionId": "s1",
+        "name": "workflow: Check src/routes/users.ts",
+        "description": "workflow: Check src/routes/users.ts",
+        "status": "running",
+        "model": "m",
+        "tokens": 0,
+        "messages": [],
+        "workflow": {
+          "run": "w0000000a",
+          "name": "audit-routes",
+          "phase": "Audit",
+          "label": "正在审核 06 号",
+          "index": 4,
+          "place": 2,
+          "attempt": 1
+        }
+      }
+    ],
+    "output": {
+      "has": {
+        "name": "正在审核 06 号 #2"
+      }
+    },
+    "cell": "workbench-overview | running workflow agent label | keeps 正在 while running",
+    "why": "A workflow agent name should include 正在 only while it is running."
+  },
+  {
+    "module": "apps/workbench/src/model/overview.ts",
+    "export": "agentLabel",
+    "input": [
+      {
+        "id": "a1",
+        "sessionId": "s1",
+        "name": "workflow: Check src/routes/users.ts",
+        "description": "workflow: Check src/routes/users.ts",
+        "status": "completed",
+        "model": "m",
+        "tokens": 0,
+        "messages": [],
+        "workflow": {
+          "run": "w0000000a",
+          "name": "audit-routes",
+          "phase": "Audit",
+          "label": "正在审核 06 号",
+          "index": 4,
+          "place": 2,
+          "attempt": 1
+        }
+      }
+    ],
+    "output": {
+      "has": {
+        "name": "审核 06 号 #2"
+      }
+    },
+    "cell": "workbench-overview | completed workflow agent label | strips 正在 once completed",
+    "why": "A finished step stayed named 正在编写 06 号 because the fix had not been merged."
+  },
+  {
+    "module": "apps/workbench/src/model/session-row.ts",
+    "export": "runControlAction",
+    "input": [
+      {
+        "kind": "press",
+        "button": 0,
+        "actedOnPress": false
+      }
+    ],
+    "output": true,
+    "cell": "workbench-session-row | primary press | acts on press",
+    "why": "The first new-session click was lost and Enter failed after an unfinished press."
+  },
+  {
+    "module": "apps/workbench/src/model/session-row.ts",
+    "export": "runControlAction",
+    "input": [
+      {
+        "kind": "press",
+        "button": 2,
+        "actedOnPress": false
+      }
+    ],
+    "output": false,
+    "cell": "workbench-session-row | secondary press | ignores press",
+    "why": "Only the primary button should trigger the control on press."
+  },
+  {
+    "module": "apps/workbench/src/model/session-row.ts",
+    "export": "runControlAction",
+    "input": [
+      {
+        "kind": "click",
+        "button": 0,
+        "actedOnPress": true
+      }
+    ],
+    "output": false,
+    "cell": "workbench-session-row | click after press acted | skips duplicate click",
+    "why": "A click following a handled press must not run the action twice."
+  },
+  {
+    "module": "apps/workbench/src/model/session-row.ts",
+    "export": "runControlAction",
+    "input": [
+      {
+        "kind": "click",
+        "button": 0,
+        "actedOnPress": false
+      }
+    ],
+    "output": true,
+    "cell": "workbench-session-row | click without prior press | runs action",
+    "why": "Keyboard Enter after an unfinished press must still trigger the control."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "π",
+        "code": "KeyP",
+        "ctrlKey": false,
+        "altKey": true,
+        "shiftKey": false,
+        "metaKey": false
+      },
+      true
+    ],
+    "output": "alt+p",
+    "cell": "workbench-shortcuts | macOS Option+P typing π | maps to alt+p from code",
+    "why": "On macOS Option chords failed to match because the typed character was compared instead of the key pressed."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "matchingAction",
+    "adapter": "workbench-model",
+    "input": [
+      "shortcut-matching-action",
+      {
+        "event": {
+          "key": "π",
+          "code": "KeyP",
+          "ctrlKey": false,
+          "altKey": true,
+          "shiftKey": false,
+          "metaKey": false
+        },
+        "mac": true
+      }
+    ],
+    "output": "plan.focus",
+    "cell": "workbench-shortcuts | macOS Option+P action lookup | resolves plan.focus",
+    "why": "Option+P on macOS must match plan.focus even though key is π."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "∫",
+        "code": "KeyB",
+        "ctrlKey": false,
+        "altKey": true,
+        "shiftKey": false,
+        "metaKey": false
+      },
+      true
+    ],
+    "output": "alt+b",
+    "cell": "workbench-shortcuts | macOS Option+B typing ∫ | maps to alt+b from code",
+    "why": "Option+B on macOS typed ∫ instead of matching alt+b."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "µ",
+        "code": "KeyM",
+        "ctrlKey": false,
+        "altKey": true,
+        "shiftKey": false,
+        "metaKey": false
+      },
+      true
+    ],
+    "output": "alt+m",
+    "cell": "workbench-shortcuts | macOS Option+M typing µ | maps to alt+m from code",
+    "why": "Option+M on macOS typed µ instead of matching alt+m."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "¡",
+        "code": "Digit1",
+        "ctrlKey": false,
+        "altKey": true,
+        "shiftKey": false,
+        "metaKey": false
+      },
+      true
+    ],
+    "output": "alt+1",
+    "cell": "workbench-shortcuts | macOS Option+1 typing ¡ | maps to alt+1 from code",
+    "why": "Option+1 on macOS typed ¡ instead of matching alt+1."
+  },
+  {
+    "module": "apps/workbench/src/model/shortcuts.ts",
+    "export": "chordFromEvent",
+    "input": [
+      {
+        "key": "@",
+        "code": "KeyQ",
+        "ctrlKey": true,
+        "altKey": true,
+        "shiftKey": false,
+        "metaKey": false
+      },
+      false
+    ],
+    "output": "ctrl+alt+@",
+    "cell": "workbench-shortcuts | non-macOS Ctrl+Alt AltGr character | preserves typed character",
+    "why": "Outside macOS Ctrl+Alt is AltGr and must keep the typed character."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "trustListed",
+    "input": [
+      {
+        "id": "proj",
+        "name": "docs-site",
+        "path": "/docs",
+        "branch": "",
+        "trusted": false,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "old",
+          "workspaceId": "proj",
+          "archivedAt": "2026-10-15T02:00:00Z"
+        }
+      ],
+      "other"
+    ],
+    "output": false,
+    "cell": "workbench-session-management | untrusted folder with archived conversation only | hides from trust list",
+    "why": "A removed folder should leave the trust list once no live conversation remains."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "trustListed",
+    "input": [
+      {
+        "id": "proj",
+        "name": "docs-site",
+        "path": "/docs",
+        "branch": "",
+        "trusted": false,
+        "kind": "project",
+        "instructions": []
+      },
+      [],
+      "other"
+    ],
+    "output": false,
+    "cell": "workbench-session-management | untrusted folder with no conversations | hides from trust list",
+    "why": "A removed folder with no conversations should leave the trust list."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "trustListed",
+    "input": [
+      {
+        "id": "proj",
+        "name": "docs-site",
+        "path": "/docs",
+        "branch": "",
+        "trusted": false,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "live",
+          "workspaceId": "proj"
+        }
+      ],
+      "other"
+    ],
+    "output": true,
+    "cell": "workbench-session-management | untrusted folder with live conversation | stays on trust list",
+    "why": "An untrusted folder with a live conversation stays listed so trust can be restored."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "trustListed",
+    "input": [
+      {
+        "id": "proj",
+        "name": "docs-site",
+        "path": "/docs",
+        "branch": "",
+        "trusted": false,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "old",
+          "workspaceId": "proj",
+          "archivedAt": "2026-10-15T02:00:00Z"
+        }
+      ],
+      "proj"
+    ],
+    "output": true,
+    "cell": "workbench-session-management | active untrusted folder with archived conversation | stays on trust list",
+    "why": "The active folder stays listed even when untrusted and holding only archived conversations."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "recentSessions+sessionOrderAt",
+    "adapter": "workbench-model",
+    "input": ["recent-sessions-order", {}],
+    "output": {
+      "initialOrder": ["b", "a"],
+      "streamedOrders": [
+        ["b", "a"],
+        ["b", "a"],
+        ["b", "a"],
+        ["b", "a"],
+        ["b", "a"],
+        ["b", "a"]
+      ],
+      "activityMoved": true,
+      "afterUserOrder": ["a", "b"],
+      "orderAtA": 1793873100000,
+      "orderAtFresh": 1793869200000
+    },
+    "cell": "workbench-session-management | concurrent streaming sessions | keeps order until a new user message",
+    "why": "Running sessions jumped around in the sidebar with every streamed reply or tool call."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "deletionUnderWay",
+    "input": [
+      {
+        "id": "s",
+        "title": "kept work",
+        "lifecycle": "open"
+      }
+    ],
+    "output": false,
+    "cell": "workbench-session-management | open session | deletion not under way",
+    "why": "Deletion state must distinguish open sessions from active deletions."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "deletionUnderWay",
+    "input": [
+      {
+        "id": "s",
+        "title": "kept work",
+        "lifecycle": "deleting"
+      }
+    ],
+    "output": true,
+    "cell": "workbench-session-management | deleting session without error | deletion under way",
+    "why": "A session currently being deleted cannot be deleted again."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "deletionUnderWay",
+    "input": [
+      {
+        "id": "s",
+        "title": "kept work",
+        "lifecycle": "deleting",
+        "deletionFailed": "browser cleanup failed"
+      }
+    ],
+    "output": false,
+    "cell": "workbench-session-management | failed deletion | allows retrying deletion",
+    "why": "A session whose deletion failed stayed stuck until restart and could not be deleted again."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "TerminalInputQueue+terminalInputQueue",
+    "adapter": "workbench-model",
+    "input": ["terminal-input-handoff-and-sharing", {}],
+    "output": {
+      "handoff": {
+        "firstPending": 0,
+        "thirdBefore": 0,
+        "nextAfter": 1,
+        "written": "echo one\recho two\r",
+        "mostInFlight": 1
+      },
+      "sharing": {
+        "sameBefore": true,
+        "diffEpoch": true,
+        "sameWhileWriting": true,
+        "written": "xy",
+        "releasedWhenIdle": true
+      }
+    },
+    "cell": "workbench-terminal-input | screen handoff and shared queue | writes once in order and releases queue when idle",
+    "why": "Keys queued during a screen swap were skipped silently and two screens could write out of order."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "KeystrokeMarks+TerminalInputQueue",
+    "adapter": "workbench-model",
+    "input": ["terminal-input-keystroke-marks", {}],
+    "output": "ll",
+    "cell": "workbench-terminal-input | claimed keystroke followed by same key | writes both characters",
+    "why": "A 50ms per-character filter swallowed a real repeated keystroke such as the second l of ll."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "TerminalInputQueue",
+    "adapter": "workbench-model",
+    "input": ["terminal-input-gone-and-exited", {}],
+    "output": {
+      "gone": {
+        "goneWritten": ["ls", "[paste pasted]", " -la\r"],
+        "pendingAfter": 0,
+        "attachedAfter": false,
+        "allWritten": ["ls", "[paste pasted]", " -la\r", "pwd\r"],
+        "writeDoneCount": 4
+      },
+      "exited": {
+        "written": "exit\r",
+        "lastRecord": {
+          "terminal": "terminal-1",
+          "phase": "dropped",
+          "bytes": 3,
+          "reason": "terminal is not running"
+        },
+        "errors": [
+          {
+            "item": {
+              "kind": "data",
+              "data": "ls\r"
+            },
+            "phase": "dropped"
+          }
+        ]
+      }
+    },
+    "cell": "workbench-terminal-input | gone screen and exited shell | drains immediately and reports dropped keys",
+    "why": "Unsent keys reached a shell minutes later through another screen and exited-shell input vanished silently."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "encodePaste",
+    "input": ["a\nb\r\nc", false],
+    "output": "a\rb\rc",
+    "cell": "workbench-terminal-input | encodePaste without bracketed paste | normalizes newlines to CR",
+    "why": "Paste written after its screen went must be encoded with CR newlines like xterm."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "encodePaste",
+    "input": ["cd /tmp/project\n", true],
+    "output": "\u001b[200~cd /tmp/project\r\u001b[201~",
+    "cell": "workbench-terminal-input | encodePaste with bracketed paste | wraps in CSI 200/201",
+    "why": "Bracketed paste written after its screen went must keep bracketed paste markers."
+  },
+  {
+    "module": "apps/workbench/src/model/terminal-input.ts",
+    "export": "TerminalInputQueue",
+    "adapter": "workbench-model",
+    "input": ["terminal-input-stalled-and-refused", {}],
+    "output": {
+      "stalled": {
+        "dropped": [
+          {
+            "bytes": 2,
+            "reason": "the write before did not finish"
+          },
+          {
+            "bytes": 1,
+            "reason": "the write before did not finish"
+          }
+        ],
+        "errorPhases": ["dropped", "dropped"],
+        "written": ["a", "e"]
+      },
+      "refused": {
+        "pendingLength": 1,
+        "events": [
+          {
+            "phase": "write-start",
+            "bytes": 1
+          },
+          {
+            "phase": "dropped",
+            "bytes": 1,
+            "reason": "terminal is not running"
+          },
+          {
+            "phase": "dropped",
+            "bytes": 2,
+            "reason": "terminal is not running"
+          }
+        ],
+        "errorPhases": ["dropped", "dropped"]
+      }
+    },
+    "cell": "workbench-terminal-input | stalled or refused write | drops queued keys with reason and resumes later",
+    "why": "Keys behind a stalled write waited indefinitely and refused writes kept retrying after restart."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "waiting-execute",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "waiting-execute",
+            "name": "execute",
+            "input": {},
+            "output": "",
+            "status": "waiting"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "waiting to run a command"
+      }
+    },
+    "cell": "workbench-tool-summary | waiting execute | says waiting instead of ran",
+    "why": "The folded line claimed a command had run when it was still waiting."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "waiting-ls-1",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "waiting-ls-1",
+            "name": "ls",
+            "input": {},
+            "output": "",
+            "status": "waiting"
+          }
+        },
+        {
+          "id": "waiting-ls-2",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "waiting-ls-2",
+            "name": "ls",
+            "input": {},
+            "output": "",
+            "status": "waiting"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "waiting to list 2 directories"
+      }
+    },
+    "cell": "workbench-tool-summary | two waiting ls calls | says waiting to list 2 directories",
+    "why": "Pending directory listings should say waiting rather than listed."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "rejected-execute",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "rejected-execute",
+            "name": "execute",
+            "input": {},
+            "output": "The user rejected this tool call.",
+            "status": "error"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "rejected a command"
+      }
+    },
+    "cell": "workbench-tool-summary | rejected execute | says rejected a command",
+    "why": "A rejected command must say rejected instead of executed or failed."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "failed-execute",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "failed-execute",
+            "name": "execute",
+            "input": {},
+            "output": "exit 1",
+            "status": "error"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "failed to run a command"
+      }
+    },
+    "cell": "workbench-tool-summary | failed execute | says failed to run a command",
+    "why": "A failed command must report failure instead of claiming it ran."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "waiting-edit",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "waiting-edit",
+            "name": "write_file",
+            "input": {},
+            "output": "",
+            "status": "waiting",
+            "filePath": "src/fib.py"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "waiting to edit fib.py"
+      }
+    },
+    "cell": "workbench-tool-summary | waiting write_file | says waiting to edit file",
+    "why": "A pending file edit must say waiting rather than edited."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "rejected-edit",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "rejected-edit",
+            "name": "write_file",
+            "input": {},
+            "output": "The user rejected this tool call.",
+            "status": "error",
+            "filePath": "src/fib.py"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "rejected an edit to fib.py"
+      }
+    },
+    "cell": "workbench-tool-summary | rejected write_file | says rejected an edit",
+    "why": "A rejected edit must say rejected rather than edited."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "failed-edit",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "",
+          "tool": {
+            "id": "failed-edit",
+            "name": "write_file",
+            "input": {},
+            "output": "disk full",
+            "status": "error",
+            "filePath": "src/fib.py"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "text": "failed to edit fib.py"
+      }
+    },
+    "cell": "workbench-tool-summary | failed write_file | says failed to edit",
+    "why": "A failed edit must say failed rather than edited."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "m1",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "now",
+          "tool": {
+            "id": "call1",
+            "name": "execute",
+            "input": {
+              "command": "node -v"
+            },
+            "output": "",
+            "status": "cancelled"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "lacks": [
+        {
+          "text": "ran"
+        },
+        {
+          "text": "edited"
+        },
+        {
+          "text": "read a file"
+        }
+      ]
+    },
+    "cell": "workbench-tool-summary | cancelled execute | does not claim execution",
+    "why": "Cancelled tool calls must not claim command execution."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "m1",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "now",
+          "tool": {
+            "id": "call1",
+            "name": "execute",
+            "input": {
+              "command": "node -v"
+            },
+            "output": "",
+            "status": "rejected"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "lacks": [
+        {
+          "text": "ran"
+        },
+        {
+          "text": "edited"
+        },
+        {
+          "text": "read a file"
+        }
+      ]
+    },
+    "cell": "workbench-tool-summary | rejected status execute | does not claim execution",
+    "why": "Rejected-status tool calls must not claim command execution."
+  },
+  {
+    "module": "apps/workbench/src/model/tool-summary.ts",
+    "export": "toolSummary",
+    "input": [
+      [
+        {
+          "id": "m1",
+          "parentId": null,
+          "role": "tool",
+          "text": "",
+          "at": "now",
+          "tool": {
+            "id": "call1",
+            "name": "execute",
+            "input": {
+              "command": "node -v"
+            },
+            "output": "",
+            "status": "unknown"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "lacks": [
+        {
+          "text": "ran"
+        },
+        {
+          "text": "edited"
+        },
+        {
+          "text": "read a file"
+        }
+      ]
+    },
+    "cell": "workbench-tool-summary | unknown status execute | does not claim execution",
+    "why": "Unknown-status tool calls must not claim command execution."
+  },
+  {
+    "module": "apps/workbench/src/model/turn-line.ts",
+    "export": "showTurnClock",
+    "input": [
+      [
+        {
+          "role": "user",
+          "text": "start",
+          "at": "2026-10-15T00:00:00.000Z"
+        },
+        {
+          "role": "assistant",
+          "text": "the first turn of the goal is done",
+          "at": "2026-10-15T00:00:00.000Z"
+        }
+      ],
+      0,
+      {
+        "startedAt": 1792022460000
+      }
+    ],
+    "output": true,
+    "cell": "workbench-turn-line | goal turn before new answer | keeps busy line visible",
+    "why": "From the second turn of a goal the desktop hid the working line because it took the previous turn's answer as this turn's."
+  },
+  {
+    "module": "apps/workbench/src/model/turn-line.ts",
+    "export": "showTurnClock",
+    "input": [
+      [
+        {
+          "role": "user",
+          "text": "start",
+          "at": "2026-10-15T00:00:00.000Z"
+        },
+        {
+          "role": "assistant",
+          "text": "the first turn of the goal is done",
+          "at": "2026-10-15T00:00:00.000Z"
+        },
+        {
+          "role": "assistant",
+          "text": "more",
+          "at": "2026-10-15T00:01:07.000Z"
+        }
+      ],
+      0,
+      {
+        "startedAt": 1792022460000
+      }
+    ],
+    "output": false,
+    "cell": "workbench-turn-line | goal turn after new answer | hides busy line",
+    "why": "Once the new turn produces an answer after startedAt, the busy line hides."
+  },
+  {
+    "module": "apps/workbench/src/model/workflows.ts",
+    "export": "workflowAgentName",
+    "input": [
+      {
+        "label": "正在审核 06 号",
+        "place": 2,
+        "attempt": 2
+      },
+      true
+    ],
+    "output": "正在审核 06 号 #2 (retry 1)",
+    "cell": "workbench-workflows | running workflow agent name | keeps 正在 with place and retry",
+    "why": "workflow step names must keep 正在 while running."
+  },
+  {
+    "module": "apps/workbench/src/model/workflows.ts",
+    "export": "workflowAgentName",
+    "input": [
+      {
+        "label": "正在审核 06 号",
+        "place": 2,
+        "attempt": 2
+      },
+      false
+    ],
+    "output": "审核 06 号 #2 (retry 1)",
+    "cell": "workbench-workflows | non-running workflow agent name | strips 正在 with place and retry",
+    "why": "Finished, waiting, and failed workflow steps kept 正在 in their names."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "repo",
+        "name": "circle",
+        "path": "D:\\circle",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "repo",
+          "name": "circle",
+          "path": "D:\\circle",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "old",
+          "name": "circle",
+          "path": "C:\\Users\\me\\Circle\\runtime-home\\workspace",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "alone",
+          "name": "docs-site",
+          "path": "D:\\docs-site",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "D:",
+    "cell": "workbench-workspace-label | duplicate name at drive root | hints drive letter",
+    "why": "The project menu showed two folders of one name with nothing to tell them apart."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "old",
+        "name": "circle",
+        "path": "C:\\Users\\me\\Circle\\runtime-home\\workspace",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "repo",
+          "name": "circle",
+          "path": "D:\\circle",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "old",
+          "name": "circle",
+          "path": "C:\\Users\\me\\Circle\\runtime-home\\workspace",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "alone",
+          "name": "docs-site",
+          "path": "D:\\docs-site",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "runtime-home",
+    "cell": "workbench-workspace-label | duplicate name under runtime-home | hints nearest parent folder",
+    "why": "The project menu showed two folders of one name with nothing to tell them apart."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "alone",
+        "name": "docs-site",
+        "path": "D:\\docs-site",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "repo",
+          "name": "circle",
+          "path": "D:\\circle",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "old",
+          "name": "circle",
+          "path": "C:\\Users\\me\\Circle\\runtime-home\\workspace",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "alone",
+          "name": "docs-site",
+          "path": "D:\\docs-site",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "",
+    "cell": "workbench-workspace-label | unique folder name | returns empty hint",
+    "why": "Unique folder names keep a bare name with no parent hint."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "p",
+        "name": "app",
+        "path": "C:\\work\\payments\\app",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "p",
+          "name": "app",
+          "path": "C:\\work\\payments\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "a",
+          "name": "app",
+          "path": "C:\\work\\archive\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "payments",
+    "cell": "workbench-workspace-label | duplicate name under sibling dirs (payments) | hints nearest differing parent",
+    "why": "Nearest differing parent tells same-named folders apart."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "a",
+        "name": "app",
+        "path": "C:\\work\\archive\\app",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "p",
+          "name": "app",
+          "path": "C:\\work\\payments\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "a",
+          "name": "app",
+          "path": "C:\\work\\archive\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "archive",
+    "cell": "workbench-workspace-label | duplicate name under sibling dirs (archive) | hints nearest differing parent",
+    "why": "Nearest differing parent tells same-named folders apart."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "c",
+        "name": "app",
+        "path": "C:\\work\\app\\app",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "c",
+          "name": "app",
+          "path": "C:\\work\\app\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "d",
+          "name": "app",
+          "path": "D:\\work\\app\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "C:/work/app",
+    "cell": "workbench-workspace-label | duplicate name sharing parent chain (C:) | expands hint until different",
+    "why": "When parent names match all the way up, hint expands until the two paths differ."
+  },
+  {
+    "module": "apps/workbench/src/model/workspace-label.ts",
+    "export": "workspaceHint",
+    "input": [
+      {
+        "id": "d",
+        "name": "app",
+        "path": "D:\\work\\app\\app",
+        "branch": "",
+        "trusted": true,
+        "kind": "project",
+        "instructions": []
+      },
+      [
+        {
+          "id": "c",
+          "name": "app",
+          "path": "C:\\work\\app\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        },
+        {
+          "id": "d",
+          "name": "app",
+          "path": "D:\\work\\app\\app",
+          "branch": "",
+          "trusted": true,
+          "kind": "project",
+          "instructions": []
+        }
+      ]
+    ],
+    "output": "D:/work/app",
+    "cell": "workbench-workspace-label | duplicate name sharing parent chain (D:) | expands hint until different",
+    "why": "When parent names match all the way up, hint expands until the two paths differ."
+  }
+]

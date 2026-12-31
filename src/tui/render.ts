@@ -1,3 +1,4 @@
+import { circleNotice } from '../message_index.js';
 import { palette, sgrJoin, statusLight } from '../ink/theme.js';
 import { DATABASE_WAIT_STATUS } from '../locale.js';
 import type { LampState } from '../ink/theme.js';
@@ -20,8 +21,20 @@ import {
 import type { Picker } from '../ink/components/picker.js';
 import { planRows } from '../ink/components/plan_panel.js';
 import type { UserShellView } from '../user_shell.js';
-import { outputTail, plainJobOutput, shownEnd, type Job } from '../jobs.js';
-import { MAX_SECRET } from '../secrets.js';
+import {
+  outputTail,
+  plainJobOutput,
+  shownEnd,
+  type Job,
+  type JobRegistry,
+} from '../jobs.js';
+import {
+  SECRET_BOUNDARY_LOOKAHEAD,
+  identityShown,
+  secretByteLookaheadOf,
+  secretLookahead,
+  withSecretLookahead,
+} from '../secrets.js';
 import type { CompactionProgress } from '../compaction.js';
 import type { SubagentView } from './subagents.js';
 import { TranscriptFind, highlightMatches } from './transcript_find.js';
@@ -72,8 +85,10 @@ import {
   extensionRows,
   HIDDEN_TOOLS,
   backgroundJob,
+  messageColour,
   noticeRows,
   resultRows,
+  stripHtmlComments,
   thinkingRows,
   toolRow,
 } from './tool_rows.js';
@@ -93,11 +108,14 @@ import { withoutHookLines } from '../hook_display.js';
 // Of a job's output, its end is on the page.
 const PAGE_BYTES = 64_000;
 export interface ScreenState {
+  messageIndex?: Parameters<typeof circleNotice>[0];
   messages: Message[];
   notices: string[];
   // Where each notice goes: after the message with this id, `''` before the first message,
   // nothing (or no entry) after everything. Kept in step with `notices`.
   noticeAnchors?: (string | undefined)[];
+  // Optional indexed one-line display form folded in place of `notices[i]` when tools are folded.
+  noticeLines?: (string | undefined)[];
   welcome: string[];
   draft: string;
   draftCursor: number;
@@ -135,6 +153,7 @@ export interface ScreenState {
   /** Streaming, and the endpoint has not reported this session's usage yet. */
   usageUnreported?: boolean;
   flash: string;
+  flashLine?: string;
   // Extensions' status lines, at the right of the footer.
   extensionStatus?: { text: string; lamp: LampState }[];
   started: number;
@@ -169,7 +188,7 @@ export interface ScreenState {
   otherSessions?: { id: string; title: string; waiting: boolean }[];
   jobDetail?: Job;
   /** What a job printed, as it is shown: a saved secret's value reads as its name. */
-  jobText?: (text: string, sessionId: string) => string;
+  jobText?: JobRegistry['redact'];
   // This conversation's live device terminals for the strip, and the one the page shows.
   terminals?: TerminalView[];
   terminalDetail?: TerminalSession;
@@ -243,6 +262,8 @@ export interface ScreenState {
   busyTokens?: number;
   // While a model request is being tried again, why and which try: `timeout 3/10`.
   busyRetry?: string;
+  // MCP servers whose local tools list is being read before the turn starts.
+  busyLocalTools?: string[];
   // The header: thinking depth, the folder's git branch, and whether setup or trust is
   // asking (`gate`) or the session is up (`connected`).
   thinkingDepth?: string;
@@ -407,7 +428,10 @@ export function transcriptRows(
   const thinking = (text: string, done: boolean, seconds?: number): void => {
     if (
       !state.showThinking ||
-      !text.replace(/[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g, '')
+      !stripHtmlComments(text).replace(
+        /[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g,
+        '',
+      )
     )
       return;
     gap('thinking');
@@ -417,6 +441,7 @@ export function transcriptRows(
       [paletteRev(), width, 'thinking', done, seconds, expanded].join('\0'),
       () => thinkingRows(text, { done, seconds, expanded, width }),
     );
+    if (!laid.length) return;
     for (const row of laid) rows.push(row);
   };
   const shellRows = (
@@ -469,11 +494,14 @@ export function transcriptRows(
   // Each notice after the message it came after; one whose message is not on screen, and
   // one from before anchors existed, after everything as before.
   const anchors = state.noticeAnchors ?? [];
+  const lines = state.noticeLines ?? [];
   const shownIds = new Set(messages.map((message) => message.id));
   const placed = new Map<string, string[]>();
   const trailing: string[] = [];
   state.notices.forEach((note, index) => {
     const anchor = anchors[index];
+    const line = lines[index];
+    if (line && !state.showTools) note = line;
     if (anchor === undefined || (anchor !== '' && !shownIds.has(anchor)))
       trailing.push(note);
     else placed.set(anchor, [...(placed.get(anchor) ?? []), note]);
@@ -504,7 +532,7 @@ export function transcriptRows(
       note.startsWith('✖') ? '✖' : ' ',
       note.replace(/^✖\s*/, ''),
       '',
-      failed ? p.red : p.dim,
+      failed ? p.red : messageColour(note),
     );
   };
   for (const note of placed.get('') ?? []) noticeBlock(note);
@@ -549,7 +577,11 @@ export function transcriptRows(
       paletteRev(),
       width,
       state.showTools &&
-      (message.role === 'tool' || message.tool_calls?.length || message.shell)
+      (message.role === 'tool' ||
+        message.tool_calls?.length ||
+        message.shell ||
+        message.jobDetails ||
+        message.hook)
         ? 1
         : 0,
       state.showThinking && message.thinking ? 1 : 0,
@@ -602,12 +634,17 @@ export function transcriptRows(
     }
     if (message.internal === 'hook_notice') {
       if (message.hook?.kind === 'allowed' && !state.showHookAllow) return;
-      noticeBlock(message.display || message.content);
+      const line = circleNotice(state.messageIndex, message);
+      if (line && !state.showTools) rows.push(...noticeRows(line, width));
+      else noticeBlock(message.display || message.content);
       return;
     }
     if (message.internal === 'job_notice') {
       gap('notice');
-      rows.push(...noticeRows(message.display ?? '', width));
+      const line = message.resultLine ?? message.display ?? '';
+      rows.push(...noticeRows(line, width));
+      if (state.showTools && message.jobDetails)
+        noticeBlock(message.jobDetails);
     } else if (message.role === 'user')
       user(message.display ?? message.content);
     else if (message.role === 'assistant') {
@@ -658,6 +695,10 @@ export function transcriptRows(
         if (!result) first = false;
         if (HIDDEN_TOOLS.has(call.name)) continue;
         gap('tool');
+        if (!state.showTools && result?.resultLine) {
+          rows.push(...noticeRows(result.resultLine, width));
+          continue;
+        }
         if (agent) links.push([rows.length, agent.id]);
         rows.push(
           toolRow(
@@ -907,6 +948,12 @@ export function renderScreen(
   const laidWidth = Math.max(12, state.layoutWidth ?? width);
   const p = palette();
   const bottom: string[] = [];
+  const retry =
+    state.busy &&
+    state.busyRetry &&
+    !state.showTools &&
+    state.messageIndex?.('circle.model_request_retrying');
+
   let cursorInBottom: { index: number; col: number } | undefined;
   if (state.picker)
     bottom.push(
@@ -1024,14 +1071,18 @@ export function renderScreen(
     // The frame says whose turn it is: the rainbow runs while the model works.
     const seconds = (Date.now() - state.started) / 1000;
     const waiting = state.storeWait ? DATABASE_WAIT_STATUS : '';
+    const syncDetail = state.busyLocalTools?.length
+      ? `reading local tools from ${state.busyLocalTools.join(', ')}`
+      : undefined;
     const label = waiting
       ? ''
       : state.busy
-        ? busyLabel(
+        ? retry ||
+          busyLabel(
             state.busyRetry ? 'Retrying' : (state.busyVerb ?? 'Brewing'),
             seconds,
             state.busyTokens ?? 0,
-            state.busyRetry,
+            state.busyRetry ?? syncDetail,
           )
         : '';
     if (waiting)
@@ -1085,7 +1136,9 @@ export function renderScreen(
           contextWindow: state.contextWindow,
           unreported: state.usageUnreported,
         },
-        state.flash,
+        retry && retry === state.flashLine
+          ? ''
+          : (!state.showTools && state.flashLine) || state.flash,
         width,
         state.extensionStatus,
         true,
@@ -1166,17 +1219,38 @@ export function renderScreen(
     const job = state.jobDetail;
     let output = '';
     try {
+      const jobText = state.jobText;
+      const byteLookahead = jobText ? secretByteLookaheadOf(jobText) : 0;
+      const extra = jobText
+        ? byteLookahead === undefined
+          ? Infinity
+          : Math.max(SECRET_BOUNDARY_LOOKAHEAD, byteLookahead)
+        : 0;
       const text = plainJobOutput(
         outputTail(
           job.outputPath,
-          PAGE_BYTES + MAX_SECRET,
+          PAGE_BYTES + extra,
           Math.max(20, height * 2),
         ),
       );
       output = shownEnd(
         text,
         PAGE_BYTES,
-        (text) => state.jobText?.(text, job.sessionId) ?? text,
+        jobText
+          ? withSecretLookahead(
+              (value: string) =>
+                jobText(
+                  value,
+                  job.sessionId,
+                  undefined,
+                  undefined,
+                  undefined,
+                  job.origin?.secretNames,
+                ),
+              () => secretLookahead(jobText),
+              () => secretByteLookaheadOf(jobText),
+            )
+          : identityShown,
       );
     } catch {
       output = 'Output is unavailable.';
@@ -1233,6 +1307,7 @@ export function renderScreen(
       ...(state.workflowCommand
         ? { commandActivity: state.workflowCommand }
         : {}),
+      showTools: state.showTools,
       expanded: Boolean(state.thinkingExpanded),
       ...(state.thinkingSeconds
         ? { thinkingSeconds: state.thinkingSeconds }

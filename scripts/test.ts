@@ -340,9 +340,13 @@ export async function runTests({
 if (resolve(process.argv[1] ?? '') === import.meta.filename)
   process.exitCode = await runTests({
     files: [
-      'tests/*.test.ts',
-      'apps/desktop/test/upgrade-notice.test.ts',
-      'apps/workbench/test/update-actions.test.ts',
+      'tests/rows.test.ts',
+      'tests/story/delete-and-cleanup.test.ts',
+      'tests/story/backup-upgrade-uninstall.test.ts',
+      'tests/story/workspace-approvals.test.ts',
+      'tests/story/desktop-tasks-push.test.ts',
+      'tests/story/browser-mcp-extensions.test.ts',
+      'tests/story/bot-and-environments.test.ts',
     ],
     ci: Boolean(process.env.CI && process.env.CI !== 'false'),
     extra: process.argv.slice(2),

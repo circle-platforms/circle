@@ -101,11 +101,16 @@ function canonicalOrResolved(path: string): string {
  */
 export function instructionCeilingFor(workspace: string): string {
   const target = canonicalOrResolved(workspace);
-  const tempRoots = [tmpdir(), process.env.CIRCLE_TEST_SHORT_NAME_TEMP].filter(
-    (value): value is string => Boolean(value),
-  );
-  for (const temp of tempRoots) {
-    const root = canonicalOrResolved(temp);
+  // Check the deepest temp root first so a nested CIRCLE_TEST_SHORT_NAME_TEMP inside tmpdir()
+  // (or vice versa) stops at the inner test scratch folder rather than the outer temp root.
+  const tempRoots = [
+    ...new Set(
+      [tmpdir(), process.env.CIRCLE_TEST_SHORT_NAME_TEMP]
+        .filter((value): value is string => Boolean(value))
+        .map(canonicalOrResolved),
+    ),
+  ].sort((a, b) => b.length - a.length);
+  for (const root of tempRoots) {
     const rel = relative(root, target);
     if (
       rel !== '' &&

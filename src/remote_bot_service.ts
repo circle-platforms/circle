@@ -42,9 +42,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** The sealed copies of one member's saved secrets a frame may bring: far more than anyone saves, and a frame is bounded anyway. */
-const MAX_MEMBER_SECRETS = 1024;
-
 /**
  * What a frame of the Hub says of the member it is for: his own workspace (an absolute path), how many requests may run
  * at once, the credential that stands for him on the Hub's own tools with the address it is good for, and the passwords he
@@ -95,7 +92,6 @@ export function frameContext(frame: {
   if (frame.memberSecrets !== undefined) {
     if (
       !Array.isArray(frame.memberSecrets) ||
-      frame.memberSecrets.length > MAX_MEMBER_SECRETS ||
       !frame.memberSecrets.every(isSealedSecret)
     )
       throw new BotError(400, 'invalid_request', 'invalid member secrets');
@@ -303,17 +299,7 @@ export async function serveRemoteBot(directory: string) {
         }
         try {
           const chunks: Buffer[] = [];
-          let size = 0;
-          for await (const chunk of request) {
-            size += chunk.length;
-            if (size > 128 * 1024)
-              throw new BotError(
-                413,
-                'invalid_request',
-                'request payload too large',
-              );
-            chunks.push(chunk);
-          }
+          for await (const chunk of request) chunks.push(chunk);
           const frame = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
             owner?: string;
             op?:

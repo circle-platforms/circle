@@ -10,6 +10,7 @@ import type {
   RuntimeReply,
 } from '../../../desktop/src/runtime-protocol';
 import { RuntimeTokenBuffer } from '../../../desktop/src/runtime-token-stream';
+import { formatDesktopError } from './desktop-error-text';
 import type {
   Attachment,
   ActionFailure,
@@ -37,7 +38,6 @@ import {
   commandWord,
 } from '../../../../src/tui/slash_commands';
 import { saveExport } from '../host';
-import { MAX_PROMPT_PAYLOAD } from '../../../desktop/src/runtime-protocol';
 import { entryLine, today } from '../../../../src/memory_line';
 import { GOAL_TEXT_REFUSED } from '../../../../src/session_goal';
 import { t } from '../i18n/index.ts';
@@ -132,8 +132,6 @@ function retryOf(
 
 /** The files that go with a command, as the runtime takes them. */
 type GivenFiles = { files: string; attachments: Attachment[] };
-const tooLarge = () =>
-  t('the message and its files are over 64 MB; remove some pictures or PDFs');
 
 /** Local drafts/view preferences are separate from core-owned history and execution state. */
 export class LiveRuntime implements RuntimePort {
@@ -357,7 +355,6 @@ export class LiveRuntime implements RuntimePort {
     }
   };
   private bufferToken(delta: RuntimeTokenDelta) {
-    if (this.tokenPending.length >= 4096) this.tokenPending = [];
     this.tokenPending.push(delta);
   }
   private resyncTokens(attempt = 0) {
@@ -521,14 +518,20 @@ export class LiveRuntime implements RuntimePort {
   ) {
     if (this.disposed) return;
     if (error instanceof SessionActionError) sessionId = error.sessionId;
-    const detail = presentHostError(
-      error instanceof Error ? error.message : t('runtime action failed'),
-    );
+    const formatted = formatDesktopError(error, t('runtime action failed'));
+    const detail =
+      formatted.number !== undefined
+        ? formatted.detail
+        : presentHostError(formatted.detail);
     const held = timedOutCommand(detail);
-    const message = held
-      ? t('Circle did not answer in {seconds}s', { seconds: held.seconds }) +
-        (held.command ? ` · ${held.command}` : '')
-      : detail;
+    const message =
+      formatted.number !== undefined
+        ? formatted.headline
+        : held
+          ? t('Circle did not answer in {seconds}s', {
+              seconds: held.seconds,
+            }) + (held.command ? ` · ${held.command}` : '')
+          : detail;
     // A channel the runtime has kept can hold a new conversation out of the
     // state it last sent. Say the failure where the person is looking, not
     // nowhere: dropping it was the reason a wait left no trace at all.
@@ -539,11 +542,14 @@ export class LiveRuntime implements RuntimePort {
       : this.snapshot.activeSessionId;
     const failure: ActionFailure = {
       message,
-      kind: held ? 'timeout' : 'failed',
+      kind: held || formatted.number === 1001 ? 'timeout' : 'failed',
       at: new Date().toISOString(),
+      ...(formatted.number !== undefined
+        ? { number: formatted.number, level: formatted.level }
+        : {}),
       detail,
       // A command that timed out may still run: sending it again could do it twice
-      ...(retry && !held ? { retry } : {}),
+      ...(retry && !held && formatted.number !== 1001 ? { retry } : {}),
     };
     this.sessionErrors.set(shown, message);
     this.sessionFailures.set(shown, failure);
@@ -605,9 +611,6 @@ export class LiveRuntime implements RuntimePort {
     };
     const rows = this.commandNotices.get(sessionId) ?? [];
     rows.push({ row, anchor });
-    // The newest answers are the ones worth re-reading; an old window's list
-    // stays bounded.
-    if (rows.length > 40) rows.splice(0, rows.length - 40);
     this.commandNotices.set(sessionId, rows);
     this.snapshot = {
       ...this.snapshot,
@@ -789,6 +792,13 @@ export class LiveRuntime implements RuntimePort {
                 : t('runtime action failed')),
           ),
           {
+            ...(reply.errorNumber !== undefined
+              ? {
+                  errorNumber: reply.errorNumber,
+                  errorLevel: reply.errorLevel ?? 'error',
+                  rawError: reply.error,
+                }
+              : {}),
             ...(reply.errorStatus !== undefined
               ? { status: reply.errorStatus }
               : {}),
@@ -819,11 +829,17 @@ export class LiveRuntime implements RuntimePort {
       }
       return reply.data;
     })().catch((error) => {
-      throw new SessionActionError(
-        error instanceof Error ? error.message : t('runtime action failed'),
-        sessionId,
-        error,
-      );
+      const message =
+        error instanceof Error && error.message
+          ? error.message
+          : error &&
+              typeof error === 'object' &&
+              'message' in error &&
+              typeof (error as { message?: unknown }).message === 'string' &&
+              (error as { message: string }).message
+            ? (error as { message: string }).message
+            : t('runtime action failed');
+      throw new SessionActionError(message, sessionId, error);
     });
     if (reportFailure) {
       const retry = retryOf(name, payload);
@@ -839,7 +855,15 @@ export class LiveRuntime implements RuntimePort {
    * stays as it was.
    */
   private async stoppedRuntimeError(error: unknown): Promise<unknown> {
-    const message = error instanceof Error ? error.message : String(error);
+    const message =
+      error instanceof Error
+        ? error.message
+        : error &&
+            typeof error === 'object' &&
+            'message' in error &&
+            typeof (error as { message?: unknown }).message === 'string'
+          ? (error as { message: string }).message
+          : String(error);
     // Electron's wrapping of a rejected invoke: `Error invoking remote method
     // '<channel>': Error: <message>`.
     const said =
@@ -1107,10 +1131,7 @@ export class LiveRuntime implements RuntimePort {
   ): Promise<BeginResult> => {
     const text = input.text.trim();
     if (!text) throw Error(t('prompt is empty'));
-    if (
-      input.attachments !== undefined &&
-      (!Array.isArray(input.attachments) || input.attachments.length > 16)
-    )
+    if (input.attachments !== undefined && !Array.isArray(input.attachments))
       throw Error('invalid attachments');
     await this.changes;
     const workspaceId = input.workspaceId || undefined;
@@ -1399,8 +1420,6 @@ export class LiveRuntime implements RuntimePort {
             { names: taken.refused.join(', ') },
           ),
         };
-      if (JSON.stringify(taken?.given ?? '').length > MAX_PROMPT_PAYLOAD)
-        return { notice: tooLarge() };
       this.change((state) => {
         const target = state.sessions.find((item) => item.id === session.id);
         if (target?.draft === session.draft) target.draft = '';
@@ -1462,9 +1481,6 @@ export class LiveRuntime implements RuntimePort {
       ...folded,
       kind,
     };
-    // Said here, with the message left in the box, rather than as a refused command
-    if (JSON.stringify(payload).length > MAX_PROMPT_PAYLOAD)
-      return { notice: tooLarge() };
     await this.native('prompt', payload, session.id);
     this.change((state) => {
       const item = state.sessions.find((item) => item.id === session.id);

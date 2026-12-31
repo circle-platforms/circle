@@ -227,7 +227,7 @@ export async function runSchedule(
           `${run.status} · ${formatWhen(run.ended_at)} · ${run.kind} · log ${run.log}`,
         );
       }
-      const history = readHistory(record.name, home).slice(-5);
+      const history = readHistory(record.name, home);
       if (history.length) {
         say('  recent runs');
         for (const run of history)
@@ -323,8 +323,7 @@ export async function runSchedule(
       );
       const upcoming = records
         .filter((r) => !r.paused && !r.done && r.next_run !== null)
-        .sort((a, b) => (a.next_run ?? 0) - (b.next_run ?? 0))
-        .slice(0, 3);
+        .sort((a, b) => (a.next_run ?? 0) - (b.next_run ?? 0));
       for (const r of upcoming)
         say(`next · ${r.name} · ${formatWhen(r.next_run)}`);
       return problems.length ? 1 : 0;

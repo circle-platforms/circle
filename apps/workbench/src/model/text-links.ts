@@ -39,12 +39,8 @@ export function textParts(text: string): TextPart[] {
   for (const match of text.matchAll(
     /\bhttps:\/\/[^\s"'`<>\\{}|\u2018\u2019\u201C\u201D\u00AB\u00BB\u2026]+/gi,
   )) {
-    // Longer than any address a person opens, or cut off before its end: it stays text
-    if (
-      match[0].length > 2048 ||
-      text[match.index + match[0].length] === '\u2026'
-    )
-      continue;
+    // Cut off before its end: it stays text
+    if (text[match.index + match[0].length] === '\u2026') continue;
     const url = withoutTrailing(splitAutolink(match[0]).url);
     if (!URL.canParse(url) || !new URL(url).hostname) continue;
     add(text.slice(end, match.index));

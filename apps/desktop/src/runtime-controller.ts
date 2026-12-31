@@ -21,7 +21,12 @@ import {
   goalView,
   type AutomationView,
 } from '../../../src/session_automation.js';
-import { AutomationRefused, openedGoal } from '../../../src/session_goal.js';
+import {
+  AutomationRefused,
+  openedGoal,
+  UnreadableGoalError,
+  type SessionGoal,
+} from '../../../src/session_goal.js';
 import { goalAndLoops, meansGoal } from './goal-state.js';
 import { circleDataFolders } from './data-folders';
 import { DesktopKnowledge } from './knowledge-service';
@@ -36,7 +41,6 @@ import {
 import { commandExecutionReceipt } from '../../../src/command_process.js';
 import { canonicalPath } from '../../../src/paths.js';
 import { readPlanFolderFile } from './plan-folder.js';
-import { redactRuntimeOutput } from './runtime-exit';
 import type { ResolveInputsRequest } from '../../../src/input_outbox.js';
 import { spawnPty } from './workspace/native-pty.js';
 import { createTerminalCommandLauncher } from './workspace/command-terminal.js';
@@ -95,7 +99,6 @@ import type { Extension, ExtensionCommand } from '../../../src/extensions.js';
 import { SessionRuntimeManager } from '../../../src/session_manager.js';
 import {
   checkoutTarget,
-  createCheckout,
   createGeneratedCheckout,
   listCheckoutBranches,
   listCheckouts,
@@ -124,6 +127,11 @@ import type {
 } from '../../../src/types.js';
 import type { ApprovalDecision } from '../../../src/harness.js';
 import type { ModelCompletionFailureCode } from '../../../src/model_completion.js';
+import {
+  circleNotice,
+  circleNoticeZh,
+  expiredSignIn,
+} from '../../../src/message_index.js';
 import { completionFailure } from '../../../src/model_completion.js';
 import { ModelCompletionFailure } from '../../../src/model_completion.js';
 import {
@@ -157,7 +165,6 @@ import {
   HUB_SERVER,
   hubComponentsAt,
   hubEndpoint,
-  keepHubPlaceholders,
   loginToHub,
   removeHub,
   type HubDiscoveryInfo,
@@ -184,7 +191,7 @@ import {
   substituteArguments,
 } from '../../../src/commands.js';
 import { BUILTIN_SKILL_SOURCE, loadSkillBody } from '../../../src/skills.js';
-import { attachmentFromBase64, MAX_MEDIA_BYTES } from '../../../src/media.js';
+import { attachmentFromBase64 } from '../../../src/media.js';
 import { readPrompt } from '../../../src/system_prompt.js';
 import {
   toMarkdown,
@@ -238,7 +245,6 @@ import type { LocalTerminalRow } from './contracts';
 import {
   expandVariables,
   loadSecrets,
-  MAX_SECRET,
   removeSecret,
   saveSecret,
   secretNames,
@@ -351,8 +357,7 @@ import {
 } from '../../../src/secret_prompt.js';
 import {
   elapsed,
-  outputTail,
-  shownEnd,
+  plainJobOutput,
   type Job as BackgroundJob,
 } from '../../../src/jobs.js';
 import {
@@ -384,8 +389,8 @@ import {
 /** A folder as it was when the person opened it. */
 interface WorkspaceBinding {
   canonical: string;
-  dev: number;
-  ino: number;
+  dev: string;
+  ino: string;
 }
 const WORKSPACE_ELSEWHERE =
   'workspace root changed; reopen and authorize the folder';
@@ -402,7 +407,6 @@ const WITHOUT_FOLDER = new Set<string>([
   'open-workspace',
   'set-default-workspace',
   'set-task-folder',
-  'create-checkout',
   'delete-session',
   'archive-session',
   'archive-workspace',
@@ -523,16 +527,15 @@ function failureCauseOf(
 }
 const identity = (path: string) =>
   createHash('sha256').update(path).digest('hex').slice(0, 24);
-const text = (value: unknown, label: string, max = 1_000_000) => {
-  if (typeof value !== 'string' || value.length > max)
-    throw Error(`invalid ${label}`);
+const text = (value: unknown, label: string) => {
+  if (typeof value !== 'string') throw Error(`invalid ${label}`);
   return value;
 };
 /** How often a conversation on screen that another Circle has is looked at. */
 const VIEWED_WATCH_MS = 2000;
 /** The pictures and PDFs that came with a message or with a goal. */
 const givenMedia = (value: unknown): MediaAttachment[] => {
-  if (value !== undefined && (!Array.isArray(value) || value.length > 16))
+  if (value !== undefined && !Array.isArray(value))
     throw Error('invalid attachments');
   return (
     (value ?? []) as {
@@ -542,14 +545,9 @@ const givenMedia = (value: unknown): MediaAttachment[] => {
     }[]
   ).map((item) =>
     attachmentFromBase64(
-      // up to the core's 20 MiB, as base64 behind a data: prefix
-      text(
-        item.content,
-        'attachment',
-        Math.ceil(MAX_MEDIA_BYTES / 3) * 4 + 100,
-      ).replace(/^data:[^;]+;base64,/, ''),
+      text(item.content, 'attachment').replace(/^data:[^;]+;base64,/, ''),
       item.mime,
-      text(item.name, 'filename', 500),
+      text(item.name, 'filename'),
     ),
   );
 };
@@ -569,10 +567,6 @@ const folderContains = (parent: string, child: string): boolean => {
     !relation.startsWith(`..${sep}`)
   );
 };
-// The app has room for longer diffs than the terminal's card.
-const DIFF_ROWS = 400;
-/** Of a job's output, its end is in the window. */
-const JOB_OUTPUT_BYTES = 32_768;
 // The tools that change files; a recorded browser script is one the model wrote
 const FILE_TOOLS = [
   'write_file',
@@ -648,10 +642,10 @@ function changedPaths(name: string, args: Record<string, unknown>): string[] {
   const path = String(args.file_path ?? args.path ?? '');
   return path ? [path] : [];
 }
-// A file's text, or undefined when it is missing, too large or not text.
+// A file's text, or undefined when it is missing or not text.
 function readText(path: string): string | undefined {
   try {
-    if (!existsSync(path) || statSync(path).size > 256 * 1024) return undefined;
+    if (!existsSync(path)) return undefined;
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
       readFileSync(path),
     );
@@ -676,26 +670,6 @@ interface Streaming {
   text: string;
   thinking: string;
 }
-function findLegacySkillPacks(
-  legacyRoot?: string,
-  currentRoot?: string,
-): string[] {
-  if (!legacyRoot) return [];
-  if (currentRoot && resolve(legacyRoot) === resolve(currentRoot)) return [];
-  try {
-    const packs: string[] = [];
-    for (const entry of readdirSync(legacyRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
-      if (!existsSync(join(legacyRoot, entry.name, 'pack.json'))) continue;
-      if (currentRoot && existsSync(join(currentRoot, entry.name, 'pack.json')))
-        continue;
-      packs.push(entry.name);
-    }
-    return packs.sort();
-  } catch {
-    return [];
-  }
-}
 
 export interface ControllerOptions {
   home: string;
@@ -715,7 +689,6 @@ export interface ControllerOptions {
   workspace?: string;
   userHome?: string;
   localSkillsRoot?: string;
-  legacySkillsRoot?: string;
   model?: ChatModel;
   catalog?: (home: string) => ModelCatalog;
   emit: (update: RuntimeUpdate) => void;
@@ -764,6 +737,8 @@ export interface ControllerOptions {
 type RowMemo = Map<string, { parts: readonly unknown[]; row: Message }>;
 /** A notice placed after a stored row rather than stored in the history itself. */
 interface AnchoredNotice {
+  folderEvent?: string;
+  signInExpired?: boolean;
   automationNotice?: AutomationNotice;
   id: string;
   after: string | null;
@@ -813,6 +788,7 @@ export class RuntimeController {
       text: string;
       at: string;
       planCompleted?: number;
+      folderEvent?: string;
     }[]
   >();
   private runtimes = new SessionRuntimeManager((workspace, sessionId) =>
@@ -868,6 +844,7 @@ export class RuntimeController {
       text: string;
       at: string;
       completionFailure?: ModelCompletionFailureCode;
+      signInExpired?: boolean;
       /** Why the endpoint did not answer; a turn stopped for it is kept to go on from. */
       failureCause?: Message['failureCause'];
     }[]
@@ -905,6 +882,10 @@ export class RuntimeController {
   private turns = new Map<
     string,
     { status: TurnStatus; started: number; waited: number; since?: number }
+  >();
+  private localToolsSyncing = new Map<
+    string,
+    { servers: string[]; started: number }
   >();
   private error?: string;
   // Cancels the publication publishSoon scheduled, while one waits.
@@ -1072,9 +1053,6 @@ export class RuntimeController {
     const workspace =
       options.workspace ?? saved?.workspace ?? this.startFolder(settings);
     mkdirSync(workspace, { recursive: true });
-    // The Hub extension's entry names the placeholders a Hub's skills use; one connected before it did gets them
-    if (keepHubPlaceholders(settings))
-      saveSettingsChange(this.home, keepHubPlaceholders);
     try {
       this.active = this.runtime(workspace, saved?.sessionId);
     } catch (error) {
@@ -1559,6 +1537,7 @@ export class RuntimeController {
     sessionId: string,
     workspace: string,
     ofTasks = true,
+    deleteOwned = false,
   ): Promise<void> {
     const owned = new Map<string, string>();
     owned.set(sessionId, workspace);
@@ -1584,7 +1563,8 @@ export class RuntimeController {
       await this.workspaceServices
         .get(this.workspaceRoots.get(root)?.canonical ?? root)
         ?.releaseSession(id);
-      if (id !== sessionId) await this.options.beforeDelete?.(id);
+      if (deleteOwned && id !== sessionId)
+        await this.options.beforeDelete?.(id);
     }
   }
 
@@ -1675,8 +1655,8 @@ export class RuntimeController {
     let now: WorkspaceBinding | undefined;
     try {
       const canonical = realpathSync.native(workspace);
-      const { dev, ino } = statSync(canonical);
-      now = { canonical, dev, ino };
+      const { dev, ino } = statSync(canonical, { bigint: true });
+      now = { canonical, dev: String(dev), ino: String(ino) };
     } catch {
       /* Nothing there, or nothing this user may look at. */
     }
@@ -1690,15 +1670,15 @@ export class RuntimeController {
   private bindWorkspace(workspace: string): void {
     requireFolder(workspace);
     const canonical = realpathSync.native(workspace);
-    const { dev, ino } = statSync(canonical);
-    const now = { canonical, dev, ino };
+    const info = statSync(canonical, { bigint: true });
+    const now = { canonical, dev: String(info.dev), ino: String(info.ino) };
     for (const name of [workspace, canonical]) {
       const bound = this.workspaceRoots.get(name);
       if (bound && bound.canonical !== canonical)
         throw Error(WORKSPACE_ELSEWHERE);
     }
     const bound = this.workspaceRoots.get(canonical);
-    if (bound && (bound.dev !== dev || bound.ino !== ino))
+    if (bound && (bound.dev !== now.dev || bound.ino !== now.ino))
       this.adoptWorkspace(now);
     for (const name of [workspace, canonical])
       if (!this.workspaceRoots.has(name)) this.workspaceRoots.set(name, now);
@@ -2042,7 +2022,7 @@ export class RuntimeController {
     sessionId: string | undefined,
     p: Record<string, unknown>,
   ): Promise<Record<string, never>> {
-    const id = text(p.id, 'interaction', 200);
+    const id = text(p.id, 'interaction');
     const pending = this.pending.get(id);
     if (
       !pending ||
@@ -2059,7 +2039,7 @@ export class RuntimeController {
         ? row.command.trim()
         : '';
     if (!shown) throw Error('only a command can move into a terminal tab');
-    const session = text(p.terminal, 'terminal', 200);
+    const session = text(p.terminal, 'terminal');
     if (!isLocalTerminal(session))
       throw Error("that is not one of the user's terminal tabs");
     const still = () =>
@@ -2081,7 +2061,6 @@ export class RuntimeController {
     const answer = `reject: the user moved this command into ${name}; it was typed there. Do not call execute. Use terminal_wait on ${session} if you still need the result.`;
     this.pending.delete(id);
     this.history.push({ ...row, status: 'recorded', decision: answer });
-    this.history = this.history.slice(-100);
     pending.resolve(answer);
     return {};
   }
@@ -2923,7 +2902,7 @@ export class RuntimeController {
 
   private async workspaceCommand(command: RuntimeCommand): Promise<unknown> {
     this.metadata.refresh();
-    const id = text(command.sessionId, 'session', 200);
+    const id = text(command.sessionId, 'session');
     const row = this.store.get(id);
     if (!row) throw Error('session not found');
     if (this.runtimes.lifecycle(id) !== 'open')
@@ -3016,7 +2995,7 @@ export class RuntimeController {
       return readPlanFolderFile(
         row.workspace,
         this.home,
-        text(request.params?.path, 'path', 4096),
+        text(request.params?.path, 'path'),
       );
     if (request.service === 'operations') {
       // The record of what was done is Circle's own: it is read and acknowledged also when the
@@ -3025,7 +3004,7 @@ export class RuntimeController {
       const ledger = await this.ledger();
       if (request.method === 'list')
         return ledger.list({ ...request.params, sessionId: id });
-      const operationId = text(request.params?.id, 'operation', 200);
+      const operationId = text(request.params?.id, 'operation');
       let before: number | undefined;
       let found = false;
       do {
@@ -3036,7 +3015,7 @@ export class RuntimeController {
       } while (true);
       if (!found) throw Error('operation is not owned by this session');
       return ledger.acknowledgeUnknown(operationId, {
-        note: text(request.params?.note, 'review note', 4096),
+        note: text(request.params?.note, 'review note'),
       });
     }
     const workspace = this.trustedWorkspace(row.workspace);
@@ -3134,20 +3113,10 @@ export class RuntimeController {
     const taskSuffix = task && task.attempt > 1 ? ` · #${task.attempt}` : '';
     const taskTitle = task
       ? taskPrefix +
-        Array.from(
-          task.spec.prompt
-            .trim()
-            .split(/\r\n|\r|\n/u)[0]!
-            .replace(/\s+/gu, ' '),
-        )
-          .slice(
-            0,
-            Math.min(
-              task.attempt > 1 ? 90 : 100,
-              100 - Array.from(taskPrefix + taskSuffix).length,
-            ),
-          )
-          .join('') +
+        task.spec.prompt
+          .trim()
+          .split(/\r\n|\r|\n/u)[0]!
+          .replace(/\s+/gu, ' ') +
         taskSuffix
       : undefined;
     let runtime: AgentRuntime;
@@ -3484,7 +3453,8 @@ export class RuntimeController {
             : job.kind === 'call'
               ? ('watch' as const)
               : job.kind,
-        title: job.title,
+        title: job.workflow?.line ?? job.title,
+        ...(job.workflow?.lineZh ? { titleZh: job.workflow.lineZh } : {}),
         // A job that runs no command, such as a workflow's run, has its title there: it is none to show and copy
         ...(job.command && (job.kind === 'shell' || job.kind === 'adopted')
           ? { command: job.command }
@@ -3604,6 +3574,8 @@ export class RuntimeController {
             sessionId: job.sessionId,
             jobId: `${job.sessionId}:${job.id}`,
             name: run.name,
+            logLine: run.logLine,
+            ...(run.logLineZh ? { logLineZh: run.logLineZh } : {}),
             status: run.status,
             phase: phaseNow,
             done: progress.done,
@@ -3690,7 +3662,7 @@ export class RuntimeController {
   }
   /** A job's tail, read again only when its file has grown. An ended job's never changes. */
   private jobOutput(
-    job: Pick<BackgroundJob, 'outputPath' | 'status' | 'sessionId'>,
+    job: Pick<BackgroundJob, 'outputPath' | 'status' | 'sessionId' | 'origin'>,
     outputs: Map<string, JobOutput>,
     runtime: AgentRuntime,
   ): string {
@@ -3699,17 +3671,40 @@ export class RuntimeController {
       outputs.set(job.outputPath, known);
       return known.text;
     }
-    if (!existsSync(job.outputPath)) return '';
-    const size = statSync(job.outputPath).size;
-    const shown = (text: string) => runtime.jobs.redact(text, job.sessionId);
-    const text =
-      known?.size === size
-        ? shown(known.text)
-        : shownEnd(
-            outputTail(job.outputPath, JOB_OUTPUT_BYTES + MAX_SECRET),
-            JOB_OUTPUT_BYTES,
-            shown,
-          );
+    const shown = (text: string) =>
+      runtime.jobs.redact(
+        text,
+        job.sessionId,
+        undefined,
+        undefined,
+        undefined,
+        job.origin?.secretNames,
+      );
+    let size: number | undefined;
+    let text: string;
+    try {
+      size = statSync(job.outputPath).size;
+      text =
+        known?.size === size
+          ? shown(known.text)
+          : shown(
+              plainJobOutput(readFileSync(job.outputPath, 'utf8')).trimEnd(),
+            );
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'ENOENT') return `output file not found: ${job.outputPath}`;
+      if (code === 'ERR_STRING_TOO_LONG' || code === 'ERR_FS_FILE_TOO_LARGE') {
+        const message = `output exceeds V8 string limit; read ${job.outputPath}`;
+        if (size !== undefined)
+          outputs.set(job.outputPath, {
+            size,
+            text: message,
+            final: job.status !== 'running',
+          });
+        return message;
+      }
+      throw error;
+    }
     outputs.set(job.outputPath, {
       size,
       text,
@@ -3878,6 +3873,12 @@ export class RuntimeController {
     },
   ): Message[] {
     const { labels, priced, showHookAllow, attempts, anchored } = made;
+    const actual =
+      this.runtimes.get(id) ??
+      [...this.taskRuntimes.values()].find(
+        (runtime) => runtime.session.id === id,
+      );
+    const lookup = actual?.messages;
     const turns = this.turnUsage.get(id) ?? {};
     const result: Message[] = [];
     const calls = new Map<string, { row: Message; at: number }>();
@@ -3927,11 +3928,13 @@ export class RuntimeController {
       if (raw.internal === 'hook_notice') {
         if (raw.hook?.kind === 'allowed' && !showHookAllow) continue;
         result.push(
-          reuse(node.id, [node], () => ({
+          reuse(node.id, [node, lookup], () => ({
             id: node.id,
             parentId: node.parent,
             role: 'notice',
             text: raw.display ?? raw.content,
+            resultLine: circleNotice(lookup, raw),
+            resultLineZh: circleNoticeZh(lookup, raw),
             ...(raw.hook ? { hookNotice: raw.hook } : {}),
             at: new Date(node.created).toISOString(),
           })),
@@ -3960,6 +3963,8 @@ export class RuntimeController {
               })),
               tool: {
                 ...tool,
+                resultLine: raw.resultLine,
+                ...(raw.resultLineZh ? { resultLineZh: raw.resultLineZh } : {}),
                 output: raw.content,
                 status: raw.status ?? 'success',
                 agentIds: ids,
@@ -4089,21 +4094,18 @@ export class RuntimeController {
         completionFailure(raw);
       if (completion)
         result.push(
-          reuse(`completion-${node.id}`, [node], () => ({
+          reuse(`completion-${node.id}`, [node, lookup], () => ({
             id: `completion-${node.id}`,
             parentId: node.id,
             role: 'notice',
             text: `✖ ${completion.message}`,
+            resultLine: lookup?.('circle.turn_failed'),
+            resultLineZh: lookup?.zh?.('circle.turn_failed'),
             completionFailure: completion.code,
             at: base.at,
           })),
         );
     }
-    const actual =
-      this.runtimes.get(id) ??
-      [...this.taskRuntimes.values()].find(
-        (runtime) => runtime.session.id === id,
-      );
     const shellAnchors = new Map<string | null, string>();
     for (const view of actual?.userShells.views ?? []) {
       if (
@@ -4189,6 +4191,8 @@ export class RuntimeController {
         parentId: failure.after,
         role: 'notice',
         text: failure.text,
+        resultLine: circleNotice(lookup, failure),
+        resultLineZh: circleNoticeZh(lookup, failure),
         at: failure.at,
         ...(failure.automationNotice
           ? { automationNotice: failure.automationNotice }
@@ -4418,7 +4422,9 @@ export class RuntimeController {
         (!owner || owner.viewOnly) && sessionOccupied(this.home, row.id);
       // A goal whose first turn never began is all that such a conversation has
       const started =
-        !row.title && !history.messages.length && this.store.goal(row.id);
+        !row.title && !history.messages.length
+          ? this.readSavedGoal(row.id)
+          : undefined;
       const unusable = this.workspaceProblem(row.workspace);
       const executionRootValid = !unusable;
       return {
@@ -4436,7 +4442,9 @@ export class RuntimeController {
         ),
         ...(history.usedTasks ? { usedTasks: true } : {}),
         title:
-          row.title || (started && goalView(started)?.title) || 'new session',
+          row.title ||
+          (started?.goal && goalView(started.goal)?.title) ||
+          (started?.unreadable ? 'unreadable saved goal' : 'new session'),
         workspaceId: identity(row.origin_workspace ?? row.workspace),
         executionPath: row.workspace,
         ...(unusable ? { folderProblem: unusable } : {}),
@@ -4520,6 +4528,36 @@ export class RuntimeController {
       previousSessionId: this.previous,
       runtime: {
         connected: !this.closing,
+        noticeLines:
+          runtime.messages &&
+          Object.fromEntries(
+            [
+              'file_read_failed',
+              'file_write_failed',
+              'invalid_file_input',
+              'changes_may_be_lost',
+              'update_required',
+              'update_started',
+              'update_failed',
+              'file_transfer_failed',
+              'file_transfer_incomplete',
+            ].map((key) => [key, runtime.messages?.('circle.' + key)]),
+          ),
+        noticeLinesZh:
+          runtime.messages?.zh &&
+          Object.fromEntries(
+            [
+              'file_read_failed',
+              'file_write_failed',
+              'invalid_file_input',
+              'changes_may_be_lost',
+              'update_required',
+              'update_started',
+              'update_failed',
+              'file_transfer_failed',
+              'file_transfer_incomplete',
+            ].map((key) => [key, runtime.messages?.zh?.('circle.' + key)]),
+          ),
         processId: process.pid,
         coreVersion: buildVersion(),
         network: currentNetworkStatus(),
@@ -4662,18 +4700,6 @@ export class RuntimeController {
               ...(problems.length ? { toolProblems: problems } : {}),
             };
           }),
-      ...(!inspecting
-        ? (() => {
-            const currentSkillsRoot =
-              this.options.localSkillsRoot ??
-              join(this.options.userHome ?? homedir(), '.agents', 'skills');
-            const legacySkillPacks = findLegacySkillPacks(
-              this.options.legacySkillsRoot,
-              currentSkillsRoot,
-            );
-            return legacySkillPacks.length ? { legacySkillPacks } : {};
-          })()
-        : {}),
       commands:
         !inspecting && isFolderTrusted(settings, runtime.options.workspace)
           ? [
@@ -4875,11 +4901,31 @@ export class RuntimeController {
    * that may only read it, because another Circle had it, has none, also once that one is gone: it
    * could not act on them. Where none has it open, the saved goal reads as opening would find it.
    */
+  private readSavedGoal(id: string): {
+    goal?: SessionGoal;
+    unreadable?: string;
+  } {
+    try {
+      return { goal: this.store.goal(id) };
+    } catch (error) {
+      if (!(error instanceof UnreadableGoalError)) throw error;
+      return { unreadable: error.message };
+    }
+  }
   private goalAndLoops(id: string, owner: AgentRuntime | undefined) {
-    const saved = this.store.goal(id);
-    if (owner) return goalAndLoops(owner.automationView(), saved?.ms);
+    const saved = this.readSavedGoal(id);
+    if (owner) {
+      const view = owner.automationView();
+      return goalAndLoops(
+        !view.goal && !view.unreadableGoal && saved.unreadable
+          ? { ...view, unreadableGoal: saved.unreadable }
+          : view,
+        saved.goal?.ms,
+      );
+    }
     return goalAndLoops({
-      goal: goalView(saved && openedGoal(saved)),
+      goal: goalView(saved.goal && openedGoal(saved.goal)),
+      ...(saved.unreadable ? { unreadableGoal: saved.unreadable } : {}),
       loops: [],
     });
   }
@@ -4920,7 +4966,20 @@ export class RuntimeController {
   }
   private turn(id: string): Session['turn'] {
     const turn = this.turns.get(id);
-    if (!turn) return undefined;
+    const syncing = this.localToolsSyncing.get(id);
+    if (!turn) {
+      if (!syncing?.servers.length) return undefined;
+      return {
+        verb: '',
+        startedAt: syncing.started,
+        waited: 0,
+        tokens: 0,
+        localToolsSyncing: [...syncing.servers],
+      };
+    }
+    const servers = syncing?.servers.length
+      ? syncing.servers
+      : turn.status.localToolsSyncing;
     return {
       verb: turn.status.verb,
       startedAt: turn.started,
@@ -4928,6 +4987,7 @@ export class RuntimeController {
         turn.waited + (turn.since === undefined ? 0 : Date.now() - turn.since),
       tokens: turn.status.tokens,
       retry: turn.status.retry,
+      ...(servers.length ? { localToolsSyncing: [...servers] } : {}),
     };
   }
   private changeList(id: string): Session['changes'] {
@@ -4956,7 +5016,7 @@ export class RuntimeController {
     if (!FILE_TOOLS.includes(name) || !callId) return;
     const resolve = (path: string) => runtime.sandbox.resolvePath(path);
     if (event.kind === 'tool_waiting' || event.kind === 'tool_start') {
-      const diff = diffView(approvalPreview(name, args, resolve, DIFF_ROWS));
+      const diff = diffView(approvalPreview(name, args, resolve, Infinity));
       if (diff) this.diffs.set(`${id}:${callId}`, diff);
       if (event.kind !== 'tool_start') return;
       const files = this.changes.get(id) ?? new Map();
@@ -4976,7 +5036,7 @@ export class RuntimeController {
     if (event.kind !== 'tool_result') return;
     for (const [target, file] of this.changes.get(id) ?? []) {
       const now = existsSync(target) ? readText(target) : undefined;
-      const diff = diffView(fileChange(file.original, now, DIFF_ROWS));
+      const diff = diffView(fileChange(file.original, now, Infinity));
       file.diff = diff;
       if (diff) file.at = event.ts;
     }
@@ -4997,7 +5057,7 @@ export class RuntimeController {
   // The key for `url`: the one typed, or else the saved one while `url` stays on the saved
   // endpoint's host (keepsSavedKey). A key saved for one provider is never sent to another.
   private keyFor(url: string, typed: unknown): string {
-    const key = text(typed, 'API key', 4096).trim();
+    const key = text(typed, 'API key').trim();
     if (key) return key;
     let saved: CircleSettings;
     try {
@@ -5010,8 +5070,7 @@ export class RuntimeController {
   // The provider of a connection: OpenCode's where its own address was typed as a custom endpoint,
   // for asked as one it lists its models and answers none of them.
   private providerOf(value: unknown, endpoint: string): string | undefined {
-    const provider =
-      value === undefined ? undefined : text(value, 'provider', 100);
+    const provider = value === undefined ? undefined : text(value, 'provider');
     return provider === undefined || provider === 'custom'
       ? (openCodeProvider(endpoint, this.active.options.settings.auth) ??
           provider)
@@ -5019,7 +5078,7 @@ export class RuntimeController {
   }
   // An API URL the connection form may use: http(s), without credentials, query or fragment.
   private endpointOf(value: unknown): string {
-    const endpoint = new URL(text(value, 'endpoint', 2000).trim());
+    const endpoint = new URL(text(value, 'endpoint').trim());
     if (
       !['http:', 'https:'].includes(endpoint.protocol) ||
       endpoint.username ||
@@ -5063,9 +5122,7 @@ export class RuntimeController {
           this.publish();
         } catch (error) {
           // The bus swallowed a failed publication; a timer would end the process.
-          process.stderr.write(
-            `publication failed: ${redactRuntimeOutput(String(error))}\n`,
-          );
+          process.stderr.write(`publication failed: ${String(error)}\n`);
         }
       },
     );
@@ -5138,6 +5195,22 @@ export class RuntimeController {
       this.activeRuns.delete(id);
     if (!event.tags?.subagent) {
       const now = Date.now();
+      if (
+        event.kind === 'info' &&
+        Array.isArray(event.payload.local_tools_syncing)
+      ) {
+        const servers = event.payload.local_tools_syncing.filter(
+          (name): name is string => typeof name === 'string' && Boolean(name),
+        );
+        if (servers.length) {
+          this.localToolsSyncing.set(id, {
+            servers,
+            started: this.localToolsSyncing.get(id)?.started ?? now,
+          });
+        } else {
+          this.localToolsSyncing.delete(id);
+        }
+      }
       if (event.kind === 'run_start')
         this.turns.set(id, {
           status: new TurnStatus(),
@@ -5173,6 +5246,7 @@ export class RuntimeController {
             ...turn.status.usage,
           });
         this.turns.delete(id);
+        this.localToolsSyncing.delete(id);
       }
     }
     try {
@@ -5262,6 +5336,10 @@ export class RuntimeController {
         id: `folder-${randomUUID()}`,
         after: runtime.store.get(id)?.head ?? null,
         text: event.payload.folder_notice,
+        folderEvent:
+          typeof event.payload.folder_event === 'string'
+            ? event.payload.folder_event
+            : undefined,
         at: event.ts,
       });
       this.notices.set(id, rows);
@@ -5346,6 +5424,7 @@ export class RuntimeController {
         if (failureCause) this.stoppedAt.set(id, failure);
         rows.push({
           id: failure,
+          signInExpired: expiredSignIn(runErrorCodes(event.payload)),
           after,
           text: `✖ ${String(event.payload.message ?? 'the turn failed')}${said}`,
           ...(failureCause ? { failureCause } : {}),
@@ -5573,7 +5652,7 @@ export class RuntimeController {
               call.name,
               call.args,
               (path) => runtime.sandbox.resolvePath(path),
-              DIFF_ROWS,
+              Infinity,
             ),
           ),
         choices: [
@@ -6071,6 +6150,8 @@ export class RuntimeController {
             ? (error as Error & {
                 status?: unknown;
                 code?: unknown;
+                errorNumber?: unknown;
+                errorLevel?: unknown;
                 detail?: unknown;
                 remoteMessage?: unknown;
                 scope?: unknown;
@@ -6092,6 +6173,16 @@ export class RuntimeController {
           ok: false,
           error:
             error instanceof Error ? error.message : 'runtime command failed',
+          ...(typeof meta?.errorNumber === 'number' &&
+          Number.isInteger(meta.errorNumber)
+            ? {
+                errorNumber: meta.errorNumber,
+                errorLevel:
+                  meta.errorLevel === 'warn' || meta.errorLevel === 'info'
+                    ? meta.errorLevel
+                    : ('error' as const),
+              }
+            : {}),
           ...(typeof meta?.status === 'number'
             ? { errorStatus: meta.status }
             : {}),
@@ -6155,8 +6246,6 @@ export class RuntimeController {
       : (this.lookUpModel(command)?.then(inTurn) ?? inTurn());
     if (!['state', 'export'].includes(command.name)) {
       this.accepted.set(command.id, { signature, reply: result });
-      if (this.accepted.size > 100)
-        this.accepted.delete(this.accepted.keys().next().value!);
     }
     return result;
   }
@@ -6366,7 +6455,7 @@ export class RuntimeController {
     if (taskRuntime) {
       if (!confirmed)
         throw Error('confirm stopping this task before deleting it');
-      await this.releaseSessionResources(id, row.workspace);
+      await this.releaseSessionResources(id, row.workspace, true, true);
     }
     if (!this.runtimes.get(id)) this.workspacePath(row.workspace);
     const owner =
@@ -6735,7 +6824,7 @@ export class RuntimeController {
       !owner ||
       owner.busy ||
       owner.hasSessionAutomation ||
-      this.store.goal(id)
+      this.store.hasGoal(id)
     )
       return false;
     // An agent-only parent and recoverable drafts are real work even without a
@@ -6851,12 +6940,12 @@ export class RuntimeController {
       typeof p.modelId === 'string' &&
       p.modelId !== runtime.harness.model.model
     ) {
-      const id = text(p.modelId, 'model', 500);
+      const id = text(p.modelId, 'model');
       await runtime.requireListedModel(id);
       this.chooseModel(runtime, id, p.listed);
     }
     if (p.effort !== undefined) {
-      const effort = text(p.effort, 'effort', 20);
+      const effort = text(p.effort, 'effort');
       if (effort !== 'default') runtime.setThinkingLevel(effort);
     }
     if (p.mode !== undefined) {
@@ -6875,7 +6964,7 @@ export class RuntimeController {
           !row.title &&
           !this.metadata.archivedAt(row.id) &&
           this.store.messages(row.id).length === 0 &&
-          !this.store.goal(row.id) &&
+          !this.store.hasGoal(row.id) &&
           this.runtimes.lifecycle(row.id) !== 'deleting' &&
           !this.runtimes.get(row.id)?.busy,
       );
@@ -6999,7 +7088,6 @@ export class RuntimeController {
       const operationId = text(
         command.payload.compactionOperationId,
         'compaction operation',
-        100,
       );
       if (
         owner.compaction?.operationId !== operationId ||
@@ -7063,7 +7151,7 @@ export class RuntimeController {
     const p = command.payload;
     if (command.name === 'checkout-branches' || command.name === 'checkouts') {
       const root = this.trustedWorkspace(
-        this.workspaceById(text(p.workspaceId, 'workspace', 200)),
+        this.workspaceById(text(p.workspaceId, 'workspace')),
       );
       if (command.name === 'checkout-branches')
         return listCheckoutBranches(root);
@@ -7106,7 +7194,7 @@ export class RuntimeController {
     if (command.name === 'revoke-external-file-grant')
       return this.revokeExternalFileGrant(
         command.sessionId ?? this.selectedSessionId,
-        text(p.id, 'grant', 200),
+        text(p.id, 'grant'),
       );
     if (command.name === 'list-external-file-grants') {
       const ownerId = command.sessionId ?? this.selectedSessionId;
@@ -7120,7 +7208,7 @@ export class RuntimeController {
     let runtime = this.active;
     const folder = folderNeed(command.name, p);
     if (command.name === 'select-session')
-      await this.leaveLostWorktree(text(p.id, 'session', 200));
+      await this.leaveLostWorktree(text(p.id, 'session'));
     else if (folder !== 'none') {
       await this.leaveLostWorktree(this.selectedSessionId);
       runtime = this.active;
@@ -7214,17 +7302,6 @@ export class RuntimeController {
       case 'prompt':
         await this.submitPrompt(runtime, p, false, command.id);
         return {};
-      case 'create-checkout': {
-        const root = this.trustedWorkspace(
-          this.workspaceById(text(p.workspaceId, 'workspace', 200)),
-        );
-        return createCheckout(
-          root,
-          this.checkoutDirectory(root),
-          text(p.branch, 'branch', 200),
-          text(p.start, 'starting revision', 200),
-        );
-      }
       case 'switch-checkout': {
         const id = runtime.session.id;
         const create = p.createWorktree === true;
@@ -7242,7 +7319,7 @@ export class RuntimeController {
           origin = eligibility.origin;
           if (
             p.expectedPath !== undefined &&
-            text(p.expectedPath, 'execution path', 4096) !== row.workspace
+            text(p.expectedPath, 'execution path') !== row.workspace
           )
             throw Error('execution location changed; reopen the worktree menu');
           if (create)
@@ -7253,18 +7330,18 @@ export class RuntimeController {
                 expectedBranch:
                   p.expectedBranch === undefined
                     ? undefined
-                    : text(p.expectedBranch, 'execution branch', 1024),
+                    : text(p.expectedBranch, 'execution branch'),
               },
             );
           const expectedTargetBranch =
             create || p.expectedTargetBranch === undefined
               ? undefined
-              : text(p.expectedTargetBranch, 'destination branch', 1024);
+              : text(p.expectedTargetBranch, 'destination branch');
           const target =
             generated?.checkout ??
             this.conversationCheckoutTarget(
               origin,
-              text(p.checkoutId, 'checkout', 200),
+              text(p.checkoutId, 'checkout'),
               expectedTargetBranch,
             );
           if (target.path === row.workspace)
@@ -7297,9 +7374,9 @@ export class RuntimeController {
       case 'move-session': {
         // The folder was chosen in the native dialog, which made it one the window knows
         const target = this.trustedWorkspace(
-          this.workspaceById(text(p.workspaceId, 'workspace', 200)),
+          this.workspaceById(text(p.workspaceId, 'workspace')),
         );
-        const id = text(p.id, 'session', 200);
+        const id = text(p.id, 'session');
         await this.moveSession(id, target);
         return { sessionId: id, workspaceId: identity(target) };
       }
@@ -7317,7 +7394,7 @@ export class RuntimeController {
           p.workspaceId === undefined
             ? // Work with no project: the first message opens in a task folder of its own.
               this.taskFolder()
-            : this.workspaceById(text(p.workspaceId, 'workspace', 200));
+            : this.workspaceById(text(p.workspaceId, 'workspace'));
         if (!isFolderTrusted(loadSettings(this.home), workspace))
           throw Error('trust the workspace before running Circle');
         // A root replaced since it was opened is refused, as for every session.
@@ -7328,7 +7405,7 @@ export class RuntimeController {
             : await createGeneratedCheckout(
                 workspace,
                 this.checkoutDirectory(workspace),
-                { base: text(p.worktreeBase, 'worktree branch', 1024) },
+                { base: text(p.worktreeBase, 'worktree branch') },
               );
         const target =
           generated?.checkout.path ??
@@ -7336,10 +7413,10 @@ export class RuntimeController {
             ? workspace
             : this.conversationCheckoutTarget(
                 workspace,
-                text(p.checkoutId, 'checkout', 200),
+                text(p.checkoutId, 'checkout'),
                 p.expectedTargetBranch === undefined
                   ? undefined
-                  : text(p.expectedTargetBranch, 'destination branch', 1024),
+                  : text(p.expectedTargetBranch, 'destination branch'),
               ).path);
         const previous = this.active;
         let owner: AgentRuntime | undefined;
@@ -7391,7 +7468,7 @@ export class RuntimeController {
         const operationId =
           p.compactionOperationId === undefined
             ? undefined
-            : text(p.compactionOperationId, 'compaction operation', 100);
+            : text(p.compactionOperationId, 'compaction operation');
         if (
           operationId &&
           (runtime.compaction?.operationId !== operationId ||
@@ -7511,7 +7588,7 @@ export class RuntimeController {
         const left =
           p.leaves === undefined
             ? undefined
-            : this.runtimes.get(text(p.leaves, 'session', 200));
+            : this.runtimes.get(text(p.leaves, 'session'));
         // Work with no project of its own gets a task folder; a project keeps its
         // own sessions together. The draft conversation the app fell back to is not
         // this task's, so it stays where it was, ready for the next loose question.
@@ -7529,7 +7606,7 @@ export class RuntimeController {
         return { sessionId: owner.session.id };
       }
       case 'select-session': {
-        const id = text(p.id, 'session', 200);
+        const id = text(p.id, 'session');
         const row = this.store.get(id);
         const taskRuntime = [...this.taskRuntimes.values()].find(
           (task) => task.session.id === id,
@@ -7565,13 +7642,10 @@ export class RuntimeController {
         return { sessionId: id };
       }
       case 'delete-session':
-        await this.deleteSession(
-          text(p.id, 'session', 200),
-          p.confirmed === true,
-        );
+        await this.deleteSession(text(p.id, 'session'), p.confirmed === true);
         return { sessionId: this.selectedSessionId };
       case 'archive-session': {
-        const id = text(p.id, 'session', 200);
+        const id = text(p.id, 'session');
         const row = this.store.get(id);
         if (!row || row.parent_id) throw Error('session not found');
         const archive = flag(p.archived);
@@ -7586,7 +7660,7 @@ export class RuntimeController {
         return { sessionId: id, archivedAt: this.metadata.archivedAt(id) };
       }
       case 'archive-workspace': {
-        const workspaceId = text(p.workspaceId, 'workspace', 200);
+        const workspaceId = text(p.workspaceId, 'workspace');
         const rows = this.workspaceRows(workspaceId);
         // A folder that only holds archived sessions is still one Circle can name,
         // so ask workspaceById before deciding there is nothing to hide.
@@ -7600,7 +7674,7 @@ export class RuntimeController {
         // archived, Circle stops trusting it and forgets it was opened. What keeps
         // a session from being archived refuses the step before any of that, so a
         // refused remove changes nothing.
-        const workspaceId = text(p.workspaceId, 'workspace', 200);
+        const workspaceId = text(p.workspaceId, 'workspace');
         const folder = this.workspaceById(workspaceId);
         const rows = this.workspaceRows(workspaceId);
         await this.prepareArchive(rows, p.confirmed === true);
@@ -7625,7 +7699,7 @@ export class RuntimeController {
         // does not replace it with a generated title.
         this.store.rename(
           String(p.id ?? command.sessionId),
-          text(p.title, 'title', 500),
+          text(p.title, 'title'),
           true,
         );
         return {};
@@ -7676,12 +7750,12 @@ export class RuntimeController {
         runtime.store.setLabel(
           runtime.session.id,
           node.message.id,
-          text(p.label, 'label', 500),
+          text(p.label, 'label'),
         );
         return {};
       }
       case 'set-model': {
-        const id = text(p.modelId, 'model', 500);
+        const id = text(p.modelId, 'model');
         await runtime.requireListedModel(id);
         this.chooseModel(runtime, id, p.listed);
         if (p.saveDefault === true) {
@@ -7694,7 +7768,7 @@ export class RuntimeController {
         return {};
       }
       case 'set-effort': {
-        runtime.applyThinkingChoice(text(p.effort, 'effort', 20));
+        runtime.applyThinkingChoice(text(p.effort, 'effort'));
         const settings = saveSettingsChange(this.home, (saved) => {
           saved.default_thinking = runtime.options.settings.default_thinking;
         });
@@ -7729,7 +7803,7 @@ export class RuntimeController {
         const provider = this.providerOf(p.provider, endpoint);
         const protocol =
           provider === p.provider
-            ? text(p.protocol, 'protocol', 20)
+            ? text(p.protocol, 'protocol')
             : OPENCODE_PROTOCOL;
         // A ChatGPT plan signs in; it is never configured with a key here.
         if (!isProtocol(protocol) || protocol === 'chatgpt')
@@ -7747,7 +7821,7 @@ export class RuntimeController {
         )
           throw Error('invalid protocol');
         const baseUrl = normalizeBaseUrl(endpoint, protocol);
-        const model = text(p.model, 'model', 500);
+        const model = text(p.model, 'model');
         if (!model.trim()) throw Error('model required');
         // An empty key keeps the saved one on the same host, so the path or the model can
         // change alone; another host needs its own key.
@@ -7822,8 +7896,22 @@ export class RuntimeController {
           keyHash: createHash('sha256').update(key).digest('hex'),
           models: [...found.models],
         };
+        const resultLine =
+          found.status === 'preset'
+            ? runtime.messages?.('circle.model_availability_unverified')
+            : found.status === 'failed' && found.base_url
+              ? runtime.messages?.('circle.model_discovery_failed')
+              : undefined;
+        const resultLineZh =
+          found.status === 'preset'
+            ? runtime.messages?.zh?.('circle.model_availability_unverified')
+            : found.status === 'failed' && found.base_url
+              ? runtime.messages?.zh?.('circle.model_discovery_failed')
+              : undefined;
         return {
           status: found.status,
+          ...(resultLine ? { resultLine } : {}),
+          ...(resultLineZh ? { resultLineZh } : {}),
           protocol: found.protocol,
           models: found.models,
           ...(found.named ? { named: found.named } : {}),
@@ -7840,11 +7928,11 @@ export class RuntimeController {
       case 'chatgpt-sign-in': {
         // The renderer opens the returned address in the system browser; the browser
         // comes back to the loopback callback, or the person pastes where it ended.
-        const action = text(p.action, 'action', 20);
+        const action = text(p.action, 'action');
         const current = this.chatgptSignIn;
         if (action === 'paste') {
           if (!current) throw Error('no ChatGPT sign-in is waiting');
-          const pasted = text(p.url, 'address', 8000);
+          const pasted = text(p.url, 'address');
           let url: URL;
           try {
             url = new URL(pasted.trim());
@@ -7932,7 +8020,7 @@ export class RuntimeController {
           )
         )
           throw Error('finish the current turn before changing connection');
-        const model = text(p.model, 'model', 500);
+        const model = text(p.model, 'model');
         if (!model.trim()) throw Error('model required');
         if (!activeChatGPTAccount(this.home)?.refresh_token)
           throw Error('sign in with ChatGPT first');
@@ -8019,7 +8107,7 @@ export class RuntimeController {
         const folder =
           p.workspaceId === undefined
             ? runtime.options.workspace
-            : this.workspaceById(text(p.workspaceId, 'workspace', 200));
+            : this.workspaceById(text(p.workspaceId, 'workspace'));
         await this.saveFolderTrust(folder, enabled);
         return { workspaceId: identity(folder), trusted: enabled };
       }
@@ -8054,9 +8142,9 @@ export class RuntimeController {
               enabled: flag(data.attribution),
             };
           if (data.defaultModel !== undefined)
-            settings.auth.model = text(data.defaultModel, 'model', 500);
+            settings.auth.model = text(data.defaultModel, 'model');
           if (data.defaultEffort !== undefined) {
-            const value = text(data.defaultEffort, 'effort', 20);
+            const value = text(data.defaultEffort, 'effort');
             if (
               ![
                 'default',
@@ -8090,7 +8178,7 @@ export class RuntimeController {
               if (
                 !Array.isArray(data[ui]) ||
                 !(data[ui] as unknown[]).every(
-                  (item) => typeof item === 'string' && item.length < 1000,
+                  (item) => typeof item === 'string',
                 )
               )
                 throw Error('invalid settings list');
@@ -8112,7 +8200,7 @@ export class RuntimeController {
               // One name, one value: %NAME% must not mean two things
               if (secretNames(this.home).includes(name))
                 throw Error(`${name} is already a secret`);
-              variables[name] = text(value, 'variable value', 2000);
+              variables[name] = text(value, 'variable value');
             }
             settings.variables = variables;
           }
@@ -8124,10 +8212,10 @@ export class RuntimeController {
               if (!entry || typeof entry !== 'object')
                 throw Error('invalid MCP server');
               const row = entry as Record<string, unknown>;
-              const transport = text(row.transport, 'transport', 50);
+              const transport = text(row.transport, 'transport');
               const type = TYPE_OF_PAGE_TRANSPORT[transport];
               if (!type) throw Error('invalid transport');
-              const name = text(row.name, 'server name', 100);
+              const name = text(row.name, 'server name');
               if (name === '__proto__') throw Error('invalid server name');
               const before =
                 mcpServer(settings.mcpServers, name) ??
@@ -8143,17 +8231,15 @@ export class RuntimeController {
                 enabled: _enabled,
                 ...kept
               } = before;
-              const command = text(row.command ?? '', 'command', 4000);
-              const url = text(row.url ?? '', 'url', 4000);
+              const command = text(row.command ?? '', 'command');
+              const url = text(row.url ?? '', 'url');
               servers[name] = {
                 ...kept,
                 type,
                 ...(type === 'stdio'
                   ? {
                       command,
-                      args: parseMcpArguments(
-                        text(row.args ?? '', 'args', 4000),
-                      ),
+                      args: parseMcpArguments(text(row.args ?? '', 'args')),
                     }
                   : { url }),
                 ...(flag(row.enabled) ? {} : { enabled: false }),
@@ -8172,7 +8258,7 @@ export class RuntimeController {
               name: string;
               enabled: boolean;
             }[])
-              settings.extensions[text(row.name, 'extension', 100)] = {
+              settings.extensions[text(row.name, 'extension')] = {
                 ...settings.extensions[row.name],
                 enabled: flag(row.enabled),
               };
@@ -8188,8 +8274,6 @@ export class RuntimeController {
                   [HUB_SERVER]: { ...entry, enabled: hub },
                 };
               }
-              // Switched on, an entry connected with an earlier version gets the placeholders a Hub's skills use
-              if (keepHubPlaceholders(settings)) hubSwitched = true;
             }
           }
         });
@@ -8220,7 +8304,7 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        await runtime.reloadMcpServer(text(p.name, 'server', 200));
+        await runtime.reloadMcpServer(text(p.name, 'server'));
         return {};
       }
       case 'mcp-reauthorize-server': {
@@ -8229,9 +8313,9 @@ export class RuntimeController {
         )
           throw Error('trust the workspace first');
         await runtime.reauthorizeMcpServer(
-          text(p.name, 'server', 200),
+          text(p.name, 'server'),
           typeof p.scope === 'string' && p.scope.trim()
-            ? text(p.scope, 'scope', 200)
+            ? text(p.scope, 'scope')
             : undefined,
         );
         return {};
@@ -8275,7 +8359,7 @@ export class RuntimeController {
         return {};
       }
       case 'answer': {
-        const id = text(p.id, 'interaction', 200);
+        const id = text(p.id, 'interaction');
         const pending = this.pending.get(id);
         if (
           !pending ||
@@ -8297,7 +8381,7 @@ export class RuntimeController {
           );
           return {};
         }
-        const answer = text(p.answer, 'answer', pending.secret ? 4096 : 16000);
+        const answer = text(p.answer, 'answer');
         if (
           pending.row.kind === 'approval' &&
           !pending.row.choices?.includes(answer) &&
@@ -8312,7 +8396,6 @@ export class RuntimeController {
           status: 'recorded',
           decision: pending.secret ? 'submitted' : answer,
         });
-        this.history = this.history.slice(-100);
         pending.resolve(pending.secret ? 'submitted' : answer);
         return {};
       }
@@ -8320,11 +8403,7 @@ export class RuntimeController {
         if (!this.options.model && !isReady(runtime.options.settings))
           throw Error('connect an endpoint before compacting');
         if (runtime.busy) throw Error('a turn is running');
-        this.track(
-          runtime.compact(text(p.hint ?? '', 'hint', 10000)),
-          runtime,
-          true,
-        );
+        this.track(runtime.compact(text(p.hint ?? '', 'hint')), runtime, true);
         return {};
       case 'export': {
         const format = p.format ?? 'jsonl';
@@ -8358,9 +8437,7 @@ export class RuntimeController {
       }
       case 'import': {
         const previous = runtime.session.id;
-        await runtime.importSession(
-          text(p.content, 'session export', 4_000_000),
-        );
+        await runtime.importSession(text(p.content, 'session export'));
         await this.externalFiles?.revokeSession(previous);
         this.externalGrantOwners.delete(previous);
         this.runtimes.reindex(runtime, previous);
@@ -8372,7 +8449,7 @@ export class RuntimeController {
         return { sessionId: runtime.session.id };
       }
       case 'stop-job': {
-        const id = text(p.id, 'job', 200);
+        const id = text(p.id, 'job');
         const jobId = id.split(':').at(-1)!;
         const owner = [...this.runtimes.values()].find(
           (owner) =>
@@ -8403,7 +8480,7 @@ export class RuntimeController {
         return {};
       }
       case 'revoke-approval': {
-        const id = text(p.ruleId, 'rule', 200);
+        const id = text(p.ruleId, 'rule');
         const rules = runtime.policy.store.rules(runtime.session.id);
         const index = rules.findIndex(
           (rule) =>
@@ -8421,7 +8498,7 @@ export class RuntimeController {
         return {};
       }
       case 'open-workspace': {
-        const workspace = realpathSync.native(text(p.path, 'workspace', 8000));
+        const workspace = realpathSync.native(text(p.path, 'workspace'));
         if (!statSync(workspace).isDirectory())
           throw Error('workspace is not a folder');
         // Home state only. The session is created by begin-session, with the
@@ -8434,7 +8511,7 @@ export class RuntimeController {
       case 'set-default-workspace': {
         // The path comes from the native dialog through the main process, exactly
         // like open-workspace: the renderer never names one.
-        const workspace = realpathSync.native(text(p.path, 'workspace', 8000));
+        const workspace = realpathSync.native(text(p.path, 'workspace'));
         if (!statSync(workspace).isDirectory())
           throw Error('the default workspace must be a folder');
         if (!this.acceptableDefaultFolder(workspace))
@@ -8457,7 +8534,7 @@ export class RuntimeController {
       }
       case 'set-task-folder': {
         // The path comes from the native dialog, as the default workspace's does.
-        const folder = realpathSync.native(text(p.path, 'workspace', 8000));
+        const folder = realpathSync.native(text(p.path, 'workspace'));
         if (!statSync(folder).isDirectory())
           throw Error('the task folder must be a folder');
         const built = this.tasksPath();
@@ -8495,7 +8572,7 @@ export class RuntimeController {
         )
           throw Error('trust this workspace first');
         const workspace = this.trustedWorkspace(runtime.options.workspace);
-        const shellCommand = text(p.command, 'shell command', 32000);
+        const shellCommand = text(p.command, 'shell command');
         const quiet = p.quiet === true;
         let onStarted: (() => void) | undefined;
         const started =
@@ -8504,25 +8581,47 @@ export class RuntimeController {
                 onStarted = resolve;
               })
             : undefined;
-        const completion = (await this.ledger()).run(
-          {
-            id: command.id,
-            sessionId: runtime.session.id,
-            service: 'shell',
-            method: 'run',
-            paramsHash: createHash('sha256')
-              .update(
-                JSON.stringify({
-                  workspace,
-                  grant: this.workspaceRoots.get(workspace),
-                  command: shellCommand,
-                  quiet,
-                }),
-              )
-              .digest('hex'),
-          },
-          () => runtime.userShells.runLine(shellCommand, quiet, onStarted),
-        );
+        let fullResult:
+          Awaited<ReturnType<typeof runtime.userShells.runLine>> | undefined;
+        const completion = (await this.ledger())
+          .run(
+            {
+              id: command.id,
+              sessionId: runtime.session.id,
+              service: 'shell',
+              method: 'run',
+              paramsHash: createHash('sha256')
+                .update(
+                  JSON.stringify({
+                    workspace,
+                    grant: this.workspaceRoots.get(workspace),
+                    command: shellCommand,
+                    quiet,
+                  }),
+                )
+                .digest('hex'),
+            },
+            async () => {
+              const result = await runtime.userShells.runLine(
+                shellCommand,
+                quiet,
+                onStarted,
+              );
+              fullResult = result;
+              const outputPath =
+                result.execution?.outputPath ?? result.job?.outputPath;
+              return {
+                ...(result.exit_code !== undefined
+                  ? { exit_code: result.exit_code }
+                  : {}),
+                ...(outputPath ? { outputPath } : {}),
+                ...(result.job?.virtualPath
+                  ? { virtualPath: result.job.virtualPath }
+                  : {}),
+              };
+            },
+          )
+          .then((stored) => fullResult ?? stored);
         if (!started) return completion;
         // The composer can deliver more input once the foreground shell owns its
         // turn. The ledger still records the outcome, including a late failure.
@@ -8535,8 +8634,8 @@ export class RuntimeController {
           !isFolderTrusted(runtime.options.settings, runtime.options.workspace)
         )
           throw Error('trust this workspace first');
-        const name = text(p.name, 'command name', 100);
-        const args = text(p.args ?? '', 'command args', 16000);
+        const name = text(p.name, 'command name');
+        const args = text(p.args ?? '', 'command args');
         let found = this.extensionCommand(runtime, name);
         // GitHub connect/status/configure/cancel/disconnect only touch the
         // native connection backend and a status notice — not the running turn.
@@ -8655,9 +8754,9 @@ export class RuntimeController {
       case 'save-command': {
         if (runtime.busy)
           throw Error('finish the current turn before saving a command');
-        const name = text(p.name, 'command name', 100);
+        const name = text(p.name, 'command name');
         if (
-          !/^[a-z][a-z0-9_-]{0,63}$/.test(name) ||
+          !/^[a-z][a-z0-9_-]*$/.test(name) ||
           BUILTIN_SLASH.some(
             (item) => item.name === name || item.aliases?.includes(name),
           ) ||
@@ -8688,11 +8787,11 @@ export class RuntimeController {
         const path = join(realpathSync.native(folder), name + '.md');
         if (existsSync(path) && realpathSync.native(path) !== path)
           throw Error('linked commands must be edited in their source folder');
-        const template = text(p.template, 'template', 120_000);
-        const description = text(p.description ?? '', 'description', 1000);
+        const template = text(p.template, 'template');
+        const description = text(p.description ?? '', 'description');
         writeFileSync(
           path,
-          `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\nargument-hint: ${JSON.stringify(text(p.arguments ?? '', 'argument hint', 1000))}\n---\n\n${template}\n`,
+          `---\nname: ${JSON.stringify(name)}\ndescription: ${JSON.stringify(description)}\nargument-hint: ${JSON.stringify(text(p.arguments ?? '', 'argument hint'))}\n---\n\n${template}\n`,
           { mode: 0o600 },
         );
         return { name, path };
@@ -8704,11 +8803,11 @@ export class RuntimeController {
           !isFolderTrusted(runtime.options.settings, runtime.options.workspace)
         )
           throw Error('trust this workspace first');
-        const name = text(p.name, 'skill name', 64);
+        const name = text(p.name, 'skill name');
         if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(name))
           throw Error('invalid skill name');
-        const description = text(p.description ?? '', 'description', 1024);
-        const body = text(p.body ?? '', 'skill', 120_000);
+        const description = text(p.description ?? '', 'description');
+        const body = text(p.body ?? '', 'skill');
         const folder = join(
           runtime.options.workspace,
           '.circle',
@@ -8755,7 +8854,7 @@ export class RuntimeController {
           throw Error(
             'expected revision is required; read the file, or use null to create it',
           );
-        const path = text(p.path, 'path', 8000);
+        const path = text(p.path, 'path');
         const target = runtime.sandbox.resolvePath(path);
         const documents = this.services(runtime.options.workspace).documents;
         const file = relative(documents.root, canonicalPath(target))
@@ -8763,7 +8862,7 @@ export class RuntimeController {
           .join('/');
         const document = await documents.save(
           file,
-          text(p.content, 'file', 4_000_000),
+          text(p.content, 'file'),
           expected,
         );
         return { output: `saved ${file}`, document };
@@ -8786,17 +8885,17 @@ export class RuntimeController {
         return { path };
       }
       case 'save-secret': {
-        const name = text(p.name, 'secret name', 64);
+        const name = text(p.name, 'secret name');
         const previous =
           p.previous === undefined
             ? undefined
-            : text(p.previous, 'secret name', 64);
+            : text(p.previous, 'secret name');
         // A plain variable made secret leaves settings in the same step, so the model is
         // never told its value again
         const replaces =
           p.replaces === undefined
             ? undefined
-            : text(p.replaces, 'variable name', 64);
+            : text(p.replaces, 'variable name');
         const settings = loadSettings(this.home);
         if (replaces !== undefined && !(replaces in settings.variables))
           throw Error(`no variable named ${replaces}`);
@@ -8810,7 +8909,7 @@ export class RuntimeController {
         const value =
           p.value === undefined || p.value === ''
             ? previous && loadSecrets(this.home)[previous]
-            : text(p.value, 'value', 4096);
+            : text(p.value, 'value');
         if (!value) throw Error('enter the value');
         saveSecret(this.home, name, value);
         if (previous && previous !== name) removeSecret(this.home, previous);
@@ -8825,7 +8924,7 @@ export class RuntimeController {
         return {};
       }
       case 'remove-secret':
-        if (!removeSecret(this.home, text(p.name, 'secret name', 64)))
+        if (!removeSecret(this.home, text(p.name, 'secret name')))
           throw Error('no such secret');
         this.secretsChanged();
         return {};
@@ -8884,7 +8983,7 @@ export class RuntimeController {
         return {};
       case 'link-opened':
         // The window opened this link; one that loads later must not open it again.
-        if (this.openRequest?.id === text(p.id, 'link', 100))
+        if (this.openRequest?.id === text(p.id, 'link'))
           this.openRequest = undefined;
         return {};
       case 'hub-connect': {
@@ -8897,7 +8996,7 @@ export class RuntimeController {
         let found: HubDiscoveryInfo;
         try {
           found = await findHubWithDiscovery(
-            text(p.address, 'hub address', 2048),
+            text(p.address, 'hub address'),
             tlsAwareFetch({ home: this.home }),
           );
         } catch (error) {
@@ -8955,8 +9054,8 @@ export class RuntimeController {
           !isFolderTrusted(loadSettings(this.home), runtime.options.workspace)
         )
           throw Error('trust the workspace first');
-        const host = normalizeTlsHost(text(p.host, 'certificate host', 512));
-        const fingerprint = text(p.fingerprint, 'certificate fingerprint', 256);
+        const host = normalizeTlsHost(text(p.host, 'certificate host'));
+        const fingerprint = text(p.fingerprint, 'certificate fingerprint');
         if (!/^SHA256:[A-Za-z0-9+/=]{16,128}$/.test(fingerprint))
           throw Error('invalid certificate fingerprint');
         const permanent = p.permanent === true;
@@ -8968,7 +9067,7 @@ export class RuntimeController {
         );
         if (p.reload !== false) {
           if (typeof p.server === 'string' && p.server.trim()) {
-            await runtime.reloadMcpServer(text(p.server, 'server', 200));
+            await runtime.reloadMcpServer(text(p.server, 'server'));
           } else {
             await runtime.reloadIntegrations();
             await this.reloadOtherRuntimes(runtime);
@@ -8986,8 +9085,8 @@ export class RuntimeController {
         const previous = hubEndpoint(loadSettings(this.home));
         const targetAddress = rawAddress || previous || '';
         if (!targetAddress) throw Error('type the IP address of your Hub');
-        const username = text(p.username, 'user name', 512);
-        const password = text(p.password, 'password', 2048);
+        const username = text(p.username, 'user name');
+        const password = text(p.password, 'password');
         const outcome = await loginToHub({
           addressOrEndpoint: targetAddress,
           username,

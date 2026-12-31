@@ -1,8 +1,4 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { isAbsolute, relative, resolve } from 'node:path';
-import { sha256 } from './canonical.js';
 import { decodeBase64 } from './protocol.js';
-import { scanForCredentials, CREDENTIAL_SCANNER } from './portable/scan.js';
 import { textParser } from './portable/parsers/text.js';
 import { jsonParser } from './portable/parsers/json.js';
 import { markdownParser } from './portable/parsers/markdown.js';
@@ -34,15 +30,6 @@ const parsers = new Map<string, Parser>(
     p,
   ]),
 );
-export function requireClean(bytes: Uint8Array): void {
-  const scan = scanForCredentials(bytes);
-  if (!scan.clean || scan.truncated)
-    throw Error(
-      scan.findings.length
-        ? `credential rejected: ${JSON.stringify(scan.findings)}`
-        : 'credential scan incomplete',
-    );
-}
 export function matchTextQuote(text: string, quote: string): boolean {
   if (
     !wellFormedText(quote) ||
@@ -108,33 +95,6 @@ export function refineSelectorWithQuote(
     relocated: true,
   };
 }
-export function checkWorkspaceFreshness(
-  workspaceRoot: string,
-  source: SyncObject<'source_revision'>,
-  relativePath?: string,
-): 'fresh' | 'stale' | 'missing' | 'external' {
-  if (source.body.media_type.includes('circle-origin=')) return 'external';
-  const label = (relativePath ?? source.body.name ?? '').replace(/^\/+/, '');
-  if (!label || label.includes('\0') || isAbsolute(label)) return 'external';
-  const root = existsSync(workspaceRoot)
-    ? realpathSync.native(workspaceRoot)
-    : resolve(workspaceRoot);
-  const candidate = resolve(root, label);
-  const rel = relative(root, candidate);
-  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return 'external';
-  if (!existsSync(candidate)) return 'missing';
-  try {
-    const target = realpathSync.native(candidate);
-    const realRel = relative(root, target);
-    if (!realRel || realRel.startsWith('..') || isAbsolute(realRel))
-      return 'external';
-    return sha256(readFileSync(target)) === source.body.raw_sha256
-      ? 'fresh'
-      : 'stale';
-  } catch {
-    return 'missing';
-  }
-}
 
 export function verifyLocal(
   graph: SnapshotGraph,
@@ -142,12 +102,7 @@ export function verifyLocal(
 ): Verification[] {
   const results = new Map<string, Verification>();
   const documents = new Map<string, ParsedDocument>();
-  let inspectedBytes = 0;
-  const reserve = (bytes: number) => {
-    inspectedBytes += bytes;
-    if (inspectedBytes > 64 * 1024 * 1024)
-      throw Error('local verification work limit');
-  };
+  const visiting = new Set<string>();
   const current = new Set(
     graph.items.filter((i) => i.heads.length === 1).flatMap((i) => i.heads),
   );
@@ -163,7 +118,7 @@ export function verifyLocal(
     if (bytes.length !== source.body.size) throw Error('source unavailable');
     return bytes;
   };
-  const verify = (id: string, depth = 0): Verification => {
+  const verify = (id: string): Verification => {
     const kept = results.get(id);
     if (kept) return kept;
     const entry = graph.objects.get(id);
@@ -186,7 +141,7 @@ export function verifyLocal(
       if (
         prior &&
         prior.rule === LOCAL_VERIFIER &&
-        prior.scanner === CREDENTIAL_SCANNER &&
+        prior.scanner === 'none' &&
         !prior.reasons.some(
           (r) =>
             r.code === 'source unavailable or conflicted' ||
@@ -201,114 +156,108 @@ export function verifyLocal(
     const observation: Verification = {
       object: id,
       rule: LOCAL_VERIFIER,
-      scanner: CREDENTIAL_SCANNER,
+      scanner: 'none',
       status: 'unverified',
       outcome: 'incomplete',
       reasons: [],
       parsers: [],
     };
     results.set(id, observation);
-    if (entry?.kind !== 'entry_revision' || depth > 100) {
+    if (entry?.kind !== 'entry_revision' || visiting.has(id)) {
       observation.reasons.push({ ground: null, code: 'entry unavailable' });
       return observation;
     }
-    let incomplete = false;
-    const reason = (ground: number | null, code: string, missing = false) => {
-      observation.reasons.push({ ground, code });
-      incomplete ||= missing;
-    };
-    if (conflictedItems.has(entry.body.item_id))
-      reason(null, 'entry conflicted', true);
-    if (graph.paths.get(entry.body.directory_id) == null)
-      reason(null, 'entry directory unresolved', true);
+    visiting.add(id);
     try {
-      const content = Buffer.from(JSON.stringify(entry.body.content));
-      reserve(content.length);
-      requireClean(content);
-    } catch {
-      reason(null, 'credential rejected', true);
-    }
-    if (!entry.body.grounds.length) reason(null, 'no grounds', true);
-    for (const [position, ground] of entry.body.grounds.entries()) {
-      try {
-        const quote = graph.objects.get(ground.quotation);
-        if (quote?.kind !== 'bytes') {
-          reason(position, 'quotation unavailable', true);
-          continue;
-        }
-        const quoteBytes = decodeBase64(quote.body.bytes_base64);
-        reserve(quoteBytes.length);
-        requireClean(quoteBytes);
-        const quotation = new TextDecoder('utf-8', {
-          fatal: true,
-          ignoreBOM: true,
-        }).decode(quoteBytes);
-        if ('reference' in ground) {
-          reason(position, 'authorized remote resolver unavailable', true);
-          continue;
-        }
-        if ('entry' in ground) {
-          const parent = graph.objects.get(ground.entry);
+      let incomplete = false;
+      const reason = (ground: number | null, code: string, missing = false) => {
+        observation.reasons.push({ ground, code });
+        incomplete ||= missing;
+      };
+      if (conflictedItems.has(entry.body.item_id))
+        reason(null, 'entry conflicted', true);
+      if (graph.paths.get(entry.body.directory_id) == null)
+        reason(null, 'entry directory unresolved', true);
+      if (!entry.body.grounds.length) reason(null, 'no grounds', true);
+      for (const [position, ground] of entry.body.grounds.entries()) {
+        try {
+          const quote = graph.objects.get(ground.quotation);
+          if (quote?.kind !== 'bytes') {
+            reason(position, 'quotation unavailable', true);
+            continue;
+          }
+          const quoteBytes = decodeBase64(quote.body.bytes_base64);
+          const quotation = new TextDecoder('utf-8', {
+            fatal: true,
+            ignoreBOM: true,
+          }).decode(quoteBytes);
+          if ('reference' in ground) {
+            reason(position, 'authorized remote resolver unavailable', true);
+            continue;
+          }
+          if ('entry' in ground) {
+            const parent = graph.objects.get(ground.entry);
+            if (
+              !current.has(ground.entry) ||
+              parent?.kind !== 'entry_revision' ||
+              verify(ground.entry).status !== 'verified'
+            )
+              reason(position, 'cited entry unavailable or unverified', true);
+            else if (!matchTextQuote(parent.body.content.statement, quotation))
+              reason(position, 'quotation mismatch');
+            continue;
+          }
+          observation.parsers.push(ground.parser);
+          const parser = parsers.get(ground.parser);
+          if (!parser) {
+            reason(position, 'parser unavailable', true);
+            continue;
+          }
+          const source = graph.objects.get(ground.source);
           if (
-            !current.has(ground.entry) ||
-            parent?.kind !== 'entry_revision' ||
-            verify(ground.entry, depth + 1).status !== 'verified'
-          )
-            reason(position, 'cited entry unavailable or unverified', true);
-          else if (!matchTextQuote(parent.body.content.statement, quotation))
+            source?.kind !== 'source_revision' ||
+            !current.has(ground.source) ||
+            graph.paths.get(source.body.directory_id) === null
+          ) {
+            reason(position, 'source unavailable or conflicted', true);
+            continue;
+          }
+          const key = ground.source + '/' + ground.parser;
+          let document = documents.get(key);
+          if (!document) {
+            const bytes = sourceBytes(source);
+            document = parser.parse(bytes, {
+              mediaType: source.body.media_type,
+              maxNodes: Number.MAX_SAFE_INTEGER,
+            });
+            documents.set(key, document);
+          }
+          const direct = document.locate(ground.selector);
+          if (direct instanceof Promise) {
+            reason(position, 'parser unavailable', true);
+            continue;
+          }
+          if (!refineSelectorWithQuote(document, ground.selector, quotation))
             reason(position, 'quotation mismatch');
-          continue;
+        } catch (error) {
+          reason(
+            position,
+            error instanceof ParseError
+              ? 'source unparseable'
+              : 'source read incomplete',
+            true,
+          );
         }
-        observation.parsers.push(ground.parser);
-        const parser = parsers.get(ground.parser);
-        if (!parser) {
-          reason(position, 'parser unavailable', true);
-          continue;
-        }
-        const source = graph.objects.get(ground.source);
-        if (
-          source?.kind !== 'source_revision' ||
-          !current.has(ground.source) ||
-          graph.paths.get(source.body.directory_id) === null
-        ) {
-          reason(position, 'source unavailable or conflicted', true);
-          continue;
-        }
-        const key = ground.source + '/' + ground.parser;
-        let document = documents.get(key);
-        if (!document) {
-          reserve(source.body.size);
-          const bytes = sourceBytes(source);
-          requireClean(bytes);
-          document = parser.parse(bytes, {
-            mediaType: source.body.media_type,
-            maxNodes: 100000,
-          });
-          documents.set(key, document);
-        }
-        const direct = document.locate(ground.selector);
-        if (direct instanceof Promise) {
-          reason(position, 'parser unavailable', true);
-          continue;
-        }
-        if (!refineSelectorWithQuote(document, ground.selector, quotation))
-          reason(position, 'quotation mismatch');
-      } catch (error) {
-        reason(
-          position,
-          error instanceof ParseError
-            ? 'source unparseable'
-            : 'source read or scan incomplete',
-          true,
-        );
       }
+      observation.parsers = [...new Set(observation.parsers)].sort();
+      if (!observation.reasons.length) {
+        observation.status = 'verified';
+        observation.outcome = 'matched';
+      } else observation.outcome = incomplete ? 'incomplete' : 'mismatch';
+      return observation;
+    } finally {
+      visiting.delete(id);
     }
-    observation.parsers = [...new Set(observation.parsers)].sort();
-    if (!observation.reasons.length) {
-      observation.status = 'verified';
-      observation.outcome = 'matched';
-    } else observation.outcome = incomplete ? 'incomplete' : 'mismatch';
-    return observation;
   };
   for (const item of graph.items)
     if (item.kind === 'entry_revision' && item.heads.length === 1)

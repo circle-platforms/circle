@@ -1,0 +1,1020 @@
+[
+  {
+    "module": "src/skills.ts",
+    "export": "parseFrontmatter",
+    "input": [
+      "---\nname: kit\ndescription: A kit\nhooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: check\n          name: checker\n          description: nested\n---\nBody.\n"
+    ],
+    "output": {
+      "has": {
+        "meta": {
+          "name": "kit",
+          "description": "A kit"
+        }
+      }
+    },
+    "cell": "skills | frontmatter 缩进嵌套键 | 不覆盖顶层 name 与 description",
+    "why": "hook 下的嵌套 name 覆盖了技能自身的 name。"
+  },
+  {
+    "module": "src/cli.ts",
+    "export": "cli",
+    "input": {
+      "files": {
+        "conf.txt": "token=command-line-private-value user=admin hub=hub-bearer-private-value\n",
+        "guest.txt": "guest and operator\n"
+      },
+      "gateway": {
+        "replies": [
+          {
+            "content": "ok"
+          }
+        ]
+      },
+      "settings": {
+        "mcpServers": {
+          "hub": {
+            "type": "http",
+            "url": "http://127.0.0.1:9/mcp",
+            "headers": {
+              "Authorization": "Bearer hub-bearer-private-value"
+            },
+            "placeholders": {
+              "url": "HUB_URL",
+              "token": "HUB_TOKEN"
+            }
+          }
+        }
+      },
+      "secrets": {
+        "API_TOKEN": "command-line-private-value",
+        "LAB_PASSWORD": "admin",
+        "OLD_PASSWORD": "operator",
+        "GUEST_PASSWORD": "guest"
+      },
+      "runs": [
+        {
+          "argv": ["-p", "why, as admin?", "@conf.txt", "{{workspace}}"],
+          "stdin": "log: command-line-private-value\n"
+        },
+        {
+          "argv": ["-p", "{{workspace}}"],
+          "stdin": "sign in as admin on operatorPanel\n"
+        },
+        {
+          "argv": ["-p", "-c", "now the file", "@conf.txt", "{{workspace}}"]
+        },
+        {
+          "argv": ["-p", "@conf.txt", "{{workspace}}"],
+          "stdin": "as admin\n"
+        },
+        {
+          "argv": [
+            "-p",
+            "look",
+            "then as operator",
+            "@guest.txt",
+            "{{workspace}}"
+          ]
+        }
+      ]
+    },
+    "output": {
+      "codes": [0, 0, 0, 0, 0],
+      "modelUserTexts": [
+        "log: command-line-private-value\n\nwhy, as admin?\n\n<file path=\"conf.txt\">\ntoken=command-line-private-value user=admin hub=hub-bearer-private-value\n</file>",
+        "sign in as admin on operatorPanel",
+        "now the file\n\n<file path=\"conf.txt\">\ntoken=command-line-private-value user=admin hub=hub-bearer-private-value\n</file>",
+        "as admin\n\n<file path=\"conf.txt\">\ntoken=command-line-private-value user=admin hub=hub-bearer-private-value\n</file>",
+        "look\n\n<file path=\"guest.txt\">\nguest and operator\n</file>",
+        "then as operator"
+      ]
+    },
+    "cell": "cli | @文件与管道中的已存口令 | 未经本次调用替换的值原样保留",
+    "why": "与口令相同的词及未经本次调用替换的文件/管道原文不再被改写成 %NAME%。"
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp.begin",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "session-app-file-blocks"
+    },
+    "output": {
+      "display": "review as operator @notes.txt",
+      "content": "review as operator\n\n<file path=\"notes.txt\">\nremember this: command-line-private-value of operator\n</file>",
+      "modelReceived": "review as operator\n\n<file path=\"notes.txt\">\nremember this: command-line-private-value of operator\n</file>",
+      "afterContent": "and then",
+      "sawGoalFlag": true,
+      "goalSubmitted": {
+        "has": "/goal follow the plan @"
+      }
+    },
+    "cell": "tui | SessionApp.begin 展开 @文件 | 界面显示 @路径，模型拿到原样正文",
+    "why": "全屏界面发送 @notes.txt 时展示路径、模型接收原样文件正文且不替换未经本次调用代入的值。"
+  },
+  {
+    "module": "src/cli.ts",
+    "export": "cli",
+    "input": {
+      "fileRepeats": {
+        "plan.md": {
+          "text": "step of the plan\n",
+          "count": 1000
+        }
+      },
+      "extraFiles": {
+        "my notes.txt": "kept elsewhere\n"
+      },
+      "gateway": {
+        "replies": [
+          {
+            "content": "{\"status\":\"complete\",\"reason\":\"all steps are done\"}"
+          }
+        ]
+      },
+      "runs": [
+        {
+          "argv": [
+            "-p",
+            "/goal follow the plan",
+            "@plan.md",
+            "@{{extra:my notes.txt}}",
+            "{{workspace}}"
+          ],
+          "stdin": ""
+        },
+        {
+          "argv": ["-p", "read it", "@{{extra:my notes.txt}}", "{{workspace}}"],
+          "stdin": ""
+        }
+      ]
+    },
+    "output": {
+      "codes": [0, 0],
+      "goalWorkBodies": [
+        {
+          "has": "Work toward this goal: follow the plan @plan.md @\""
+        }
+      ],
+      "goalReviewBodies": [
+        {
+          "has": "<goal>\nfollow the plan @plan.md @\"",
+          "lacks": "kept elsewhere"
+        }
+      ],
+      "modelUserTexts": {
+        "has": "kept elsewhere"
+      }
+    },
+    "cell": "cli | /goal 附带超长 @文件 | 正文只放首轮且不进目标文本与审核 <goal>",
+    "why": "@文件和管道正文混进目标文本，每轮重复且超过 8000 字符被拒。"
+  },
+  {
+    "module": "src/cli.ts",
+    "export": "cli",
+    "input": {
+      "argv": ["-p", "/goal find the cause", "{{workspace}}", "--verbose"],
+      "stdinRepeat": {
+        "text": "a line of the log\n",
+        "count": 1000
+      },
+      "gateway": {
+        "replies": [
+          {
+            "content": "{\"status\":\"complete\",\"reason\":\"the cause is found\"}"
+          }
+        ],
+        "usage": {
+          "prompt_tokens": 1200,
+          "completion_tokens": 34
+        }
+      }
+    },
+    "output": {
+      "code": 0,
+      "goalWorkBodies": [
+        {
+          "has": "Work toward this goal: find the cause\n"
+        }
+      ],
+      "goalReviewBodies": [
+        {
+          "has": "<goal>\nfind the cause\n</goal>",
+          "lacks": "a line of the log"
+        }
+      ],
+      "lastStderrLine": "↑ 2.4k · ↓ 68"
+    },
+    "cell": "cli | /goal --verbose 汇总 | 末行 token 计入目标核对请求",
+    "why": "circle -p --verbose 末行漏算了目标核对请求的 token 用量。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "subagent-output-limit",
+      "mode": "continue"
+    },
+    "output": {
+      "answer": "done",
+      "reportIsError": false,
+      "reportHasText": true,
+      "nextLastInternal": "output-limit",
+      "prevToolCallId": "child-write-1",
+      "prevStatus": "error",
+      "hasLoopGuard": false
+    },
+    "cell": "runtime | 子代理连续 3 次触及输出上限 | 不执行半截调用并继续完成报告",
+    "why": "子代理输出截断后直接结束，丢失正在写的文件和已有工作。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "subagent-output-limit",
+      "mode": "abort"
+    },
+    "output": {
+      "answer": "child failed safely",
+      "requestCount": 6,
+      "childEffectExists": false,
+      "childToolStarts": 0,
+      "failureKind": "output_limit",
+      "reportStatus": "error",
+      "reportMentionsOutputLimit": true
+    },
+    "cell": "runtime | 子代理连续 4 次触及输出上限 | 安全中止且无副作用",
+    "why": "子代理连续 4 次截断后以 output_limit 错误传回父会话且不产生写入。"
+  },
+  {
+    "module": "src/context_middleware.ts",
+    "export": "ContextManager.prepare",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "context-prepare-ends"
+    },
+    "output": {
+      "mentionsSavedPath": true,
+      "hasFirstLine": true,
+      "endsWithExit": true,
+      "lengthUnder2800": true
+    },
+    "cell": "context | 超长工具结果裁剪 | 保留首行、尾行退出码和落盘路径",
+    "why": "超过 80000 字符的工具结果只发前 1600 字符，命令退出码被截掉。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "cli",
+    "input": {
+      "argv": ["--extensions", "-p", "hello", "{{workspace}}"],
+      "gateway": {
+        "mode": "files-server"
+      },
+      "mcp": {
+        "name": "hub",
+        "callError": "the pack list is not available"
+      },
+      "settings": {
+        "mcpServers": {
+          "hub": {
+            "type": "http",
+            "url": "{{mcp_url}}"
+          }
+        }
+      }
+    },
+    "output": {
+      "code": 0,
+      "stdout": {
+        "has": "no integration tools"
+      },
+      "localToolsLines": [
+        "Local tools of the MCP server \"hub\" were not installed: the pack list could not be read (the pack list is not available)"
+      ]
+    },
+    "cell": "runtime | print 模式 Hub 列表失败 | 照常回答并在 stderr 报一次原因",
+    "why": "Hub 包列表失败导致终端无法启动和重载失败。"
+  },
+  {
+    "module": "src/extensions.ts",
+    "export": "ExtensionHost.model",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "extension-model-receipts"
+    },
+    "output": {
+      "reportsAttempts": true,
+      "wrapperFactorCloseTo055": true,
+      "modelFactorCloseTo055": true,
+      "afterNoCacheFactor": 1.5
+    },
+    "cell": "extensions | 模型包装层 | 透传 reportsAttempts、input receipt 与估算系数",
+    "why": "扩展包装层屏蔽了 reportsAttempts，导致压缩显示虚假失败和未知开销。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime.initialize",
+    "adapter": "mcp-loader",
+    "input": {
+      "kind": "local-skills-slow-pack-list"
+    },
+    "output": {
+      "afterInit": true,
+      "afterReloadAll": true,
+      "offered": true,
+      "installedBefore": false,
+      "requestsBefore": 0,
+      "installedAfter": true,
+      "systemHasDemoSkill": true
+    },
+    "cell": "runtime | list_packs 响应缓慢 | 不阻塞启动、重载与下一条命令",
+    "why": "桌面端重试 Hub 连接时卡在重载超过 80 秒并阻塞后续命令。"
+  },
+  {
+    "module": "src/headless.ts",
+    "export": "runPrint",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "print-goal-stuck-jobs"
+    },
+    "output": {
+      "code": 1,
+      "stdout": "the server runs\n",
+      "stderr": "✖ goal paused · its background jobs did not end\n",
+      "requests": 2
+    },
+    "cell": "headless | print 模式后台任务不结束 | 等待超时后暂停目标",
+    "why": "等待永不结束的后台任务使目标整晚空转。"
+  },
+  {
+    "module": "src/settings.ts",
+    "export": "withPrivateJsonLock",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "private-json-lock"
+    },
+    "output": {
+      "acquire_EPERM": {
+        "attempts": 2,
+        "ops": 1,
+        "file": "committed",
+        "lockLeft": false
+      },
+      "release_EPERM": {
+        "attempts": 2,
+        "ops": 1,
+        "file": "committed",
+        "lockLeft": false
+      },
+      "acquire_EBUSY": {
+        "attempts": 2,
+        "ops": 1,
+        "file": "committed",
+        "lockLeft": false
+      },
+      "release_EBUSY": {
+        "attempts": 2,
+        "ops": 1,
+        "file": "committed",
+        "lockLeft": false
+      },
+      "persistent_acquire_EACCES": {
+        "sameError": true,
+        "retried": true,
+        "ops": 0,
+        "lockLeft": false
+      },
+      "persistent_release_EACCES": {
+        "sameError": true,
+        "retried": true,
+        "ops": 1,
+        "file": "committed"
+      }
+    },
+    "cell": "settings | 私有 JSON 锁遇到共享冲突 | 临时冲突重试，持续拒绝原样抛出且不重放",
+    "why": "锁目录临时 EPERM/EBUSY 导致写入丢失。"
+  },
+  {
+    "module": "src/settings.ts",
+    "export": "settingsForRun",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "settings-home-in-workspace"
+    },
+    "output": {
+      "problems": [],
+      "model": "saved-model",
+      "theme": "dark"
+    },
+    "cell": "settings | 工作目录包含 CIRCLE_HOME | 不把全局配置误读为项目配置",
+    "why": "在主目录启动时全局 settings.json 被当作项目配置解析并报错。"
+  },
+  {
+    "module": "src/secret_prompt.ts",
+    "export": "pollAnswer",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "secret-prompt-lock-deadline"
+    },
+    "output": {
+      "lateFileOutcome": "timeout",
+      "dirEmptyA": true,
+      "acceptedInTime": "accepted-in-time",
+      "dirEmptyB": true,
+      "afterDeadlineOutcome": "timeout",
+      "lateSubmitGone": true,
+      "dirEmptyC": true
+    },
+    "cell": "secret-prompt | 锁跨越截止时间 | 截止前接收的交付，截止后的拒绝并清理",
+    "why": "慢机器上已接受并关闭卡片的口令在轮询时被误当作超时丢弃。"
+  },
+  {
+    "module": "src/automation_review.ts",
+    "export": "askVerdict",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "ask-verdict-replies"
+    },
+    "output": {
+      "a": {
+        "verdict": "continue",
+        "reason": "还缺\"HTTP/2\"的结果"
+      },
+      "b": {
+        "verdict": "continue",
+        "reason": "two\nlines"
+      },
+      "c": {
+        "verdict": "continue",
+        "reason": "c"
+      },
+      "d": {
+        "verdict": "continue",
+        "reason": "y"
+      },
+      "e": {
+        "verdict": "complete",
+        "reason": "seen"
+      },
+      "f": {
+        "verdict": "complete",
+        "reason": "the evidence shows it",
+        "efforts": [null, ""]
+      },
+      "g": {
+        "thrownName": "UnusableReply",
+        "thrownMsg": "invalid goal review",
+        "asks": 2
+      }
+    },
+    "cell": "automation-review | 非标准 JSON、围栏与截断回答 | 尽量解析，截断后关思考重问一次",
+    "why": "核对回答带杂字、未转义引号或截断时解析失败，无人值守目标直接暂停。"
+  },
+  {
+    "module": "src/session_automation.ts",
+    "export": "SessionAutomation",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "session-automation-jobs-and-resume"
+    },
+    "output": {
+      "metOut": {
+        "status": "complete",
+        "turns": 1
+      },
+      "waitBefore": {
+        "status": "active",
+        "jobs": ["J1"]
+      },
+      "waitAfter": {
+        "jobs": ["J1"],
+        "runs": 1,
+        "requests": 1
+      },
+      "lockedPauseBy": "blocked",
+      "resumeHasGoalNote": true
+    },
+    "cell": "session-automation | 后台任务与恢复 | 服务不挡完成，恢复后通知模型目标已激活",
+    "why": "常驻服务让已完成目标一直挂起；恢复后未通知模型目标已恢复。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "goal-end-notices"
+    },
+    "output": {
+      "clear": {
+        "countAfterNotice": 1,
+        "countAfterChat": 1,
+        "matchesReason": true,
+        "saysStartNothingMore": true
+      },
+      "limit": {
+        "countAfterNotice": 1,
+        "countAfterChat": 1,
+        "matchesReason": true,
+        "saysStartNothingMore": true
+      },
+      "branchToldCleared": true
+    },
+    "cell": "runtime | 目标清除或达上限后任务结束 | 只提示一次且切分支后仍保留",
+    "why": "清除目标后后台任务回调仍按旧目标继续跑二十余轮。"
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.finishTitle",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "title-failures-and-retry"
+    },
+    "output": {
+      "fallbacks": {
+        "refusal": {
+          "titleMatchesFallback": true,
+          "reason": "not a title"
+        },
+        "empty": {
+          "titleMatchesFallback": true,
+          "reason": "empty title"
+        },
+        "error": {
+          "titleMatchesFallback": true,
+          "reason": {
+            "has": "title exploded"
+          }
+        }
+      },
+      "retryTitle": "Login bug fix",
+      "retryCalls": 2,
+      "retryAboutFirst": true,
+      "timeoutCalls": 1,
+      "abortTitleFallback": true,
+      "renameWinner": "Custom",
+      "appTitleHas1500": true,
+      "appHasTitleFailed": false
+    },
+    "cell": "harness | 会话标题失败与重试 | 回退首句、下轮补问一次、重命名优先且不刷 title failed",
+    "why": "标题请求超时一次后会话留空并写入 title failed。"
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.run",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "title-start-cases"
+    },
+    "output": {
+      "titleAfterPic": "",
+      "titleAfterWords": "Login bug fix",
+      "unansMatches": true,
+      "twoGoalTitle": "fix tests",
+      "refusingGoalMatches": true,
+      "shellWhilePending": "",
+      "shellAfterTitle": "Login bug fix"
+    },
+    "cell": "harness | 图片、未答、两词目标与 shell 并发 | 按真实首条需求命名",
+    "why": "图片开头、未获回复或两词目标打开时没有标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": [
+      "I don't see any README.md content attached to your message. Could you paste…"
+    ],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃反问粘贴内容",
+    "why": "模型没有起标题而是直接回复提示词，被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["Sorry, I cannot do that"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃拒绝语",
+    "why": "拒绝语被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["Could you paste it"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃追问粘贴",
+    "why": "追问粘贴语被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["请提供文件内容"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃中文索要文件",
+    "why": "中文索要文件内容回复被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["What is README.md?"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃问句",
+    "why": "问句被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["<conversation>\nLogin bug\n</conversation>"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃标签包裹内容",
+    "why": "带标签的多行输出被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["Login bug. Write tests"],
+    "output": null,
+    "cell": "session-title | 标题过滤回复腔 | 丢弃多句正文",
+    "why": "多句回答被误当成会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["Fix your login page"],
+    "output": "Fix your login page",
+    "cell": "session-title | 标题过滤回复腔 | 保留正常英文标题",
+    "why": "对照样本确保正常标题不被误删。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["我的 Go 程序"],
+    "output": "我的 Go 程序",
+    "cell": "session-title | 标题过滤回复腔 | 保留正常中文标题",
+    "why": "对照样本确保正常中文标题不被误删。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "sanitizeGeneratedTitle",
+    "input": ["First heading in README.md"],
+    "output": "First heading in README.md",
+    "cell": "session-title | 标题过滤回复腔 | 保留带文件名标题",
+    "why": "对照样本确保带文件名的短标题不被误删。"
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.finishTitle",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "title-anthropic-thinking-only"
+    },
+    "output": {
+      "directMatchesFallback": true,
+      "directHasThinking": false,
+      "reason": "empty title",
+      "wireTitleMatchesFallback": true,
+      "wireThinkingDisabled": true,
+      "wireHasOutputConfig": false
+    },
+    "cell": "harness | 标题仅返回 thinking | 不采纳思考文本并在 Anthropic 线协议关思考",
+    "why": "思考文本被误当成标题，现在请求关闭思考且只读正文。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "acceptGeneratedTitle",
+    "input": ["What is TCP", "what is TCP"],
+    "output": {
+      "reason": "echoes prompt"
+    },
+    "cell": "session-title | 仅改大小写复述问题 | 判为 echoes prompt",
+    "why": "仅重复原问题的标题被保留为会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "acceptGeneratedTitle",
+    "input": ["what is TCP!", "what is TCP"],
+    "output": {
+      "reason": "echoes prompt"
+    },
+    "cell": "session-title | 仅加标点复述问题 | 判为 echoes prompt",
+    "why": "仅加标点重复原问题的标题被保留为会话标题。"
+  },
+  {
+    "module": "src/session_title.ts",
+    "export": "acceptGeneratedTitle",
+    "input": ["TCP overview", "what is TCP"],
+    "output": {
+      "title": "TCP overview",
+      "reason": ""
+    },
+    "cell": "session-title | 概括性标题 | 正常接受",
+    "why": "对照样本确保正常概括标题被接受。"
+  },
+  {
+    "module": "src/extensions.ts",
+    "export": "ExtensionHost.model",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "extension-model-side-requests"
+    },
+    "output": {
+      "sideRequests": true
+    },
+    "cell": "extensions | 模型包装层 | 保留 sideRequests 标记",
+    "why": "扩展包装层丢掉了 sideRequests，导致所有终端会话静默回退默认标题。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "builtinSubagentPrompt",
+    "input": ["general-purpose"],
+    "output": {
+      "has": "general-purpose agent"
+    },
+    "cell": "runtime | 内置 general-purpose 子代理提示词 | 指向通用提示词文件",
+    "why": "general-purpose 借用了编写智能体配置的提示词。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "builtinSubagentPrompt",
+    "input": ["general-purpose", "/nonexistent-circle-prompts"],
+    "output": {
+      "throws": "general-purpose subagent has no prompt: prompts/agent/general-purpose.md is missing"
+    },
+    "cell": "runtime | 内置子代理缺提示词文件 | 报错指出缺失路径",
+    "why": "缺少提示词文件时必须指明文件名而非借用别的文件。"
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.run",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "partial-reply-footer"
+    },
+    "output": {
+      "interrupted": true,
+      "outputTokens": 236,
+      "hasInputTokens": true,
+      "statusOutput": 236,
+      "footerHasOutput": true,
+      "footerHasCacheNA": true,
+      "formattedCost": "$0.0035~"
+    },
+    "cell": "harness | 流式输出途中取消 | 保留已写内容、token 与估价",
+    "why": "流式生成途中取消丢掉了已输出内容和 token 统计。"
+  },
+  {
+    "module": "src/session_search.ts",
+    "export": "sessionSearchText",
+    "input": [
+      {
+        "id": "circle-1",
+        "title": "Hi",
+        "workspace": "/work"
+      },
+      [
+        {
+          "id": "1",
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "id": "2",
+          "role": "assistant",
+          "content": "the fibonacci sequence"
+        },
+        {
+          "id": "3",
+          "role": "tool",
+          "content": "tool-only-word"
+        },
+        {
+          "id": "4",
+          "role": "user",
+          "content": "and later still"
+        }
+      ]
+    ],
+    "output": "Hi\ncircle-1\n/work\nhello\nthe fibonacci sequence\nand later still",
+    "cell": "session-search | 索引会话正文 | 匹配后续回复并跳过工具输出",
+    "why": "搜索会话列表找不到后续回复里的词。"
+  },
+  {
+    "module": "src/vision.ts",
+    "export": "visionConnection",
+    "input": [
+      {
+        "vision": {
+          "base_url": "https://second.example/v1",
+          "model": "one",
+          "api_key_ref": "vision_key"
+        }
+      },
+      {
+        "vision_key": "key-of-second"
+      },
+      {}
+    ],
+    "output": {
+      "baseUrl": "https://second.example/v1",
+      "model": "one",
+      "apiKey": "key-of-second"
+    },
+    "cell": "vision | 纯函数解析视觉连接 | 返回配置对应的地址与密钥",
+    "why": "视觉模型切换地址与凭据时必须取其自身的 key。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime.visionForRun",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "vision-for-run-reload"
+    },
+    "output": {
+      "firstKey": "key-of-first",
+      "second": {
+        "baseUrl": "https://second.example/v1",
+        "model": "one",
+        "apiKey": "key-of-second"
+      }
+    },
+    "cell": "runtime | 运行时重读视觉配置 | 文件变更后使用新地址与新密钥",
+    "why": "在文件中改动侧路视觉模型后未拿到新地址对应的 key。"
+  },
+  {
+    "module": "src/whats_new.ts",
+    "export": "noticeFor",
+    "input": [
+      "1.8.1",
+      [
+        {
+          "id": "workbench",
+          "since": "1.8.0",
+          "text": {
+            "en": "The desktop app is now a workbench: edit, run, debug and review your project in the window while the agent works.",
+            "zh-CN": "桌面应用现在是开发工作台：在窗口中编辑、运行、调试和审阅项目，智能体同时继续工作。"
+          }
+        }
+      ]
+    ],
+    "output": {
+      "has": {
+        "version": "1.8.1",
+        "title": {
+          "en": "what's new in 1.8.0"
+        },
+        "link": "https://github.com/circle-platforms/circle/releases/tag/v1.8.0"
+      }
+    },
+    "cell": "whats-new | 补丁版升级提示 | 标题与链接指向实际含变更的 1.8.0",
+    "why": "补丁版升级提示错链到补丁版页面，不含列表中的变更。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workflow-max-turns"
+    },
+    "output": {
+      "missed0": "the agent used all 3 model requests (maxTurns) and handed back no result",
+      "missed1HasMaxTurnsAndInvalid": true,
+      "missed2": "the agent used all 3 model requests (maxTurns) and handed back no result after 1 try: it ended without calling structured_output"
+    },
+    "cell": "runtime | 工作流智能体耗尽 maxTurns | 报请求次数而非 schema 不符",
+    "why": "用完 100 次请求的智能体被误记为 did not fit its schema after 1 try。"
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workflow-turn-limit-reminder"
+    },
+    "output": {
+      "withSchemaCount": 1,
+      "withSchemaNamesStructured": true,
+      "withoutSchemaCount": 1,
+      "withoutSchemaNamesStructured": false
+    },
+    "cell": "harness | 剩余请求不多时的提醒 | 有 schema 时提醒调用 structured_output",
+    "why": "提醒文案称已说的内容会保留，对 structured_output 智能体不成立导致分析丢失。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workflow-resume-live-view"
+    },
+    "output": {
+      "missingResult": "[\n  \"Q\",\n  \"S1\"\n]",
+      "staleResult": "[\n  \"Q\",\n  \"S2\"\n]",
+      "quickRequests": 1,
+      "stuckRequests": 3,
+      "missingSameSession": true,
+      "staleSameSession": true
+    },
+    "cell": "runtime | 停止工作流后立即重拉 | run.json 缺失或陈旧时仍用内存态复用已完成智能体",
+    "why": "Windows 上停止后立即恢复工作流因磁盘 run.json 陈旧或替换中而失败。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workflow-unattended-flag"
+    },
+    "output": {
+      "conversation": [null, null],
+      "agent": [true, true]
+    },
+    "cell": "runtime | unattended 标记 | 工作流智能体为 true，主会话不设",
+    "why": "限流超过 10 分钟或断网直接终止工作流子智能体并丢失进度。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workflow-agent-titles"
+    },
+    "output": {
+      "parentTitle": "go",
+      "parentSummary": null,
+      "children": [
+        [
+          "general-purpose: Please check the default export in the test fixture",
+          "Export verification"
+        ],
+        [
+          "workflow: Please compare the two address records from this example",
+          "Address comparison"
+        ]
+      ],
+      "titleCallCount": 2,
+      "parentMsgsLeakTitle": false
+    },
+    "cell": "runtime | 子智能体独立标题 | 各按自身任务生成一次且不改父会话",
+    "why": "子智能体列表显示思考文本，看不出各自在做什么任务。"
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "workspace-folder-notices-and-loop"
+    },
+    "output": {
+      "counts1": [0, 1, 1, 1, 2, 2],
+      "notices": ["workspace folder is gone", "workspace folder is back"],
+      "counts2": [1, 2],
+      "loopHasNoLongerExists": true,
+      "loopRequests": 1,
+      "loopStillActive": false
+    },
+    "cell": "runtime | 工作目录删除与恢复 | 双方各提示一次，重开记得，定时循环停止",
+    "why": "工作目录被删后发消息直接在发请求前报系统错误。"
+  },
+  {
+    "module": "src/settings.ts",
+    "export": "isFolderTrusted",
+    "adapter": "runtime-turn",
+    "input": {
+      "kind": "folder-trust-inaccessible-parent"
+    },
+    "output": {
+      "chmodTrusted": true,
+      "chmodOtherUntrusted": false,
+      "fileParentTrusted": true,
+      "fileParentOtherUntrusted": false
+    },
+    "cell": "settings | 父目录不可访问或变文件 | 信任判断不抛错且保持身份",
+    "why": "父目录变文件或无权限时查询目录信任状态直接抛错。"
+  },
+  {
+    "module": "src/cli.ts",
+    "export": "cli",
+    "input": {
+      "cwdDeleted": true,
+      "argvs": [
+        ["--version"],
+        ["--print-home"],
+        ["--print-build"],
+        ["-p", "hello"],
+        ["-p", "hello", "{{workspace}}"]
+      ]
+    },
+    "output": {
+      "code": 0,
+      "exits": ["exit 0", "exit 0", "exit 0", "exit 1", "exit 2"],
+      "stderr": {
+        "has": "The current folder no longer exists (it was deleted or moved). Start Circle from a folder that exists.",
+        "lacks": "uv_cwd"
+      },
+      "noLongerExistsCount": 1
+    },
+    "cell": "cli | 启动时当前目录已删除 | 不报 uv_cwd 且无目录依赖命令正常退出",
+    "why": "当前目录被删后连 --version 都报系统 uv_cwd 错误。"
+  }
+]

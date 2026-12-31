@@ -1,0 +1,1468 @@
+[
+  {
+    "module": "src/browser/page.ts",
+    "export": "browserPage",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "browserCaptureUncapped"
+      }
+    ],
+    "output": {
+      "captureCount": 1,
+      "boxCount": 20031,
+      "hasDeepestLeaf": true,
+      "observesDeepestRoot": true
+    },
+    "cell": "browser | capture-state-large-dom | walks-past-old-caps",
+    "why": "captureState silently stopped at depth 20, 15,000 elements, and 20,000 boxes."
+  },
+  {
+    "module": "src/browser/page.ts",
+    "export": "browserPage",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "browserSnapshotAndPageUncapped"
+      }
+    ],
+    "output": {
+      "snapshotHasOwnLabel": true,
+      "snapshotHasInnerLabel": true,
+      "snapshotHasIcon": true,
+      "snapshotLengthOver35000": true,
+      "snapshotHasTruncatedMarker": false,
+      "settledAnimating": true,
+      "pickTag": "button",
+      "pickFramed": true,
+      "pickTextLength": 250,
+      "pickHasFullText": true,
+      "pointLargeShadowSucceeded": true,
+      "pointLargeShadowError": null,
+      "pointDeepChangeError": "the screenshot is stale: what is at these coordinates changed; take a new browser_screenshot",
+      "prepareHasFullObstruction": true,
+      "prepareHasFullDialog": true,
+      "guardKeyRejectedPassword": true
+    },
+    "cell": "browser | page-snapshot-and-traversal | removes-residual-caps",
+    "why": "browserPage still truncated names (500/80/160), icon scans (12/40), inner label scans (20), settled depth (5), focused/through depth (20), and point shadow scans (1000/3000)."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "responsesPlainReasoningReplay"
+      }
+    ],
+    "output": {
+      "firstThinking": "plain thought",
+      "firstHasScope": true,
+      "firstReasoningItems": null,
+      "replayedReasoning": [
+        {
+          "type": "reasoning",
+          "summary": [],
+          "content": [
+            {
+              "type": "reasoning_text",
+              "text": "plain thought"
+            }
+          ]
+        },
+        {
+          "type": "reasoning",
+          "summary": [],
+          "content": [
+            {
+              "type": "reasoning_text",
+              "text": "unencrypted thought"
+            }
+          ]
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_2",
+          "summary": [],
+          "encrypted_content": "CIPHERTEXT"
+        }
+      ],
+      "refuseRequests": 3,
+      "retryHasReasoning": false,
+      "thirdHasReasoning": false,
+      "prunedStripped": true
+    },
+    "cell": "model | responses-plain-reasoning | replays-scoped-and-drops-on-refusal",
+    "why": "Responses API must replay plain thinking as reasoning_text within scope, omit it after refusal, and keep pruning encrypted items."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "gatewayCacheBreakpoints"
+      }
+    ],
+    "output": {
+      "toolBodyCacheControl": {
+        "type": "ephemeral"
+      },
+      "toolLastContent": [
+        {
+          "type": "text",
+          "text": "file.txt",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "assistantLastContent": [
+        {
+          "type": "text",
+          "text": "world",
+          "cache_control": {
+            "type": "ephemeral"
+          }
+        }
+      ],
+      "marks": [[0], [0, 2], [0, 2], [2, 4], [2]]
+    },
+    "cell": "model | cache-breakpoints | marks-last-and-previous-end",
+    "why": "markChatCache skipped non-user tail messages and markCache dropped the previous request end breakpoint across retries."
+  },
+  {
+    "module": "src/compaction_message.ts",
+    "export": "summaryMessage",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "compactionQuotesAndHistory"
+      }
+    ],
+    "output": {
+      "hasQuoteTokensExport": false,
+      "fullKeepsAll": true,
+      "fullOmitsNonUser": true,
+      "emptyStatesAllOmissions": true,
+      "partialDisclosesOmissions": true,
+      "engineKeptLongUser": true,
+      "historyFileNonEmpty": true
+    },
+    "cell": "compaction | user-quotes | keeps-all-sources-and-discloses-omissions",
+    "why": "Compaction capped quotes at 20k/10%, missed non-plain user word sources, and did not disclose omissions with the history path."
+  },
+  {
+    "module": "src/pricing.ts",
+    "export": "priceCall",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "pricingZeroCacheRates"
+      }
+    ],
+    "output": {
+      "zeroAmount": 5,
+      "omittedAmount": 6
+    },
+    "cell": "pricing | zero-cache-rates | bills-zero-with-nullish-fallback",
+    "why": "Truthy fallback treated explicit cache_read: 0 and cache_write: 0 as omitted and billed them at the input rate."
+  },
+  {
+    "module": "src/tex_text.ts",
+    "export": "texToText",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "texFractionAndRootBrackets",
+        "samples": [
+          "\\frac{1}{2}x",
+          "2\\frac{1}{x}",
+          "\\frac{a}{b}^2",
+          "\\frac{a}{b}_1",
+          "\\frac{a}{b}\\frac{c}{d}",
+          "\\frac{1}{2}\\alpha",
+          "a\\frac{1}{2}b",
+          "\\frac{1}{2}3",
+          "x^2\\frac{1}{2}",
+          "{\\frac{1}{2}}^2",
+          "\\sqrt{x}^2",
+          "\\sqrt{x}_1",
+          "\\sqrt[3]{x}^2",
+          "{\\sqrt{x}}^2",
+          "\\frac{1}{2}",
+          "a + \\frac{1}{2} = 1",
+          "(\\frac{1}{2})",
+          "\\sqrt{x}",
+          "\\frac{\\frac{1}{2}}{3}",
+          "\\frac{1}{2} + \\frac{3}{4}"
+        ]
+      }
+    ],
+    "output": [
+      "(1/2)x",
+      "2(1/x)",
+      "(a/b)²",
+      "(a/b)₁",
+      "(a/b)(c/d)",
+      "(1/2)α",
+      "a(1/2)b",
+      "(1/2)3",
+      "x²(1/2)",
+      "(1/2)²",
+      "(√x)²",
+      "(√x)₁",
+      "(³√x)²",
+      "(√x)²",
+      "1/2",
+      "a + 1/2 = 1",
+      "(1/2)",
+      "√x",
+      "(1/2)/3",
+      "1/2 + 3/4"
+    ],
+    "cell": "tex | fractions-and-roots | brackets-when-touching-or-scripted",
+    "why": "texToText dropped brackets around fractions touching symbols/digits/scripts and roots before ^ or _."
+  },
+  {
+    "module": "src/server_resolution.ts",
+    "export": "syncedItemKinds",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "serverResolutionKinds"
+      }
+    ],
+    "output": {
+      "syncItemKinds": ["pack_manifest"],
+      "defaultKinds": ["pack_manifest"],
+      "filteredMixed": ["pack_manifest"],
+      "filteredRemovedOnly": []
+    },
+    "cell": "knowledge | sync-item-kinds | only-pack-manifest-over-wire",
+    "why": "Hub f3cbbdc3 only accepts pack_manifest over personal-sync-object@1; directory_revision and source_revision cannot be sent on the wire."
+  },
+  {
+    "module": "src/knowledge/session-memory.ts",
+    "export": "loadSessionMemory",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "sessionMemoryPersonalOnly"
+      }
+    ],
+    "output": {
+      "hasTeamPreferences": false,
+      "hasTeamMemoryUnsupported": false,
+      "hasSessionMemoryBytes": false,
+      "hasConnectionReader": false,
+      "warningCount": 0,
+      "docs": [],
+      "defaultKeepsWhole": true,
+      "cappedHonorsBudget": true,
+      "cmdRefresh": true,
+      "refreshed": 1,
+      "reloaded": 1,
+      "notice": "session memory refreshed",
+      "cmdResults": {
+        "personal": false,
+        "team": false,
+        "write": false,
+        "loaded": false
+      }
+    },
+    "cell": "knowledge | session-memory | retired-sync-and-uncapped-formatter",
+    "why": "Hub structured memory sync is retired, SESSION_MEMORY_BYTES is removed, formatSessionMemory is uncapped by default while honoring explicit budgets, and only /memory refresh remains."
+  },
+  {
+    "module": "src/instruction_demand.ts",
+    "export": "instructionsFor",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "instructionsAndMemoryUncapped"
+      }
+    ],
+    "output": {
+      "removedExports": {
+        "demandCut": false,
+        "demandMessageCap": false,
+        "instructionsLarge": false,
+        "instructionSizeNotice": false,
+        "memoryOverCap": false
+      },
+      "readWhole": true,
+      "demandWhole": true,
+      "bytes": 85021,
+      "memoryWriteOk": true,
+      "memoryAppended": true,
+      "memoryEntries": 1
+    },
+    "cell": "instructions | size-caps | reads-and-writes-without-truncation",
+    "why": "Instruction reads, byte sums, and memory writes enforced arbitrary internal size caps."
+  },
+  {
+    "module": "src/job_wake.ts",
+    "export": "JobWake",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "jobWakeUnlimitedAndDeadline"
+      }
+    ],
+    "output": {
+      "hasMostWakesExport": false,
+      "hasUnreadNotices": false,
+      "wakeStarted": 25,
+      "holdCount": 0,
+      "leftReason": null,
+      "beforeLeavingWakes": 25,
+      "waitedPastWake": true,
+      "slowWakes": 1,
+      "deadlineRecomputed": true
+    },
+    "cell": "jobs | wake-limit-and-deadline | wakes-past-20-and-recomputes-wait",
+    "why": "JobWake stopped at 20 wakes and answerJobsBeforeLeaving kept a stale pre-wake wait deadline."
+  },
+  {
+    "module": "src/session_automation.ts",
+    "export": "SessionAutomation.pause",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "goalPauseUserTold"
+      }
+    ],
+    "output": {
+      "beforePauseNote": null,
+      "stopCalls": 0,
+      "status": "paused",
+      "mentionsUserPaused": true
+    },
+    "cell": "goal | user-pause-during-turn | resets-turn-told-without-stop",
+    "why": "Pause('user') left turn.told stale so a running user-started turn never learned the goal was paused."
+  },
+  {
+    "module": "src/session_automation.ts",
+    "export": "SessionAutomation.interrupt",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "waitingLoopSurvivesInterrupt"
+      }
+    ],
+    "output": {
+      "interrupted": false,
+      "loopsAfterInterrupt": 1,
+      "loopsAfterResume": 0,
+      "goalStatusAfterResume": "paused"
+    },
+    "cell": "goal | interrupt-with-waiting-loop | keeps-loop-in-memory-only",
+    "why": "Interrupt with no active goal must preserve waiting loops while keeping loops unpersisted across resume."
+  },
+  {
+    "module": "src/workflow_command.ts",
+    "export": "workflowOutputPreview",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workflowPreviewSecretsAndWecom"
+      }
+    ],
+    "output": {
+      "preview": "header\nstdin-secret-line\ndone",
+      "unsubstitutedWithEmpty": "device owner=admin key=tok-999",
+      "unsubstitutedOmitted": "device owner=admin key=tok-999",
+      "substituted": "login %LAB_ADMIN_PASSWORD% key=tok-999",
+      "nextUnsubstituted": "case record mentions admin",
+      "wecomKeepsBearer": true,
+      "wecomRedactsExplicit": true,
+      "wecomKeepsFullLongMessage": true,
+      "wecomTermsClean": true,
+      "pullsDirectKeepsToken": true,
+      "pullsFallbackKeepsToken": true
+    },
+    "cell": "secrets | workflow-wecom-and-pulls | skips-bearer-and-gh-token-redaction",
+    "why": "Preview elided stdin lines, secretRedactor leaked prior substitutions, WeCom redacted Bearer text and truncated sanitizeLogError at 200 chars, and PullRequestReader masked CI tokens on direct and fallback paths."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "workflowCommandEnv",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workflowMaxConcurrentEnv"
+      }
+    ],
+    "output": {
+      "plain": "MISSING",
+      "scriptVal": "3",
+      "agentVal": "3",
+      "parentEnvUnmutated": true,
+      "overrideVal": "9",
+      "helperEnv": {
+        "CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS": "3"
+      }
+    },
+    "cell": "workflow | concurrency-env | propagates-without-mutating-parent",
+    "why": "CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS must flow to workflow script and agent commands while honoring explicit env overrides."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "WorkflowRun.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workflowExecuteWholeStdout"
+      }
+    ],
+    "output": {
+      "capturedCode": 0,
+      "capturedLength": 95000,
+      "capturedAllA": true,
+      "capturedStderr": "ERR-LINE-1\n",
+      "answerTruncated": false,
+      "scriptCode": 0,
+      "scriptLength": 95000,
+      "scriptStderr": "ERR-LINE-1\n",
+      "hasConcurrency": true
+    },
+    "cell": "workflow | execute-output | keeps-full-stdout-and-separate-stderr",
+    "why": "workflow execute() truncated stdout past 80,000 bytes and merged stderr."
+  },
+  {
+    "module": "src/remote_bot.ts",
+    "export": "RemoteBot.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "remoteBotPendingApprovalRestart"
+      }
+    ],
+    "output": {
+      "approved": {
+        "resolvedBeforeRestart": null,
+        "afterRestartPendingKind": "approval",
+        "sameApprovalId": true,
+        "afterRestartStatus": "pending",
+        "queueStatus": "awaiting_decision",
+        "followUpQueued": true,
+        "ranWhileBlocked": 0,
+        "decidedStatus": "approved",
+        "replayedStatus": "approved",
+        "finalPending": null,
+        "finalStatus": "approved",
+        "callCount": 2,
+        "resumedHasNote": true,
+        "followUpDrained": true,
+        "rejectNoticeMentionsRestart": false
+      },
+      "rejected": {
+        "resolvedBeforeRestart": null,
+        "afterRestartPendingKind": "approval",
+        "sameApprovalId": true,
+        "afterRestartStatus": "pending",
+        "queueStatus": "awaiting_decision",
+        "followUpQueued": true,
+        "ranWhileBlocked": 0,
+        "decidedStatus": "rejected",
+        "replayedStatus": "rejected",
+        "finalPending": null,
+        "finalStatus": "rejected",
+        "callCount": 1,
+        "resumedHasNote": true,
+        "followUpDrained": true,
+        "rejectNoticeMentionsRestart": true
+      },
+      "nonBlockingDoesNotResumeStoppedR2": {
+        "blockingInDb": 0,
+        "r2StopNotice": true,
+        "callsBeforeApprove": 1,
+        "callsAfterApprove": 1,
+        "queueStatusAfterApprove": "idle",
+        "finalApprovalStatus": "approved"
+      },
+      "blockingWithQueuedRejectWakesR2": {
+        "queuedBeforeRestart": true,
+        "sameApprovalId": true,
+        "r2PromotedQueuedNotice": true,
+        "approvalStatus": "rejected",
+        "finalPending": null,
+        "callCount": 1,
+        "assistantRequests": ["req-2"],
+        "firstCallHasR2Text": true,
+        "resumedHasR1Progress": false,
+        "resumedHasApprovalNote": false
+      },
+      "blockingWithQueuedApproveResumesR1WithProgress": {
+        "queuedBeforeRestart": true,
+        "sameApprovalId": true,
+        "r2PromotedQueuedNotice": true,
+        "approvalStatus": "approved",
+        "finalPending": null,
+        "callCount": 1,
+        "assistantRequests": ["req-1"],
+        "firstCallHasR2Text": true,
+        "resumedHasR1Progress": true,
+        "resumedHasApprovalNote": true
+      },
+      "concurrentBlockingRejectThenApproveDoesNotResurrectR1": {
+        "queuedBeforeRestart": true,
+        "finalPending": null,
+        "callCount": 1,
+        "assistantRequests": ["req-2"],
+        "resumedHasR1Progress": false
+      }
+    },
+    "cell": "remote-bot | pending-approval-restart | resumes-or-closes-and-drains-queue",
+    "why": "RemoteBot must keep pending approvals across restart, keep blocking=0 approvals from resuming stopped R2, wake queued R2 when blocking=1 approval is rejected, and resume R1 with its request_progress note when blocking=1 approval is approved."
+  },
+  {
+    "module": "src/remote_bot.ts",
+    "export": "RemoteBot.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "remoteBotCacheKey"
+      }
+    ],
+    "output": {
+      "matchesConversationId": true
+    },
+    "cell": "remote-bot | model-cache-key | passes-conversation-id",
+    "why": "RemoteBot did not pass the conversation id as cacheKey for prompt caching."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime.deleteSession",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "pendingDeleteListAndUnsentImages"
+      }
+    ],
+    "output": {
+      "discarded": true,
+      "discardedGone": true,
+      "pendingExists": true,
+      "pendingCount": 1,
+      "keptListsResult": true,
+      "keptListsUnsent": true,
+      "keptDuringFailure": true,
+      "flushed": {
+        "finished": 1,
+        "kept": 0
+      },
+      "pendingAfterFlush": 0,
+      "resultGoneAfterFlush": true,
+      "unsentGoneAfterFlush": true,
+      "ioReadErrno": "EACCES",
+      "ioSaveErrno": "EACCES",
+      "ioRemoveErrno": "EACCES",
+      "ioCorruptCount": 0,
+      "ioOriginalIntact": true,
+      "corruptHasError": true,
+      "loadThrows": true,
+      "removeThrows": true,
+      "flushThrows": true,
+      "unchangedBeforeSave": true,
+      "corruptBackupExact": true,
+      "savedAfterCorrupt": ["new-1"],
+      "ownersAfterAttach": false,
+      "png1AfterEscEsc": true,
+      "restoredByCtrlY": true,
+      "ctrlYModelTextHasPng1": true,
+      "ctrlYKeepsStashedForKillBuffer": true,
+      "ctrlYKeepsPng1Unsent": true,
+      "png1AfterCtrlC": true,
+      "secondCtrlYModelTextHasPng1": true,
+      "modelReceivedPng1": true,
+      "png1KeptAfterSend": true,
+      "viewUnsentEmptyAfterSend": true,
+      "viewStashedEmptyAfterSend": true,
+      "runtimeUnsentEmptyAfterSend": true,
+      "png2AfterEscEsc": true,
+      "png2AfterOverwrite": false,
+      "stashedClearedAfterOverwrite": true,
+      "png3AfterEscEsc": true,
+      "png3AfterDelete": false,
+      "ownersAfterDelete": false
+    },
+    "cell": "storage | pending-delete-and-pasted-images | preserves-corrupt-and-tracks-stash",
+    "why": "Failed namedFiles dropped pending deletes, EACCES on pending-deletes.json must throw without creating .corrupt-*, corrupt JSON must preserve raw bytes under lock, and SessionApp pasted images must survive esc esc -> ctrl+y with modelText/unsentImages intact, clear tracking on send, and delete on stash overwrite or deleteSession without .owners.json."
+  },
+  {
+    "module": "src/job_output.ts",
+    "export": "endedRuns",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "endedRunsSevenDayRetention"
+      }
+    ],
+    "output": {
+      "endedMatchesExpiredOnly": true,
+      "expiredOutGone": true,
+      "expiredScratchGone": true,
+      "beganOldEndedRecentKept": true,
+      "twoDaysKept": true,
+      "stillOpenKept": true
+    },
+    "cell": "jobs | log-retention | deletes-7-days-after-end",
+    "why": "endedRuns deleted logs 1 day after run start instead of 7 days after command end."
+  },
+  {
+    "module": "src/remote_bot.ts",
+    "export": "RemoteBot.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "remoteBotGenericFiles"
+      }
+    ],
+    "output": {
+      "count": 1,
+      "fileNames": ["report.txt"],
+      "hasMindmapNames": false,
+      "hasFilesColumn": true,
+      "hasMindmapsColumn": false
+    },
+    "cell": "remote-bot | conversation-meta-files | uses-generic-files-and-fileNames",
+    "why": "conversation_meta and list_conversations used domain-specific mindmaps/mindmapNames instead of files/fileNames."
+  },
+  {
+    "module": "src/remote_bot.ts",
+    "export": "RemoteBot.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "remoteBotLegacyMindmapsMigration"
+      }
+    ],
+    "output": {
+      "count": 1,
+      "fileNames": ["legacy.km"],
+      "hasFilesColumn": true,
+      "hasMindmapsColumn": false
+    },
+    "cell": "remote-bot | conversation-meta-migration | renames-legacy-mindmaps-to-files",
+    "why": "Opening an older chat.sqlite with conversation_meta.mindmaps must migrate to files without crashing and preserve fileNames filtering."
+  },
+  {
+    "module": "src/extensions/hub/extension.ts",
+    "export": "register",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "hubExtensionSignInWording"
+      }
+    ],
+    "output": {
+      "registered": true,
+      "hasSignInUrl": true,
+      "hasDeviceCode": true,
+      "hasNewWording": true,
+      "hasInviteCode": false
+    },
+    "cell": "extension | hub-sign-in-copy | emits-user-name-password-wording",
+    "why": "Running the registered /hub command against a Hub discovery endpoint must emit user name/password or console sign-in wording instead of invite code."
+  },
+  {
+    "module": "src/model_error.ts",
+    "export": "friendlyModelError",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "modelErrorFullAndUnknownGate"
+      }
+    ],
+    "output": {
+      "fullKeepsLongDetail": true,
+      "foldedHasQuotaAndKey": true,
+      "nonModel400NotUnknown": true,
+      "route404NotUnknown": true,
+      "plainEndpoint404NotUnknown": true,
+      "plainUnchanged": true,
+      "weirdJsonKept": true,
+      "freeText404CounterexamplesNeutral": true,
+      "paramModelUnknown": true,
+      "codeUnknown": true,
+      "pascalCodeUnknown": true,
+      "deploymentCodeUnknown": true,
+      "extraDeploymentCodeUnknown": true,
+      "extraCodeUnknown": true,
+      "extraFieldKept": true,
+      "multilinePreserved": true
+    },
+    "cell": "model | error-formatting | keeps-full-detail-and-gates-unknown-model",
+    "why": "model_error must classify Unknown model only from structured error codes or param='model' on 404, keep free-text 404s neutral, and preserve raw JSON extra fields and multiline bodies verbatim."
+  },
+  {
+    "module": "src/tui/tool_rows.ts",
+    "export": "reasoningSummary",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "terminalReasoningCommentsAndTitle"
+      }
+    ],
+    "output": {
+      "title": "Drafting fix",
+      "bodyStripped": true,
+      "commentOnlyRows": 0,
+      "liveShowsNewestOnly": true,
+      "liveCommentOnlyHasHeader": false,
+      "doneCommentOnlyHasThoughtOrZero": false,
+      "transcriptMatchesWithoutThinking": true
+    },
+    "cell": "tui | reasoning-display | strips-html-comments-takes-newest-title",
+    "why": "Terminal reasoning leaked HTML comments, showed the first heading instead of the newest, and emitted 0-chars rows or blank gaps for comment-only thinking."
+  },
+  {
+    "module": "src/tui/status_rows.ts",
+    "export": "turnUsageRow",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "turnUsageRowCostModes"
+      }
+    ],
+    "output": {
+      "priced": "   12s · ↑ 1.2k · ↓ 340 · $0.0145",
+      "unknown": "   12s · ↑ 1.2k · ↓ 340 · N/A",
+      "subscription": "   12s · ↑ 1.2k · ↓ 340"
+    },
+    "cell": "tui | turn-usage-row | shows-cost-na-or-omits-subscription",
+    "why": "turnUsageRow must show cost when priced, N/A when null, and omit cost on subscription connections."
+  },
+  {
+    "module": "src/foreign_activity.ts",
+    "export": "foreignActivityScan",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "foreignActivityProcessMatching"
+      }
+    ],
+    "output": {
+      "kinds": {
+        "101": "process",
+        "102": "process",
+        "103": "gateway",
+        "104": "gateway"
+      },
+      "reportHasHan": false,
+      "gateProceed": false,
+      "gateHasHan": false
+    },
+    "cell": "precheck | foreign-activity-scan | ignores-generic-cli-and-compile-processes",
+    "why": "foreign_activity still tagged generic CLI and compile processes as gateway activity."
+  },
+  {
+    "module": "src/env_precheck.ts",
+    "export": "residualItemLine",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckAndForeignActivityVerbatim"
+      }
+    ],
+    "output": {
+      "residual": "dut-1: eth0    192.0.2.10    UP\nline2",
+      "readingLine": "show   ip  int",
+      "readingPrinted": "eth0    192.0.2.10    UP",
+      "readingExpect": "eth0    192.0.2.10    UP",
+      "deviceEvidenceHasSpaces": true,
+      "residualEvidenceHasSpaces": true,
+      "psDetail": "/opt/svc --flag    a    b",
+      "obsDetail": "alpha    beta\ngamma",
+      "disclosureHasSpaces": true,
+      "disclosureHasNewline": true
+    },
+    "cell": "precheck | verbatim-output | preserves-spaces-and-newlines",
+    "why": "safeEvidence and sanitizeText collapsed multi-spaces and newlines in precheck readings, residualItemLine, and foreignActivityScan disclosures."
+  },
+  {
+    "module": "src/env_precheck.ts",
+    "export": "formatEnvPrecheckReport",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "englishPrecheckAndHubErrors"
+      }
+    ],
+    "output": {
+      "formattedHasHan": false,
+      "formattedNamesOldTerms": false,
+      "findingsHaveHan": false,
+      "leftCount": 1,
+      "leftHasHan": false,
+      "loginErrorIsTyped": true,
+      "loginErrorHasHan": false
+    },
+    "cell": "precheck | model-and-terminal-text | emits-english-without-hub-or-bed-names",
+    "why": "Precheck, read parser, and Hub login error emitted Chinese or internal Hub/bed wording."
+  },
+  {
+    "module": "src/onboarding_tools.ts",
+    "export": "onboardingTools",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckToolsContractAndWorkspaceDiscovery"
+      }
+    ],
+    "output": {
+      "toolNames": [
+        "env_precheck",
+        "env_residual_cleanup",
+        "foreign_activity_scan",
+        "onboarding_checkpoint"
+      ],
+      "hits": [],
+      "builtinKeys": ["device_env", "jumphost", "residual_config"],
+      "loadedVersion": "ws-pack-v1",
+      "loadedSourceIsWorkspace": true,
+      "toolVersion": "ws-pack-v1",
+      "toolSourceIsWorkspace": true,
+      "toolLayer": "ws_gate",
+      "toolHasWsProbe": true
+    },
+    "cell": "precheck | tool-contract-and-workspace-discovery | clean-english-and-loads-workspace-pack",
+    "why": "onboardingTools live schema/descriptions must contain no Han or old domain names, BUILTIN_PRECHECK_ITEMS must list universal checks, and loadPrecheckChecklist plus env_precheck must discover workspace pack checklists."
+  },
+  {
+    "module": "src/onboarding_tools.ts",
+    "export": "runOnboardingPrecheck",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckPackChecklistEndToEnd"
+      }
+    ],
+    "output": {
+      "loadError": null,
+      "allowedScopes": {
+        "residual_config": "device",
+        "sample_mirror": "jump_host",
+        "sample_status": "jump_host",
+        "sample_device_view": "device"
+      },
+      "version": "sample-pack-v1",
+      "sourceIsPack": true,
+      "layer": "sample_gate",
+      "ready": true,
+      "sentCount": 4,
+      "mirrorAction": "resync_sample_mirror",
+      "forgedRejected": true,
+      "unregisteredRejected": true,
+      "claimReady": false,
+      "claimSeverity": "not_read",
+      "claimUnknownFromError": true,
+      "claimKeepsEvidence": true
+    },
+    "cell": "precheck | pack-checklist | drives-layers-titles-autofix-and-claims",
+    "why": "Precheck hardcoded domain layers instead of loading pack-declared checklists and blocking unregistered auto_fix or boolean claims."
+  },
+  {
+    "module": "src/env_precheck.ts",
+    "export": "loadPrecheckChecklist",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckInvalidMissingAndLayer"
+      }
+    ],
+    "output": {
+      "missingReady": false,
+      "missingUnknownFromError": true,
+      "missingSeverity": "not_read",
+      "missingNamesPath": true,
+      "badLoadSaysParse": true,
+      "undeclaredItemError": true,
+      "layerReady": false,
+      "layerSeverity": "not_read",
+      "layerUnknownFromError": true,
+      "layerSource": "inline",
+      "layerNamesMissing": true
+    },
+    "cell": "precheck | invalid-checklist-or-layer | blocks-truthfully-as-not-read",
+    "why": "Missing, unreadable, invalid checklists or undeclared layers must block as not_read instead of silently skipping."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "takeReadings",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckGenericAndReadOnlyGuards"
+      }
+    ],
+    "output": {
+      "emptyLoadKeys": [],
+      "version": "none",
+      "layer": "pre_run",
+      "ready": false,
+      "findingKeys": ["jumphost", "device_env", "residual_config"],
+      "leftOutNotReadable": true,
+      "shellGuards": {
+        "rmBlocked": true,
+        "lsAllowed": true
+      },
+      "deviceGuards": {
+        "configBlocked": true,
+        "pipeHeadBlocked": true,
+        "showAllowed": true
+      },
+      "sentCount": 0,
+      "toldOutcomes": [
+        {
+          "typed": false,
+          "outcome": "unread"
+        },
+        {
+          "typed": false,
+          "outcome": "unread"
+        }
+      ]
+    },
+    "cell": "precheck | no-pack-checklist | runs-builtins-and-blocks-mutating-commands",
+    "why": "Without a pack checklist precheck must run universal built-in items and keep rejecting non-read-only commands."
+  },
+  {
+    "module": "src/env_precheck.ts",
+    "export": "runEnvPrecheck",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckContractV2"
+      }
+    ],
+    "output": {
+      "schema": "env-precheck-contract@2",
+      "explicitPreRunLayer": "pre_run",
+      "explicitPreRunHasLayerError": false,
+      "legacyLayerRejected": "not_read",
+      "legacyLayerUnknownFlag": true,
+      "badKeys": [],
+      "badSeverities": [],
+      "jumphostMissing": "problem",
+      "mirrorFailed": "problem",
+      "resultChannelFailed": "problem",
+      "residualUnconfirmed": "problem",
+      "residualConfirmed": "note",
+      "webTerminal": "note",
+      "serialOmitted": "not_read",
+      "serialOmittedErr": true,
+      "serialFalse": "warning",
+      "serialClaimed": "not_read",
+      "serialClaimedErr": true,
+      "autoFixErr": "not_read",
+      "autoFixErrFlag": true,
+      "residualErr": "not_read",
+      "residualErrFlag": true,
+      "formattedUsesNotRead": true,
+      "formattedHasOldLabels": false,
+      "rejectsV1Schema": true,
+      "rejectsTitleZh": true,
+      "rejectsTitle": true,
+      "rejectsBothNameAndTitleZh": true,
+      "rejectsSummaryZh": true,
+      "acceptsV2Checklist": true
+    },
+    "cell": "precheck | env-precheck-contract@2 | aligns-strict-hub-schema-and-rejects-v1",
+    "why": "Hub bed/precheck rejects env-precheck-contract@1 fields and severities (title_zh, info, critical, not_read flag, readings) in probe.extra_findings; Circle must emit strict @2 findings and reject @1 checklists."
+  },
+  {
+    "module": "src/onboarding_tools.ts",
+    "export": "runOnboardingPrecheck",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "precheckPerCaseSkipsItemId"
+      }
+    ],
+    "output": [
+      {
+        "item_id": "case-101",
+        "reason": "config_already_present",
+        "detail": "already set"
+      }
+    ],
+    "cell": "precheck | per-case-skips | accepts-item-id-ignores-legacy-field",
+    "why": "per_case_skips used legacy autoid instead of generic item_id."
+  },
+  {
+    "module": "apps/desktop/src/workspace/delivery.ts",
+    "export": "DeliveryService.call",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "desktopDeliveryRawCiLogs"
+      }
+    ],
+    "output": {
+      "hasRedactExport": false,
+      "truncated": false,
+      "keepsToken": true,
+      "keepsBearer": true,
+      "hasRedactedMarker": false
+    },
+    "cell": "desktop | ci-logs | returns-raw-output-without-redaction",
+    "why": "runtime-exit exported redactRuntimeOutput and DeliveryService masked tokens and Bearer lines in CI logs."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "desktopArchiveKeepsConsoleRecords"
+      }
+    ],
+    "output": {
+      "archivedOk": true,
+      "archivedWsOk": true,
+      "removedWsOk": true,
+      "beforeDeleteCalls": 0,
+      "consoleRecordKept": true
+    },
+    "cell": "desktop | archive-and-remove-workspace | skips-beforeDelete-keeps-console-records",
+    "why": "archive-session, archive-workspace, and remove-workspace must not delete console records or invoke beforeDelete."
+  },
+  {
+    "module": "apps/desktop/src/workspace/terminal.ts",
+    "export": "TerminalManager.createManagedCommand",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "desktopManagedTerminalSingleCopy"
+      }
+    ],
+    "output": {
+      "exitCode": 0,
+      "runLogComplete": true,
+      "eventsHideMarker": true,
+      "locationsOnly": true,
+      "replayedComplete": true,
+      "afterDeleteAllUndefined": true
+    },
+    "cell": "desktop | managed-terminal-logs | stores-single-copy-in-run-log",
+    "why": "Managed terminal duplicated command output into events.jsonl instead of storing only outputLocation."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "desktopBangShellSingleCopy"
+      }
+    ],
+    "output": {
+      "ranOk": true,
+      "rowCount": 1,
+      "exitCode": 0,
+      "hasOutputField": false,
+      "matchesRunLogPattern": true,
+      "singleCopyCount": 1,
+      "singleCopyHasMarker": true,
+      "resultsHoldMarker": false
+    },
+    "cell": "desktop | bang-shell-ledger | stores-only-run-log-path",
+    "why": "! shell duplicated command output inside the sealed operations ledger instead of storing only outputPath."
+  },
+  {
+    "module": "apps/desktop/src/workspace/external-file-grants.ts",
+    "export": "ExternalFileGrants.ungranted",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "desktopExternalFileGrantsRefusals"
+      }
+    ],
+    "output": {
+      "allRefused": true,
+      "symlinkKubeRefused": true,
+      "symlinkSshRefused": true,
+      "notesContent": "hello\n",
+      "siblingAuthRefused": true,
+      "siblingKeyRefused": true,
+      "explicitGrantPathMatches": true
+    },
+    "cell": "desktop | ungranted-external-read | refuses-credentials-and-keys",
+    "why": "Auto-mode ungranted external reads must refuse auth.json, .credentials.json, *.key, .npmrc, .pypirc, .kube/config, and symlinked parent paths to .kube or .ssh."
+  },
+  {
+    "module": "apps/workbench/src/model/stop-key.ts",
+    "export": "stopsTurn",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchEscWaitingGoal"
+      }
+    ],
+    "output": {
+      "waitingGoesOn": true,
+      "bareStops": true,
+      "preventedBlocked": true,
+      "composingBlocked": true,
+      "ime229Blocked": true,
+      "pausedGoesOn": false,
+      "pausedStops": false
+    },
+    "cell": "workbench | bare-esc | pauses-waiting-goal-with-ime-guards",
+    "why": "Bare Esc did not pause an active waiting goal while preserving defaultPrevented/IME/draft guards."
+  },
+  {
+    "module": "apps/workbench/src/model/goal.ts",
+    "export": "loopWords",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchLoopWords"
+      }
+    ],
+    "output": {
+      "en": {
+        "oneMatches": true,
+        "twoMatches": true,
+        "due": "loop active · due now"
+      },
+      "zh": {
+        "oneMatches": true,
+        "twoMatches": true,
+        "due": "循环执行中 · 已到执行时间"
+      }
+    },
+    "cell": "workbench | loop-status-text | matches-terminal-active-wording",
+    "why": "Workbench loopWords drifted from terminal loop active phrasing."
+  },
+  {
+    "module": "apps/workbench/src/terminal-accessibility.ts",
+    "export": "useTerminalScreenReader",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchTerminalAccessibilityStorage"
+      }
+    ],
+    "output": {
+      "initial": true,
+      "serverSnapshot": true,
+      "storageListenersWhileSubscribed": 1,
+      "storedAfterNever": "never",
+      "afterNever": false,
+      "firesAfterNever": 1,
+      "firesAfterUnrelated": 1,
+      "afterUnrelated": false,
+      "firesAfterStorageAlways": 2,
+      "afterStorageAlways": true,
+      "firesAfterStorageNever": 3,
+      "afterStorageNever": false,
+      "storageListenersAfterUnsubscribe": 0,
+      "firesAfterUnsubscribe": 3
+    },
+    "cell": "workbench | terminal-accessibility | syncs-storage-and-unsubscribes",
+    "why": "Terminal accessibility must persist preference changes to localStorage, sync on matching storage events, ignore unrelated keys, and remove its listener on unsubscribe."
+  },
+  {
+    "module": "apps/workbench/src/model/context-usage.ts",
+    "export": "contextUsage",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchPricedPerCallAndOverviewCost"
+      }
+    ],
+    "output": {
+      "chatgpt": false,
+      "opencode": false,
+      "openai": true,
+      "absentCost": "",
+      "emptyCost": "",
+      "pricedCost": "$0.04"
+    },
+    "cell": "workbench | cost-display | hides-prices-on-unpriced-and-omits-empty-cost",
+    "why": "Unpriced protocols still showed price/source fields and overview showed empty or N/A cost."
+  },
+  {
+    "module": "apps/workbench/src/model/session-management.ts",
+    "export": "sessionOrderAt",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchSessionOrderAt"
+      }
+    ],
+    "output": {
+      "ordered": ["b", "a"]
+    },
+    "cell": "workbench | session-order | sorts-by-latest-user-message",
+    "why": "All-sessions page and command palette sorted by assistant reply time instead of sessionOrderAt."
+  },
+  {
+    "module": "apps/workbench/src/model/remote-bot.ts",
+    "export": "classifyRemoteBotFailure",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchRemoteBot403HubMessage"
+      }
+    ],
+    "output": {
+      "allClean": true,
+      "noDanglingAction": true,
+      "zhDropsOldKeys": true
+    },
+    "cell": "workbench | remote-bot-403 | removes-nonexistent-checkbox-shows-hub-text",
+    "why": "403 remote-bot errors instructed checking a nonexistent checkbox and left dangling Or/也可以 phrasing instead of showing the Hub message."
+  },
+  {
+    "module": "apps/workbench/src/i18n/zh-CN/index.ts",
+    "export": "ZH_CN",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "workbenchI18nParity"
+      }
+    ],
+    "output": {
+      "missing": [],
+      "emptyTranslations": [],
+      "badPlaceholders": [],
+      "teamHits": []
+    },
+    "cell": "workbench | i18n-parity | en-zh-keys-placeholders-and-terms-match",
+    "why": "Missing Simplified Chinese keys, empty entries, mismatched {placeholders}, or leftover shared-space 团队 copy break localized UI strings."
+  },
+  {
+    "module": "src/browser/protocol.ts",
+    "export": "validateBrowserRequest",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "browserAndTerminalUncapped"
+      }
+    ],
+    "output": {
+      "browserRequestAccepted": true,
+      "uploadOver50MbAccepted": true,
+      "uploadSize": 53477376,
+      "scriptWait3600Accepted": true,
+      "scriptTimeoutOver600Accepted": true,
+      "scriptLongVarDetected": true,
+      "replayOver1MbReadable": true,
+      "terminalRequestAccepted": true,
+      "terminalDefaultSessionCount": 8,
+      "outputRecordOverflowed": false,
+      "outputRecordLineCount": 1500,
+      "profileNameLength": 120,
+      "profileUserLength": 140,
+      "profileCols": 500
+    },
+    "cell": "browser-terminal | uncapped-limits | accepts-large-requests-files-scripts-sessions-and-profiles",
+    "why": "Removed self-imposed caps on browser requests, uploads, scripts, replays, terminal requests, default sessions, scrollback records, and terminal profiles."
+  },
+  {
+    "module": "src/settings.ts",
+    "export": "loadSettingsFromDict",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "coreAndAppsUncapped"
+      }
+    ],
+    "output": {
+      "secretLength": 5000,
+      "workflowAgents": 512,
+      "variableLength": 3000,
+      "memoryOk": true,
+      "memoryLineLength": 300,
+      "outboxQueuedCount": 12,
+      "strictJsonDepth1200Accepted": true,
+      "jcsDepth80Accepted": true,
+      "wecomAccepted": true,
+      "wecomTextLength": 20000,
+      "wecomMediaCount": 10
+    },
+    "cell": "core-apps | uncapped-limits | accepts-long-secrets-settings-memory-queue-nesting-and-wecom-input",
+    "why": "Removed self-imposed caps on secrets, settings, memory lines, queued inputs, JSON/JCS nesting, and WeCom private input pre-splitting."
+  },
+  {
+    "module": "src/tui/approval_preview.ts",
+    "export": "approvalPreview",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "reviewBlockersClosed"
+      }
+    ],
+    "output": {
+      "editThrew": null,
+      "editSummary": "+3 -3",
+      "replaceThrew": null,
+      "replaceSummary": "+25000 -25000",
+      "diffTableBounded": true,
+      "redactorLookahead": 10000,
+      "shownPartHasPrefix": false,
+      "hostMaxBeforeDelete": 2500,
+      "hostMaxAfterDelete": 0,
+      "hostTabSecretExpanded": true,
+      "stripUnregisteredLeaksSecret": false,
+      "oneLineDiffTableCells": 0,
+      "pollWaitCount": 1,
+      "pollWaitMs": 250,
+      "pollResolvedKind": "complete",
+      "listedHttpCalls": 1,
+      "listedConversationIds": ["conv-1"],
+      "consoleReadThrewRangeError": true,
+      "nextCountThrewRangeError": true,
+      "taskLimits": {
+        "agents": 64,
+        "builds": 40,
+        "browsers": 50,
+        "ui": 1
+      },
+      "streamRetainedEvents": 200,
+      "streamOldEpochResult": "stale-epoch",
+      "knowledgeQueryAccepted": true,
+      "searchLimitHasMaximum": false,
+      "attachmentUtf8BytesOk": true,
+      "attachmentEndsWithPdf": true
+    },
+    "cell": "review-blockers | all-seven-fixes | passes-diff-secrets-poll-cursor-ids-limits-and-names",
+    "why": "Closed all 7 review blockers: large-file approval diff, long-secret lookahead and TerminalPanelHost secret length, zero poll_after_ms tight loop, repeated initial cursor loop, unsafe console id counter overflow, residual task/stream/knowledge caps, and POSIX UTF-8 attachment name trimming."
+  },
+  {
+    "module": "src/knowledge/sync.ts",
+    "export": "KnowledgeSync",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "knowledgeSyncFollowsServerLimits"
+      }
+    ],
+    "output": {
+      "clientACondition": "synced",
+      "clientBCondition": "synced",
+      "uploadBatchesGe2": true,
+      "uploadBatchMaxLe64": true,
+      "allPacksUploaded": true,
+      "downloadBatchesGe2": true,
+      "downloadBatchMaxLe64": true,
+      "downloadedObjectCount": 71,
+      "largeMatches": true,
+      "allBytesMatch": true,
+      "wideInventoryTotalDownloaded": 520,
+      "wideDownloadBatchMaxLe64": true,
+      "v8ReachedSession": true,
+      "v8IsRangeError": true,
+      "v8MentionsV8": true,
+      "v8MentionsMaxChars": true,
+      "v8MentionsMaxBytes": true,
+      "v8MentionsActual": true,
+      "hubIsRangeError": true,
+      "hubMentionsObjectBytes": true,
+      "hubMentionsLimit": true,
+      "hubMentionsActual": true,
+      "v8MaxUtf8Matches": true,
+      "unusedJsonObjectBytesRemoved": true,
+      "bufferBoundaryRecognized": true,
+      "utf8BoundaryMessageTruthful": true,
+      "passesUtf8PrecheckOverMaxStringLength": true,
+      "utf8OverflowMentionsUtf8NotBase64": true,
+      "resultAt500With16DigitParserAccepted": true,
+      "resultOver500Rejected": true,
+      "bytesOver1MiBAccepted": true,
+      "packEmbedWithoutVersionAccepted": true,
+      "longTitleOver300AcceptedLocally": true,
+      "memoryRejectedOnWire": true,
+      "entryParser16DigitsAcceptedLocally": true,
+      "clientNameOver100Accepted": true,
+      "missingBatchCapped": true,
+      "smallPageProjectedLe2": true,
+      "smallPageMergedLe2": true
+    },
+    "cell": "knowledge-sync | follows-hub-limits | syncs-large-objects-multi-batch-and-enforces-f3cbbdc3-wire-contract",
+    "why": "Aligned with Hub f3cbbdc3 mirror without relaxSyncLimits: object_bytes/batch_bytes follow V8 string bounds, batch_objects=64/page_items=500 split multi-batch/multi-page transfers with zero loss, 16-digit parser versions are accepted, and local-only kinds stay in local-objects.ts while rejected on the wire."
+  },
+  {
+    "module": "src/knowledge/sync.ts",
+    "export": "KnowledgeSync.runOnce",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "syncFallbackAndOmittedKinds"
+      }
+    ],
+    "output": {
+      "fallback": {
+        "condition": "synced",
+        "syncedKinds": ["pack_manifest"],
+        "remoteKinds": ["pack_manifest"],
+        "localKinds": [
+          "directory_revision",
+          "memory_revision",
+          "pack_manifest"
+        ],
+        "localMemoryPreserved": true
+      },
+      "omittedObjectKinds": {
+        "condition": "synced",
+        "syncedKinds": ["pack_manifest"],
+        "remoteKinds": ["pack_manifest"],
+        "localKinds": [
+          "directory_revision",
+          "memory_revision",
+          "pack_manifest"
+        ],
+        "localMemoryPreserved": true
+      },
+      "localInventoryOver500Accepted": true,
+      "connectionFallbackEmitsSyncedKinds": ["pack_manifest"]
+    },
+    "cell": "knowledge-sync | fallback-and-omitted-object-kinds | syncs-only-pack-manifest-and-preserves-local-items",
+    "why": "When discovery falls back or omits optional object_kinds, sync must still project only pack_manifest instead of entering invalid state or dropping local memory/directory items; local inventory_page over 500 items must also validate cleanly."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "jobOriginSecretRedaction"
+      }
+    ],
+    "output": {
+      "withSecretOutput": "HUB=%HUB_TOKEN% OTHER=synthetic-other-secret-rcb",
+      "withoutSecretOutput": "HUB=synthetic-hub-token-rcb OTHER=synthetic-other-secret-rcb",
+      "withSecretNoticeMasked": true,
+      "withoutSecretNoticeRaw": true,
+      "skillOriginSecretNames": ["HUB_TOKEN"],
+      "skillDisplayKeepsPlaceholder": true,
+      "skillOutputMasked": true,
+      "skillNoticeMasked": true
+    },
+    "cell": "secrets | job-origin-secret-redaction | masks-only-expanded-secret-names",
+    "why": "Background jobs that actually expanded /secrets must redact only origin.secretNames in job.output, notices, and skill_run displayCommand while leaving unexpanded secrets and jobs without secretNames verbatim."
+  },
+  {
+    "module": "src/harness.ts",
+    "export": "Harness.run",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "harnessSecretsUsedOriginRedaction"
+      }
+    ],
+    "output": {
+      "originSecretNames": ["HUB_TOKEN"],
+      "outputMasked": true,
+      "noticeMasked": true
+    },
+    "cell": "secrets | harness-secrets-used-origin | passes-secret-names-without-ask-before-secrets",
+    "why": "Tools with variables: false that declare secretsUsed (such as skill_run) must still pass context.secretNames when askBeforeSecrets is false so background job output and notices redact only expanded secrets."
+  }
+]

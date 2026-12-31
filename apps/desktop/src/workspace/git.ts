@@ -1,3 +1,4 @@
+import { DesktopError } from '../desktop-error';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
@@ -47,18 +48,6 @@ export type GitSnapshot = {
     working: string;
   }[];
   merging: boolean;
-};
-export type GitHistory = {
-  head: string;
-  commits: {
-    id: string;
-    parents: string[];
-    author: string;
-    date: string;
-    subject: string;
-  }[];
-  offset: number;
-  hasMore: boolean;
 };
 export type GitCommitDiff = {
   commit: string;
@@ -151,37 +140,10 @@ export interface GitInvocation {
   signal?: AbortSignal;
   assertActive?: () => void;
 }
-export interface GitWorkspaceOptions {
-  identity?: { name: string; email: string };
-  signoff?: boolean;
-  setUpstream?: boolean;
-}
-/** The files a git patch writes: its `+++ b/…` targets, without /dev/null. */
-export function patchTargets(patch: string): string[] {
-  return [
-    ...new Set(
-      [...patch.matchAll(/^\+\+\+ b\/(.+)$/gm)].map((match) => match[1]!),
-    ),
-  ];
-}
 export class GitWorkspaceService {
   readonly root: string;
-  private options: GitWorkspaceOptions;
-  constructor(root: string, options: GitWorkspaceOptions = {}) {
+  constructor(root: string) {
     this.root = root;
-    if (
-      options.identity &&
-      [options.identity.name, options.identity.email].some(
-        (value) =>
-          typeof value !== 'string' ||
-          !value.trim() ||
-          /[\r\n\0<>]/.test(value),
-      )
-    )
-      throw Error(
-        'trusted Git identity must contain a single-line name and email',
-      );
-    this.options = structuredClone(options);
   }
   async git(args: string[], input?: string, invocation?: GitInvocation) {
     const readonly =
@@ -239,7 +201,7 @@ export class GitWorkspaceService {
           ['--literal-pathspecs', '-C', this.root, ...prefix, ...args],
           {
             encoding: 'utf8',
-            maxBuffer: 32 * 1024 * 1024,
+            maxBuffer: Infinity,
             env,
           },
           (error, stdout, stderr) =>
@@ -272,7 +234,7 @@ export class GitWorkspaceService {
           ],
           {
             encoding: 'utf8',
-            maxBuffer: 32 * 1024 * 1024,
+            maxBuffer: Infinity,
             env: { ...env, ...extraEnv },
             signal: args[0] === 'push' ? invocation?.signal : undefined,
           },
@@ -482,7 +444,10 @@ export class GitWorkspaceService {
         after === '..' ||
         after.startsWith('..' + path.sep)
       )
-        throw Error('file identity changed while opening Git preview');
+        throw new DesktopError(
+          2001,
+          'file identity changed while opening Git preview',
+        );
       return { kind: 'file', handle, info: opened, target: canonical } as const;
     } catch (error) {
       await handle.close();
@@ -504,7 +469,10 @@ export class GitWorkspaceService {
           local === '..' ||
           local.startsWith('..' + path.sep)
         )
-          throw Error('file identity changed while reading Git link');
+          throw new DesktopError(
+            2001,
+            'file identity changed while reading Git link',
+          );
         return Buffer.from('symlink:' + link);
       }
       if (opened.kind !== 'file')
@@ -657,7 +625,7 @@ export class GitWorkspaceService {
               ...configuration,
               ...args,
             ],
-            { env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 },
+            { env, encoding: 'utf8', maxBuffer: Infinity },
             (error, stdout, stderr) =>
               error || inputError
                 ? reject(Error(stderr || error?.message || inputError!.message))
@@ -700,7 +668,10 @@ export class GitWorkspaceService {
       ]);
       const current = await this.regularFile(root, relative);
       if (current.kind !== 'file')
-        throw Error('file identity changed during Git preview');
+        throw new DesktopError(
+          2001,
+          'file identity changed during Git preview',
+        );
       try {
         if (
           current.info.size !== expected.length ||
@@ -709,7 +680,10 @@ export class GitWorkspaceService {
           current.info.mode !== identity.mode ||
           current.info.mtimeMs !== identity.mtimeMs
         )
-          throw Error('file content changed during Git preview');
+          throw new DesktopError(
+            2001,
+            'file content changed during Git preview',
+          );
         const bytes = Buffer.alloc(expected.length + 1);
         let size = 0;
         while (size < bytes.length) {
@@ -726,7 +700,10 @@ export class GitWorkspaceService {
           size !== expected.length ||
           !expected.equals(bytes.subarray(0, size))
         )
-          throw Error('file content changed during Git preview');
+          throw new DesktopError(
+            2001,
+            'file content changed during Git preview',
+          );
       } finally {
         await current.handle.close();
       }
@@ -822,32 +799,7 @@ export class GitWorkspaceService {
         text: prefix + `Preview unavailable: ${opened.kind}\n`,
       };
     try {
-      if (opened.info.size > 1024 * 1024)
-        return {
-          path: relative,
-          status: 'too-large',
-          text: prefix + 'Preview unavailable: file exceeds 1 MiB\n',
-        };
-      // Read at most the preview budget, even if a producer grows this file after stat.
-      const bytes = Buffer.alloc(1024 * 1024 + 1);
-      let bytesRead = 0;
-      while (bytesRead < bytes.length) {
-        const chunk = await opened.handle.read(
-          bytes,
-          bytesRead,
-          bytes.length - bytesRead,
-          bytesRead,
-        );
-        if (!chunk.bytesRead) break;
-        bytesRead += chunk.bytesRead;
-      }
-      if (bytesRead > 1024 * 1024)
-        return {
-          path: relative,
-          status: 'too-large',
-          text: prefix + 'Preview unavailable: file exceeds 1 MiB\n',
-        };
-      const content = bytes.subarray(0, bytesRead);
+      const content = await opened.handle.readFile();
       try {
         if (content.includes(0)) throw Error('binary');
         new TextDecoder('utf-8', { fatal: true }).decode(content);
@@ -869,22 +821,6 @@ export class GitWorkspaceService {
       await opened.handle.close();
     }
   }
-  /** Working-tree files of a patch that use LF line endings now. */
-  private async lfFiles(targets: string[]): Promise<string[]> {
-    const files: string[] = [];
-    for (const target of targets) {
-      if (
-        !target ||
-        path.isAbsolute(target) ||
-        target.split(/[\\/]/).includes('..')
-      )
-        continue;
-      const file = path.join(this.root, target);
-      const text = await readFile(file, 'utf8').catch(() => undefined);
-      if (text !== undefined && !text.includes('\r\n')) files.push(file);
-    }
-    return files;
-  }
   private paths(value: unknown): string[] {
     if (
       !Array.isArray(value) ||
@@ -901,136 +837,13 @@ export class GitWorkspaceService {
       throw Error('explicit repository-relative paths are required');
     return value as string[];
   }
-  private async commitId(value: unknown): Promise<string> {
-    if (
-      typeof value !== 'string' ||
-      !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value)
-    )
-      throw Error('a full commit id is required');
-    return (
-      await this.git(['rev-parse', '--verify', `${value}^{commit}`])
-    ).trim();
-  }
   async call(
     method: string,
     params: Record<string, unknown> = {},
     invocation?: GitInvocation,
   ): Promise<unknown> {
-    method =
-      (
-        {
-          status: 'snapshot',
-          applyHunk: 'applyPatch',
-          continueMerge: 'conflictContinue',
-          abortMerge: 'conflictAbort',
-        } as Record<string, string>
-      )[method] ?? method;
-    if (method === 'discard') {
-      method = 'applyPatch';
-      params = { ...params, action: 'discard' };
-    }
+    if (method === 'status') method = 'snapshot';
     if (method === 'snapshot') return this.snapshot();
-    if (method === 'history') {
-      const limit = params.limit ?? 30,
-        offset = params.offset ?? 0;
-      if (
-        !Number.isInteger(limit) ||
-        Number(limit) < 1 ||
-        Number(limit) > 100 ||
-        !Number.isInteger(offset) ||
-        Number(offset) < 0 ||
-        Number(offset) > 100000
-      )
-        throw Error('invalid history page');
-      let head: string;
-      if (params.head !== undefined) head = await this.commitId(params.head);
-      else
-        head = (
-          await this.optionalGit(
-            ['rev-parse', '--verify', '--quiet', 'HEAD'],
-            1,
-            '',
-          )
-        ).trim();
-      if (!head)
-        return {
-          head: '',
-          commits: [],
-          offset: Number(offset),
-          hasMore: false,
-        } satisfies GitHistory;
-      const fields = (
-        await this.git([
-          'log',
-          '-z',
-          '--no-show-signature',
-          '--format=%H%x00%P%x00%an%x00%aI%x00%s',
-          `--max-count=${Number(limit) + 1}`,
-          `--skip=${offset}`,
-          head,
-          '--',
-        ])
-      ).split('\0');
-      const commits: GitHistory['commits'] = [];
-      for (let i = 0; i + 4 < fields.length; i += 5)
-        if (fields[i])
-          commits.push({
-            id: fields[i]!,
-            parents: fields[i + 1]!.split(' ').filter(Boolean),
-            author: fields[i + 2]!,
-            date: fields[i + 3]!,
-            subject: fields[i + 4]!,
-          });
-      return {
-        head,
-        commits: commits.slice(0, Number(limit)),
-        offset: Number(offset),
-        hasMore: commits.length > Number(limit),
-      } satisfies GitHistory;
-    }
-    if (method === 'commitDiff') {
-      const commit = await this.commitId(params.commit);
-      const parents = (await this.git(['rev-parse', `${commit}^@`]))
-        .trim()
-        .split('\n')
-        .filter(Boolean);
-      const parent = parents[0] ?? null;
-      const paths = params.paths === undefined ? [] : this.paths(params.paths);
-      // A merge is inspected against its first parent. Root commits compare to
-      // the empty tree through diff-tree --root, without writing a tree object.
-      const args = parent
-        ? [
-            'diff',
-            '--no-ext-diff',
-            '--no-textconv',
-            '--no-color',
-            '--no-renames',
-            parent,
-            commit,
-          ]
-        : [
-            'diff-tree',
-            '--root',
-            '--no-commit-id',
-            '-r',
-            '--no-ext-diff',
-            '--no-textconv',
-            '--no-color',
-            '--no-renames',
-            commit,
-          ];
-      const [text, raw, stats] = await Promise.all([
-        this.git([...args, '-p', '--', ...paths]),
-        this.git([...args, '--name-status', '-z', '--', ...paths]),
-        this.git([...args, '--numstat', '-z', '--', ...paths]),
-      ]);
-      return {
-        commit,
-        parent,
-        text,
-        entries: changedFiles(raw, stats),
-      } satisfies GitCommitDiff;
-    }
     if (method === 'branches')
       return {
         branches: (
@@ -1146,77 +959,13 @@ export class GitWorkspaceService {
         throw Error(
           'repository, branch or push destination changed; refresh before retrying',
         );
-      if (method === 'stage')
-        await this.git(['add', '--', ...this.paths(params.paths)]);
-      else if (method === 'unstage')
-        await this.git(
-          state.head === 'unborn'
-            ? ['rm', '--cached', '--', ...this.paths(params.paths)]
-            : ['restore', '--staged', '--', ...this.paths(params.paths)],
-        );
-      else if (method === 'applyPatch') {
-        if (
-          typeof params.patch !== 'string' ||
-          !params.patch.startsWith('diff --git ') ||
-          !['stage', 'unstage', 'discard'].includes(String(params.action))
-        )
-          throw Error('invalid patch');
-        const flags =
-          params.action === 'stage'
-            ? ['--cached']
-            : params.action === 'unstage'
-              ? ['--cached', '--reverse']
-              : ['--reverse'];
-        await this.git(['apply', '--check', ...flags, '-'], params.patch);
-        // Applying to the working tree writes the whole file through Git's
-        // line-ending conversion (core.autocrlf on Windows): an LF file would
-        // come back CRLF. Discarding one hunk keeps the file's own line endings.
-        const lfFiles =
-          params.action === 'discard'
-            ? await this.lfFiles(patchTargets(params.patch))
-            : [];
-        await this.git(['apply', ...flags, '-'], params.patch);
-        for (const file of lfFiles) {
-          const written = await readFile(file, 'utf8').catch(() => undefined);
-          if (written?.includes('\r\n'))
-            await writeFile(file, written.replace(/\r\n/g, '\n'));
-        }
-      } else if (method === 'commit') {
-        if (typeof params.message !== 'string' || !params.message.trim())
-          throw Error('commit message is required');
-        const expected = this.paths(params.paths).sort();
-        const staged = (
-          await this.git(['diff', '--cached', '--name-only', '-z'])
-        )
-          .split('\0')
-          .filter(Boolean)
-          .sort();
-        if (JSON.stringify(expected) !== JSON.stringify(staged))
-          throw Error(
-            'staged files do not match the explicit commit selection',
-          );
-        const identity = this.options.identity;
-        await this.git([
-          ...(identity
-            ? [
-                '-c',
-                `user.name=${identity.name}`,
-                '-c',
-                `user.email=${identity.email}`,
-              ]
-            : []),
-          'commit',
-          ...(this.options.signoff ? ['--signoff'] : []),
-          '-m',
-          params.message,
-        ]);
-      } else if (method === 'push') {
+      if (method === 'push') {
         if (state.branch === 'detached')
           throw Error('select a branch before pushing');
         await this.git(
           [
             'push',
-            ...(this.options.setUpstream === false ? [] : ['--set-upstream']),
+            '--set-upstream',
             'origin',
             invocation?.pushAuthentication
               ? `${state.head}:refs/heads/${state.branch}`
@@ -1252,14 +1001,6 @@ export class GitWorkspaceService {
               }
             : invocation,
         );
-      } else if (method === 'conflictContinue') {
-        if (!state.merging) throw Error('no merge is active');
-        if ((await this.git(['ls-files', '-u'])).trim())
-          throw Error('resolve and stage all conflicts first');
-        await this.git(['merge', '--continue']);
-      } else if (method === 'conflictAbort') {
-        if (!state.merging) throw Error('no merge is active');
-        await this.git(['merge', '--abort']);
       } else throw Error('unknown git method');
       return this.snapshot();
     });

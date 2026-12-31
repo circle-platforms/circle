@@ -100,7 +100,7 @@ try {
       await page.locator('#remote-bot-input').waitFor();
       if (language === 'zh-CN') {
         await page.getByText('已开始新对话').waitFor();
-        await page.getByText('附件完整性校验失败').waitFor();
+        await page.getByText('附件完整性检查失败').waitFor();
       } else {
         await page.getByText('started a new conversation').waitFor();
         await page.getByText('attachment integrity check failed').waitFor();
@@ -346,20 +346,14 @@ try {
           assert.match(body, /Bearer <(token|令牌)>/);
           if (language === 'zh-CN') {
             assert.match(body, /未授予机器人访问权限/);
+            assert.doesNotMatch(body, /允许这个客户端使用我的机器人/);
             assert.match(
               body,
-              /重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。/,
-            );
-            assert.match(
-              body,
-              /也可以在 \/tmp\/circle-ui\/runtime-home\/settings\.json 的 Hub 配置 headers\.Authorization/,
+              /请先在 \/tmp\/circle-ui\/runtime-home\/settings\.json 的 Hub 配置 headers\.Authorization/,
             );
           } else {
             assert.match(body, /bot access not granted/);
-            assert.match(
-              body,
-              /Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page\./,
-            );
+            assert.doesNotMatch(body, /Allow this client to use my bot/);
           }
           await page.evaluate(() =>
             window.remoteBotUiFixture.resetReauthorizeCalls(),
@@ -394,7 +388,7 @@ try {
           failure.errorCode === 'BOT_INVALID_REQUEST' &&
           language === 'zh-CN'
         ) {
-          assert.match(body, /附件完整性校验失败/);
+          assert.match(body, /附件完整性检查失败/);
         }
         distinctStates.add(body);
       }
@@ -458,7 +452,7 @@ try {
       assert.match(
         (await forbiddenHeaderPanel.textContent()) ?? '',
         language === 'zh-CN'
-          ? /需要使用直接成员令牌/
+          ? /需要使用直接用户令牌/
           : /direct member token required/,
       );
       await page.evaluate(() =>
@@ -506,12 +500,10 @@ try {
       await signInPanel.waitFor();
       const signInText = (await signInPanel.textContent()) ?? '';
       assert.match(signInText, /WXYZ-1234/);
-      assert.ok(
-        signInText.includes(
-          language === 'zh-CN'
-            ? '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。'
-            : 'Check “Allow this client to use my bot” on the Hub confirmation page.',
-        ),
+      assert.equal(
+        signInText.includes('Allow this client to use my bot') ||
+          signInText.includes('允许这个客户端使用我的机器人'),
+        false,
         signInText,
       );
       await page.evaluate(() => {

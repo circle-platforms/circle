@@ -17,7 +17,6 @@ export type RuntimeCommandName =
   | 'checkouts'
   | 'checkout-branches'
   | 'checkout-move-status'
-  | 'create-checkout'
   | 'switch-checkout'
   | 'move-session'
   | 'select-session'
@@ -99,6 +98,8 @@ export interface RuntimeReply {
   id: string;
   ok: boolean;
   error?: string;
+  errorNumber?: number;
+  errorLevel?: import('./desktop-error').DesktopErrorLevel;
   errorStatus?: number;
   errorCode?: string;
   errorDetail?: string;
@@ -164,7 +165,6 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'checkouts',
   'checkout-branches',
   'checkout-move-status',
-  'create-checkout',
   'switch-checkout',
   'move-session',
   'select-session',
@@ -237,10 +237,6 @@ export const runtimeCommands = new Set<RuntimeCommandName>([
   'resume-paused-turn',
 ]);
 
-// A message carries its pictures and PDFs as base64, up to 20 MiB each in the core: room for
-// a few full-size ones together. Every other command is small.
-export const MAX_PROMPT_PAYLOAD = 64_000_000;
-export const MAX_COMMAND_PAYLOAD = 5_000_000;
 export function validateRuntimeCommand(
   value: unknown,
   nativeSelection = false,
@@ -250,27 +246,18 @@ export function validateRuntimeCommand(
   const command = value as RuntimeCommand;
   if (
     typeof command.id !== 'string' ||
-    !/^[a-zA-Z0-9_-]{1,100}$/.test(command.id) ||
+    !/^[a-zA-Z0-9_-]+$/.test(command.id) ||
     !runtimeCommands.has(command.name)
   )
     throw Error('invalid runtime command');
-  if (
-    command.sessionId !== undefined &&
-    (typeof command.sessionId !== 'string' || command.sessionId.length > 200)
-  )
+  if (command.sessionId !== undefined && typeof command.sessionId !== 'string')
     throw Error('invalid session identity');
   if (
     !command.payload ||
     typeof command.payload !== 'object' ||
-    Array.isArray(command.payload) ||
-    JSON.stringify(command.payload).length >
-      (command.name === 'prompt' ? MAX_PROMPT_PAYLOAD : MAX_COMMAND_PAYLOAD)
+    Array.isArray(command.payload)
   )
-    throw Error(
-      command.name === 'prompt'
-        ? 'the message and its files are over 64 MB; remove some pictures or PDFs'
-        : 'invalid runtime payload',
-    );
+    throw Error('invalid runtime payload');
   if (command.name === 'knowledge')
     validateKnowledgeRequest(command.payload, nativeSelection);
   return command;

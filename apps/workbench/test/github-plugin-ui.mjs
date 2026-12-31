@@ -47,7 +47,7 @@ try {
             `test/github-plugin-ui.html?language=${language}&theme=${theme}`,
         );
         const detail = page.getByRole('region', {
-          name: label('GitHub plugin', 'GitHub 插件'),
+          name: label('GitHub plugin', 'GitHub 连接'),
           exact: true,
         });
         await detail.waitFor();
@@ -369,7 +369,7 @@ try {
         await page.evaluate(() => (location.hash = '/page/extensions'));
         const link = page
           .getByRole('link', {
-            name: label('plugin details', '插件详情'),
+            name: label('plugin details', '连接详情'),
             exact: true,
           })
           .first();
@@ -398,7 +398,7 @@ try {
         );
         await page
           .getByRole('button', {
-            name: label('back to plugins', '返回插件'),
+            name: label('back to plugins', '返回连接'),
             exact: true,
           })
           .click();

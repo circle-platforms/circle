@@ -24,8 +24,7 @@ const isBuildInput = (file) =>
   );
 async function sourceIdentity(root, allowWorkingTree = false) {
   const git = async (args) =>
-    (await exec('git', ['-C', root, ...args], { maxBuffer: 32 * 1024 * 1024 }))
-      .stdout;
+    (await exec('git', ['-C', root, ...args], { maxBuffer: Infinity })).stdout;
   if (!allowWorkingTree) await git(['diff', '--quiet', 'HEAD']);
   const head = (await git(['rev-parse', 'HEAD'])).trim();
   if (!/^[a-f0-9]{40}$/.test(head))

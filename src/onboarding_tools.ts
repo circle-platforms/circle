@@ -1,16 +1,18 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  DEFAULT_PRECHECK_LAYER,
   executeResidualCleanup,
   formatEnvPrecheckReport,
-  PRECHECK_LAYERS,
+  loadPrecheckChecklist,
+  parsePrecheckChecklist,
   residualItemLine,
   runEnvPrecheck,
-  type AutoFixCandidateInput,
   type DeviceCheckConfig,
   type EnvironmentPrecheckReport,
   type JumpHostCheckConfig,
   type PerCaseSkipEntry,
+  type PrecheckChecklist,
   type PrecheckLayer,
   type ResidualDeviceObservation,
   type UnreadItemInput,
@@ -55,11 +57,11 @@ import {
 } from './console_read.js';
 import {
   parseReads,
-  READ_ITEMS,
+  readableItemsFromChecklist,
   takeReadings,
   type ReadTold,
 } from './precheck_reads.js';
-import { redactSecrets, standsIn } from './secrets.js';
+import { standsIn } from './secrets.js';
 import { readJson } from './settings.js';
 import { loadToolPrompt } from './system_prompt.js';
 import { TrustedHostKeys } from './terminal/hostkeys.js';
@@ -78,6 +80,7 @@ import type { Tool, ToolContext } from './types.js';
 
 export interface OnboardingToolsOptions {
   home: () => string;
+  workspace?: () => string;
   secrets: () => Record<string, string>;
   profiles?: () => TerminalProfile[];
   hostkeys?: () => TrustedHostKeys;
@@ -111,13 +114,12 @@ function safeHostKeys(options: OnboardingToolsOptions): TrustedHostKeys {
 
 function safeErrorLabel(
   error: unknown,
-  secrets: Record<string, string>,
+  _secrets: Record<string, string>,
 ): string {
   if (error instanceof Error) {
-    const clean = redactSecrets(error.message, secrets);
     if (error.message.startsWith('ENV_PRECHECK_') || error.name) {
       return error.message.startsWith('ENV_PRECHECK_')
-        ? clean
+        ? error.message
         : `${error.name}: onboarding tool check failed`;
     }
   }
@@ -222,33 +224,31 @@ function parseResidualObservations(raw: unknown): ResidualDeviceObservation[] {
 }
 
 /**
- * What a call says of the items of the runner mirror, the rules identity, the template and the contract. Circle reads none of
- * them, so each entry is the call's word and nothing else: it goes to the check as an item nobody read.
+ * What a call claims about items whose `auto_fix` is declared by the active pack checklist. Circle does not read them from
+ * a boolean flag, so each entry stays an unread claim.
  */
-function parseAutoFixClaims(raw: unknown): UnreadItemInput[] {
-  if (!Array.isArray(raw)) return [];
-  const allowed = new Set<AutoFixCandidateInput['key']>([
-    'framework_mirror',
-    'framework_projection',
-    'excel_template',
-    'excel_contract',
-  ]);
+function parseAutoFixClaims(
+  raw: unknown,
+  checklist?: PrecheckChecklist,
+): UnreadItemInput[] {
+  if (!Array.isArray(raw) || !checklist) return [];
   const claims: UnreadItemInput[] = [];
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const obj = item as Record<string, unknown>;
-    const key = typeof obj.key === 'string' ? obj.key : '';
-    if (!allowed.has(key as AutoFixCandidateInput['key'])) continue;
+    const key = typeof obj.key === 'string' ? obj.key.trim() : '';
+    if (!key || !Object.hasOwn(checklist.items, key)) continue;
+    if (!checklist.items[key]?.auto_fix) continue;
     const evidence =
       typeof obj.evidence === 'string' ? obj.evidence.trim() : '';
     claims.push({
-      key: key as AutoFixCandidateInput['key'],
+      key,
       said:
         (obj.ok === true
-          ? '没问题'
+          ? 'ok'
           : obj.ok === false
-            ? '有问题'
-            : '没写结论') + (evidence ? '：' + evidence : ''),
+            ? 'not ok'
+            : 'no conclusion given') + (evidence ? ': ' + evidence : ''),
     });
   }
   return claims;
@@ -260,14 +260,14 @@ function parsePerCaseSkips(raw: unknown): PerCaseSkipEntry[] {
   for (const item of raw) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const obj = item as Record<string, unknown>;
-    const autoid = typeof obj.autoid === 'string' ? obj.autoid.trim() : '';
+    const itemId = typeof obj.item_id === 'string' ? obj.item_id.trim() : '';
     const reason =
       obj.reason === 'config_already_present' ||
       obj.reason === 'no_verify_command'
         ? obj.reason
         : undefined;
     const detail = typeof obj.detail === 'string' ? obj.detail.trim() : '';
-    if (autoid && reason) out.push({ autoid, reason, detail });
+    if (itemId && reason) out.push({ item_id: itemId, reason, detail });
   }
   return out;
 }
@@ -342,11 +342,27 @@ export async function runOnboardingPrecheck(
     typeof args.bed_id === 'string' && args.bed_id.trim()
       ? args.bed_id.trim()
       : 'unnamed-bed';
-  const layer: PrecheckLayer = PRECHECK_LAYERS.includes(
-    args.layer as PrecheckLayer,
-  )
-    ? (args.layer as PrecheckLayer)
-    : 'pre_compile_19';
+  let loadedChecklist: ReturnType<typeof loadPrecheckChecklist>;
+  if (args.checklist !== undefined) {
+    const parsed = parsePrecheckChecklist(args.checklist);
+    loadedChecklist = parsed.checklist
+      ? { checklist: parsed.checklist, source: 'inline' }
+      : { source: 'inline', error: parsed.error };
+  } else {
+    const checklistPath =
+      typeof args.checklist_path === 'string' && args.checklist_path.trim()
+        ? args.checklist_path.trim()
+        : undefined;
+    loadedChecklist = loadPrecheckChecklist({
+      home: options.home(),
+      ...(options.workspace ? { workspace: options.workspace() } : {}),
+      ...(checklistPath ? { checklistPath } : {}),
+    });
+  }
+  const layer: PrecheckLayer | undefined =
+    typeof args.layer === 'string' && args.layer.trim()
+      ? args.layer.trim()
+      : undefined;
   const jumpHost = resolveJumpHostConfig(
     args.jump_host && typeof args.jump_host === 'object'
       ? (args.jump_host as Record<string, unknown>)
@@ -376,7 +392,8 @@ export async function runOnboardingPrecheck(
       (one.knownLedgerItems?.length ?? 0) + (one.foreignItems?.length ?? 0) > 0,
   );
   const perCaseSkips = parsePerCaseSkips(args.per_case_skips);
-  const { requests, left } = parseReads(args.reads);
+  const allowedItems = readableItemsFromChecklist(loadedChecklist.checklist);
+  const { requests, left } = parseReads(args.reads, allowedItems);
   const taken = requests.length
     ? await takeReadings(requests, {
         terminal: options.terminal,
@@ -385,6 +402,7 @@ export async function runOnboardingPrecheck(
         jumpHost: jumpHost?.host,
         profiles,
         secrets,
+        allowedItems,
       })
     : { readings: [], told: [] };
 
@@ -393,28 +411,44 @@ export async function runOnboardingPrecheck(
   // reachable result channel, a serial reset channel, an empty list of leftovers) is not a reading: the item is listed as not
   // known, and so is every item of the layer that nobody read.
   const unread: UnreadItemInput[] = [
-    ...parseAutoFixClaims(args.auto_fix_checks),
+    ...parseAutoFixClaims(args.auto_fix_checks, loadedChecklist.checklist),
     ...(rcRaw
       ? [
           {
-            key: 'result_channel' as const,
+            key: 'result_channel',
             said:
-              '结果导出路径' +
-              (rcRaw.export_path_reachable === true ? '通' : '不通') +
-              '，网关状态查询' +
-              (rcRaw.status_query_reachable === true ? '通' : '不通'),
+              'result export path ' +
+              (rcRaw.export_path_reachable === true
+                ? 'reachable'
+                : 'unreachable') +
+              ', gateway status query ' +
+              (rcRaw.status_query_reachable === true
+                ? 'reachable'
+                : 'unreachable'),
           },
         ]
       : []),
     ...(args.serial_reset_configured === true
-      ? [{ key: 'serial_reset_channel' as const, said: '已配置串口复位通道' }]
+      ? [
+          {
+            key: 'serial_reset_channel',
+            said: 'serial reset channel configured',
+          },
+        ]
       : []),
   ];
 
   // Strictly read-only: `env_precheck` never confirms or performs cleanup.
   const report = await runEnvPrecheck({
     bed_id: bedId,
-    layer,
+    ...(layer ? { layer } : {}),
+    ...(loadedChecklist.checklist
+      ? { checklist: loadedChecklist.checklist }
+      : {}),
+    ...(loadedChecklist.source
+      ? { checklistSource: loadedChecklist.source }
+      : {}),
+    ...(loadedChecklist.error ? { checklistError: loadedChecklist.error } : {}),
     jumpHost,
     devices,
     profiles,
@@ -515,7 +549,8 @@ function checkClearingLines(
     if (CONTROL.test(raw.trim())) {
       refused.push({
         command,
-        reason: '一行里不能带换行或控制字符，只能是一条命令',
+        reason:
+          'a single command cannot contain newlines or control characters',
       });
       continue;
     }
@@ -525,7 +560,7 @@ function checkClearingLines(
       refused.push({
         command,
         reason:
-          '这一行清的不是向他说明过的哪一项（要写成「一个动词 + 说明过的那一项」），没有发到设备上',
+          'this line does not clear a disclosed item (expected "<verb> <disclosed item>"); not sent to the device',
       });
       continue;
     }
@@ -537,11 +572,11 @@ function checkClearingLines(
 /** What is wrong with a line that only reads, or undefined: one line, and none of the words that can change a device. */
 function readLineProblem(command: string): string | undefined {
   if (CONTROL.test(command))
-    return '一行里不能带换行或控制字符，只能是一条命令';
+    return 'a single command cannot contain newlines or control characters';
   const lower = collapse(command).toLowerCase();
   const word = GENERIC_DESTRUCTIVE_WORDS.find((one) => standsIn(lower, one));
   return word
-    ? '读设备的命令里不能带「' + word + '」这类会改设备状态的词'
+    ? `read command cannot contain state-changing word "${word}"`
     : undefined;
 }
 
@@ -568,7 +603,7 @@ export async function runOnboardingResidualCleanup(
 
   const report = await runEnvPrecheck({
     bed_id: bedId,
-    layer: 'pre_dispatch_bed_6',
+    layer: DEFAULT_PRECHECK_LAYER,
     devices,
     profiles,
     checkResiduals: async () => residuals,
@@ -607,23 +642,31 @@ export async function runOnboardingResidualCleanup(
     items: readonly string[],
   ): Promise<string[]> => {
     const nothingSent = (why: string): string[] => {
-      note(items, 'not_sent', why + '，设备上什么都没收到');
+      note(items, 'not_sent', `${why}; nothing was sent to the device`);
       return [];
     };
     const terminal = options.terminal;
-    if (!cleanupCommands.length) return nothingSent('没有给清理命令');
+    if (!cleanupCommands.length)
+      return nothingSent('no cleanup commands were provided');
     if (!terminalSession)
-      return nothingSent('没有给 terminal_session（要清的那台设备的终端）');
+      return nothingSent(
+        'terminal_session was not provided (the console of the device to clear)',
+      );
     if (isLocalTerminal(terminalSession))
-      return nothingSent('那是你自己的终端标签页，不是设备的终端');
-    if (!terminal) return nothingSent('这个界面里没有设备终端');
+      return nothingSent(
+        "that is the user's own terminal tab, not a device console",
+      );
+    if (!terminal)
+      return nothingSent('no device terminals are available in this interface');
     if (!checked.accepted.length)
-      return nothingSent('没有一条命令对得上向他说明过的清单');
+      return nothingSent(
+        'no command matched any item in the disclosed cleanup list',
+      );
     const verifyProblem = verifyCommand
       ? readLineProblem(verifyCommand)
       : undefined;
     if (verifyProblem)
-      return nothingSent('verify_command 不行：' + verifyProblem);
+      return nothingSent(`invalid verify_command: ${verifyProblem}`);
 
     // Which device the console is: lines meant for one device never go to the console of another
     let host: string | undefined;
@@ -639,10 +682,7 @@ export async function runOnboardingResidualCleanup(
     } catch (error) {
       if (context.signal.aborted) throw error;
       return nothingSent(
-        '终端 ' +
-          terminalSession +
-          ' 用不了：' +
-          (error instanceof Error ? error.message : String(error)),
+        `terminal ${terminalSession} is unavailable: ${error instanceof Error ? error.message : String(error)}`,
       );
     }
     const ties = host
@@ -656,25 +696,19 @@ export async function runOnboardingResidualCleanup(
     );
     if (!mine.size) {
       const why = host
-        ? '终端 ' +
-          terminalSession +
-          '（' +
-          host +
-          '）不是清单里这些设备的终端：' +
+        ? `terminal ${terminalSession} (${host}) does not match any device in the list: ` +
           ties
             .map((one) =>
               one.known.length
-                ? one.device + ' 在 ' + one.known.join(' 或 ')
-                : one.device + '（没有存着它的地址，不能确定）',
+                ? `${one.device} is at ${one.known.join(' or ')}`
+                : `${one.device} (no saved address; cannot confirm)`,
             )
-            .join('；')
-        : '终端 ' +
-          terminalSession +
-          ' 没有说它连的是哪个地址，不能确定它是不是清单里设备的终端';
+            .join('; ')
+        : `terminal ${terminalSession} did not report its connected host, so it cannot be matched to the listed devices`;
       for (const one of checked.accepted)
         refused.push({
           command: one.command,
-          reason: why + '，没有发到设备上',
+          reason: `${why}; not sent to the device`,
         });
       return nothingSent(why);
     }
@@ -686,17 +720,10 @@ export async function runOnboardingResidualCleanup(
       else
         refused.push({
           command: one.command,
-          reason:
-            '这一项在 ' +
-            one.entries.map((e) => e.device).join('、') +
-            ' 上，而终端 ' +
-            terminalSession +
-            ' 是 ' +
-            [...mine].join('、') +
-            ' 的，没有发到设备上',
+          reason: `this item belongs to ${one.entries.map((e) => e.device).join(', ')}, while terminal ${terminalSession} is connected to ${[...mine].join(', ')}; not sent to the device`,
         });
     }
-    note(items, 'not_sent', '没有一条对得上它的命令发到设备上');
+    note(items, 'not_sent', 'no matching command was sent to the device');
     if (!sendable.length) return [];
 
     // The first read, before anything is typed: what the device shows now. Without a read to compare with, a line missing
@@ -723,7 +750,7 @@ export async function runOnboardingResidualCleanup(
       const first = await readDevice();
       if (typeof first === 'string')
         return nothingSent(
-          '清理之前没能读到设备现在有什么（' + first + '），先不往设备上打命令',
+          `could not read the current device state before cleanup (${first}); nothing sent`,
         );
       before = first;
     }
@@ -745,13 +772,13 @@ export async function runOnboardingResidualCleanup(
         note(
           [one.entry.line],
           'unknown',
-          '发这一条命令时出错（' + why + '），不知道有没有打进去',
+          `error sending this command (${why}); unclear whether it reached the device`,
         );
         for (const rest of sendable.slice(index + 1))
           note(
             [rest.entry.line],
             'not_sent',
-            '前面一条命令出错，这一条没有发（' + why + '）',
+            `an earlier command failed, so this command was not sent (${why})`,
           );
         break;
       }
@@ -761,7 +788,7 @@ export async function runOnboardingResidualCleanup(
       note(
         typed.map((one) => one.line),
         'unknown',
-        '命令发出去了，但没有给 verify_command，清理之后没有再读设备，不知道清掉了没有',
+        'command sent, but verify_command was omitted so the device was not read back after cleanup',
       );
       return [];
     }
@@ -773,7 +800,7 @@ export async function runOnboardingResidualCleanup(
       note(
         typed.map((one) => one.line),
         'unknown',
-        '命令发出去了，但清理之后再读设备没有读全：' + second,
+        `command sent, but reading the device after cleanup did not complete: ${second}`,
       );
       return [];
     }
@@ -783,10 +810,14 @@ export async function runOnboardingResidualCleanup(
         note(
           [one.line],
           'unknown',
-          '命令发出去了，但第一次读设备就没有看到这一行，再读也说明不了它清掉没有',
+          'command sent, but the item was not present in the first read so the second read cannot confirm removal',
         );
       else if (second.has(one.item))
-        note([one.line], 'still_there', '命令发出去了，再读设备它还在');
+        note(
+          [one.line],
+          'still_there',
+          'command sent, and the item is still present on the device',
+        );
       else cleared.push(one.line);
     }
     return cleared;
@@ -795,51 +826,42 @@ export async function runOnboardingResidualCleanup(
   try {
     const plan = await executeResidualCleanup(report, clearThroughConsole);
     const cleared = new Set(plan.cleared);
-    const clean = (text: string): string => redactSecrets(text, secrets);
     const notCleared: ItemOutcome[] = plan.itemsToClear
       .filter((item) => !cleared.has(item))
       .map((item) => ({
         item,
         ...(outcomes.get(item) ?? {
           state: 'not_sent' as const,
-          reason: '设备上什么都没收到',
+          reason: 'nothing was sent to the device',
         }),
       }));
     const refusedClean = refused.map((one) => ({
-      command: clean(one.command),
+      command: one.command,
       reason: one.reason,
     }));
     const said: Record<ItemOutcome['state'], string> = {
-      still_there: '还在',
-      unknown: '不知道',
-      not_sent: '没有清',
+      still_there: 'still present',
+      unknown: 'unknown',
+      not_sent: 'not cleared',
     };
     const summary = [
       formatEnvPrecheckReport(report),
       ...(plan.itemsToClear.length
         ? [
-            '清理结果：',
+            'Cleanup result:',
             ...plan.cleared.map(
-              (item) => '- 已清掉（清理后再读设备已经没有）：' + item,
+              (item) =>
+                `- cleared (no longer present on follow-up read): ${item}`,
             ),
             ...notCleared.map(
-              (one) =>
-                '- ' +
-                said[one.state] +
-                '：' +
-                one.item +
-                '（' +
-                one.reason +
-                '）',
+              (one) => `- ${said[one.state]}: ${one.item} (${one.reason})`,
             ),
           ]
         : []),
       ...(refusedClean.length
         ? [
-            '没有发到设备上的命令：',
-            ...refusedClean.map(
-              (one) => '- ' + one.command + '（' + one.reason + '）',
-            ),
+            'Commands not sent to the device:',
+            ...refusedClean.map((one) => `- ${one.command} (${one.reason})`),
           ]
         : []),
     ].join('\n');
@@ -939,15 +961,15 @@ export async function runOnboardingForeignScan(
   if (!terminalSession)
     unreadReason =
       typedWithout === 'no_console_on_endpoint'
-        ? '这个对话里没有已连接到 ' +
-          endpoint +
-          ' 的终端：先用 /terminals 连上它，再输入这条命令'
+        ? `no terminal in this conversation is connected to ${endpoint}: connect with /terminals first, then rerun this command`
         : typedWithout === 'no_device_terminals'
-          ? '这个界面里没有设备终端'
-          : '没有给 terminal_session：要用对话里已经连上这套环境的终端来读（先 terminal_connect，再把它的编号给扫描）';
+          ? 'no device terminals are available in this interface'
+          : 'terminal_session was not provided: connect a terminal to this environment with terminal_connect and pass its id to the scan';
   else if (isLocalTerminal(terminalSession))
-    unreadReason = '那是你自己的终端标签页，不是这套环境的设备终端';
-  else if (!terminal) unreadReason = '这个界面里没有设备终端';
+    unreadReason =
+      "that is the user's own terminal tab, not a device console for this environment";
+  else if (!terminal)
+    unreadReason = 'no device terminals are available in this interface';
   else {
     // Which environment the console is on: a read of another one says nothing of this one. An endpoint that is no plain
     // address (a URL) cannot be compared with a console, and is taken as the model gave it.
@@ -963,19 +985,10 @@ export async function runOnboardingForeignScan(
       consoleHost = host;
       const wanted = endpointTargets(endpoint);
       if (host && wanted.length && !wanted.includes(host))
-        unreadReason =
-          '终端 ' +
-          terminalSession +
-          ' 连的是 ' +
-          host +
-          '，不是 ' +
-          endpoint +
-          '：要读这套环境，得用连着它的那个终端';
+        unreadReason = `terminal ${terminalSession} is connected to ${host}, not ${endpoint}; use the console connected to this environment`;
     } catch (error) {
       if (context.signal.aborted) throw error;
-      unreadReason =
-        '读取时出错：' +
-        (error instanceof Error ? error.message : String(error));
+      unreadReason = `read error: ${error instanceof Error ? error.message : String(error)}`;
     }
     if (!unreadReason)
       runReadOnly = async (command) => {
@@ -1037,9 +1050,7 @@ export async function runOnboardingForeignScan(
     } catch (error) {
       baseline = {
         recorded: false,
-        reason:
-          '没能记下他确认的名单：' +
-          (error instanceof Error ? error.name : '写文件出错'),
+        reason: `could not save confirmed baseline: ${error instanceof Error ? error.name : 'write error'}`,
       };
     }
   }
@@ -1119,14 +1130,15 @@ async function consolesOf(
   conversation: string,
   signal: AbortSignal,
 ): Promise<ListedConsole[] | { why: string }> {
-  if (!terminal) return { why: '这个界面里没有设备终端' };
+  if (!terminal)
+    return { why: 'no device terminals are available in this interface' };
   try {
     return parseConsoleList(
       (await terminal.request(conversation, 'sessions', {}, signal)).text,
     );
   } catch (error) {
     if (signal.aborted) throw error;
-    return { why: '读这个对话里的终端清单时出错' };
+    return { why: 'failed to read the terminal list for this conversation' };
   }
 }
 
@@ -1136,9 +1148,11 @@ type Held =
   | { confirmed: false; reason: string };
 
 const NOT_READ_BY_CIRCLE: Record<string, string> = {
-  gateway_install: '跳板机上装的上机验证程序',
-  topology_diff: 'Hub 一侧对设备清单和要求的核对',
-  register_acquire: 'Hub 一侧自动化环境管理组件的登记和预订',
+  gateway_install:
+    'the test-execution verification program installed on the jump host',
+  topology_diff: 'the remote check of the device list and requirements',
+  register_acquire:
+    'registration and reservation in the automation environment manager',
 };
 
 /** The steps Circle can tell from what it holds, each by what that is; any other step is the model's word alone. */
@@ -1150,66 +1164,66 @@ async function holdsStep(
 ): Promise<Held> {
   const unconfirmed = (fact: string, next: string): Held => ({
     confirmed: false,
-    reason: `未确认：${fact}，这一步只记下了模型的说法。下一步：${next}。`,
+    reason: `unconfirmed: ${fact}; only the model's claim was recorded. Next: ${next}.`,
   });
   if (step === 'jump_connect') {
     const listed = await consoles();
     if ('why' in listed)
       return unconfirmed(
-        `${listed.why}，Circle 不能确定有没有连上 ${endpoint}`,
-        '在有设备终端的界面里连上它，再记这一步',
+        `${listed.why}, so Circle cannot confirm a connection to ${endpoint}`,
+        'connect to it in an interface with device terminals, then record this step',
       );
     const wanted = endpointTargets(endpoint);
     const hit = listed.find((one) => one.ready && wanted.includes(one.target));
     return hit
       ? {
           confirmed: true,
-          reason: `终端 ${hit.id}（${hit.name}）连着 ${hit.target}`,
+          reason: `terminal ${hit.id} (${hit.name}) is connected to ${hit.target}`,
           console: hit,
         }
       : unconfirmed(
-          `这个对话里没有已连上 ${endpoint} 的终端`,
-          '先用 terminal_connect 连上它，再记这一步',
+          `no terminal in this conversation is connected to ${endpoint}`,
+          'connect with terminal_connect first, then record this step',
         );
   }
   if (step === 'device_reachability') {
     const states = Object.entries(record?.device_states ?? {});
     if (!states.length)
       return unconfirmed(
-        '记录里没有列出设备（begin_or_resume 的 devices），Circle 不知道这一步要看哪几台',
-        '先用 begin_or_resume 的 devices 列出设备，连上它们并用 record_device 记下，再记这一步',
+        'no devices are listed in the record (begin_or_resume devices), so Circle does not know which devices to check',
+        'list devices via begin_or_resume, connect to them and record with record_device, then record this step',
       );
     const not = states
       .filter(([, state]) => state.status !== 'reachable')
       .map(([device]) => device);
     return not.length
       ? unconfirmed(
-          `记录里的设备 ${not.join('、')} 还没有经 Circle 自己的终端确认连得上（共 ${states.length} 台，已确认 ${states.length - not.length} 台）`,
-          '用 terminal_connect 连上它们，用 record_device 记下，再记这一步',
+          `devices ${not.join(', ')} are not yet confirmed reachable through Circle's own terminals (${states.length - not.length}/${states.length} confirmed)`,
+          'connect with terminal_connect, record with record_device, then record this step',
         )
       : {
           confirmed: true,
-          reason: `记录里的 ${states.length} 台设备都经 Circle 自己的终端确认连得上`,
+          reason: `all ${states.length} recorded device(s) are confirmed reachable through Circle's own terminals`,
         };
   }
   if (step === 'precheck') {
     const last = record?.last_precheck;
     if (!last)
       return unconfirmed(
-        `Circle 没有为 ${endpoint} 跑过环境预检查`,
-        '先用 env_precheck 检查这套环境（jump_host 写这台跳板机），它答可继续以后再记这一步',
+        `Circle has not run env_precheck for ${endpoint}`,
+        'run env_precheck with jump_host set to this jump host and record this step after it reports ready',
       );
-    const ran = `Circle 为 ${endpoint} 跑的最近一次环境预检查（${whenText(last.at)}，环境 ${last.bed_id}）`;
+    const ran = `the latest env_precheck Circle ran for ${endpoint} (${whenText(last.at)}, bed ${last.bed_id})`;
     return last.ready
-      ? { confirmed: true, reason: ran + '答的是可继续' }
+      ? { confirmed: true, reason: `${ran} reported ready` }
       : unconfirmed(
-          ran + '答的是尚有阻断项',
-          '按它列出的处理，再用 env_precheck 检查一次，它答可继续以后再记这一步',
+          `${ran} reported blocked`,
+          'fix the listed items, rerun env_precheck, and record this step once it reports ready',
         );
   }
   return unconfirmed(
-    `这一步做在 Circle 读不到的地方（${NOT_READ_BY_CIRCLE[step] ?? '别处'}），Circle 自己没有读过`,
-    '由读得到它的一侧来确认；在这里它不算做完',
+    `this step happens where Circle cannot read (${NOT_READ_BY_CIRCLE[step] ?? 'elsewhere'}), so Circle did not read it`,
+    'have the side that can read it confirm; it does not count as done here',
   );
 }
 
@@ -1239,7 +1253,9 @@ export async function runOnboardingCheckpointAction(
   const consoles = (): Promise<ListedConsole[] | { why: string }> =>
     (listing ??= context
       ? consolesOf(options.terminal, context.sessionId, context.signal)
-      : Promise.resolve({ why: '这次调用没有对话，读不到终端' }));
+      : Promise.resolve({
+          why: 'no conversation context; cannot read terminals',
+        }));
 
   if (!endpoint) {
     if (action === 'load') {
@@ -1332,7 +1348,10 @@ export async function runOnboardingCheckpointAction(
     // confirmed, and the step stays to be done.
     const before = loadOnboardingCheckpoint(endpoint, home);
     const held: Held = before?.completed_steps.includes(step)
-      ? { confirmed: true, reason: '记录里这一步已经做完了，不再重复记' }
+      ? {
+          confirmed: true,
+          reason: 'this step is already completed in the record',
+        }
       : await holdsStep(step, endpoint, before, consoles);
     // The identity of the install is the one step's: it comes with the model's word of it, and is the gateway's only once
     // something Circle read says so
@@ -1352,7 +1371,7 @@ export async function runOnboardingCheckpointAction(
       checkpoint,
       recorded: {
         step,
-        status: held.confirmed ? '已确认' : '未确认',
+        status: held.confirmed ? 'confirmed' : 'unconfirmed',
         reason: held.reason,
       },
       unconfirmed: unconfirmedOf(checkpoint),
@@ -1380,7 +1399,11 @@ export async function runOnboardingCheckpointAction(
       home,
       secrets,
     });
-    recorded = { device, status: '已确认', reason: '这台设备还要连' };
+    recorded = {
+      device,
+      status: 'confirmed',
+      reason: 'this device is still pending connection',
+    };
   } else {
     // A device is reachable where Circle's own terminal sits on its address, which is the saved profile's and never the call's
     const profile = findProfile(safeProfileList(options), device);
@@ -1404,25 +1427,25 @@ export async function runOnboardingCheckpointAction(
       );
       recorded = {
         device,
-        status: '已确认',
+        status: 'confirmed',
         reason:
-          `终端 ${hit.id}（${hit.name}）连着 ${hit.target}` +
+          `terminal ${hit.id} (${hit.name}) is connected to ${hit.target}` +
           (status === 'reachable'
             ? ''
-            : `；模型说的是 ${status}，以 Circle 自己的终端为准`),
+            : `; model claimed ${status}, Circle's own terminal takes precedence`),
       };
     } else {
       const reason = !profile
-        ? `未确认：Circle 没有存着名叫 ${device} 的设备配置，不知道凭哪个地址去认它的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_profile_save 存下它，连上以后再记。`
+        ? `unconfirmed: Circle has no saved device profile named ${device}, so it cannot match a terminal by address; only the model's claim (${status}) was recorded. Next: save it with terminal_profile_save and connect before recording.`
         : listed && 'why' in listed
-          ? `未确认：${listed.why}，Circle 不能确定设备 ${device}（${profileTarget(profile)}）连不连得上，只记下了模型的说法（${status}）。下一步：在有设备终端的界面里连上它，再记。`
-          : `未确认：这个对话里没有已连上设备 ${device}（${profileTarget(profile)}）的终端，只记下了模型的说法（${status}）。下一步：先用 terminal_connect 连上它，再记。`;
+          ? `unconfirmed: ${listed.why}, so Circle cannot confirm reachability for device ${device} (${profileTarget(profile)}); only the model's claim (${status}) was recorded. Next: connect in an interface with device terminals before recording.`
+          : `unconfirmed: no terminal in this conversation is connected to device ${device} (${profileTarget(profile)}); only the model's claim (${status}) was recorded. Next: connect with terminal_connect before recording.`;
       checkpoint = recordOnboardingDeviceClaim(endpoint, device, claim, {
         home,
         secrets,
         reason,
       });
-      recorded = { device, status: '未确认', reason };
+      recorded = { device, status: 'unconfirmed', reason };
     }
   }
   return {
@@ -1461,8 +1484,18 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           },
           layer: {
             type: 'string',
-            enum: [...PRECHECK_LAYERS],
-            description: 'Precheck layer to evaluate',
+            description:
+              'Precheck layer declared by the installed pack checklist (omit to use pre_run / generic checks)',
+          },
+          checklist: {
+            type: 'object',
+            description:
+              'Optional pack-declared precheck checklist ({ schema?: "env-precheck-contract@2", version, default_layer?, layers, items })',
+          },
+          checklist_path: {
+            type: 'string',
+            description:
+              'Optional path to a pack-declared precheck checklist JSON file',
           },
           jump_host: {
             type: 'object',
@@ -1478,25 +1511,25 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           serial_reset_configured: {
             type: 'boolean',
             description:
-              'Your claim that a serial reset channel is set up. Circle has none to read, so a claim makes the item not known and the check not ready; leave it out and the item is listed as not configured.',
+              'Your claim that a serial reset channel is set up. Circle has none to read, so a claim (or omitting a reading when serial_reset_channel is in the checklist) reports the item as not_read and the check not ready.',
           },
           result_channel: {
             type: 'object',
             description:
-              'Your claim about the result channel (export_path_reachable, status_query_reachable). Circle does not probe it, so a claim makes the item not known and the check not ready.',
+              'Your claim about the result channel (export_path_reachable, status_query_reachable). Circle does not probe it, so a claim reports the item as not_read and the check not ready.',
           },
           auto_fix_checks: {
             type: 'array',
             items: { type: 'object' },
             description:
-              'Your claim about the runner mirror, the rules identity, the run template or the function contract (key, ok, evidence). Circle reads none of them, so each claim is listed as not known and the check is not ready.',
+              'Your claim about items that declare auto_fix in the active pack checklist (key, ok, evidence). Circle does not treat boolean claims as readings, so each claim is listed as not_read and the check is not ready.',
           },
           reads: {
             type: 'array',
             items: {
               type: 'object',
               properties: {
-                item: { type: 'string', enum: [...READ_ITEMS] },
+                item: { type: 'string' },
                 terminal_session: { type: 'string' },
                 command: { type: 'string' },
                 device: { type: 'string' },
@@ -1505,12 +1538,12 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
               required: ['item', 'terminal_session', 'command'],
             },
             description:
-              "What Circle is to read itself, through a console of this conversation, one line each. item: framework_mirror, framework_projection, excel_template, excel_contract, result_channel (read on the jump host: its console, and a line that only reads, such as ls or cat) or residual_config (read on a device: its console, device the name of its saved profile, and a view line starting with show or display whose printout is what the device holds from before, nothing for none). expect: the text the printout must contain, for the items on the jump host. The line and the text are yours: the answer says so and lists these items as not confirmed. A line Circle's own rules do not class as only reading is not typed, and its item stays not known. The call asks like a line typed to a device.",
+              "What Circle is to read itself, through a console of this conversation, one line each. item: residual_config (read on a device console with device set to its saved profile name and a view command starting with show or display; empty output means no residual config) or an item declared by the active pack checklist with read_scope set to jump_host (read-only shell command such as ls or cat) or device. expect: the text the printout must contain (not used for residual_config). The line and expected text are yours: the answer says so and lists these items as unconfirmed. Any line Circle's own rules do not classify as read-only is not typed, and its item stays not_read. The call asks like a line typed to a device.",
           },
           check_residuals: {
             type: 'boolean',
             description:
-              'No longer needed: every device of the check is listed as not known until a line in reads has read it. Asking changes nothing.',
+              'No longer needed: every device of the check is listed as not_read until a line in reads has read it. Asking changes nothing.',
           },
           residuals: {
             type: 'array',
@@ -1531,6 +1564,8 @@ export function onboardingTools(options: OnboardingToolsOptions): Tool[] {
           per_case_skips: {
             type: 'array',
             items: { type: 'object' },
+            description:
+              'Optional skipped items with item_id, reason (config_already_present or no_verify_command), and detail.',
           },
         },
       },

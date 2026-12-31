@@ -78,6 +78,8 @@ export interface Attachment {
   truncated?: boolean;
 }
 export interface ToolCall {
+  resultLine?: string;
+  resultLineZh?: string;
   id: string;
   name: string;
   input: Record<string, unknown>;
@@ -118,6 +120,8 @@ export type FailureCause =
   | 'tls'
   | 'network';
 export interface Message {
+  resultLine?: string;
+  resultLineZh?: string;
   /** An update while the model works (`commentary`), or its answer (`final_answer`). */
   phase?: 'commentary' | 'final_answer';
   id: string;
@@ -173,6 +177,10 @@ export interface ActionFailure {
   /** `timeout`: the runtime kept the command and never answered it. */
   kind: 'timeout' | 'failed';
   at: string;
+  /** Structured desktop error number assigned at the throw site, when present. */
+  number?: number;
+  /** Structured desktop error level assigned at the throw site, when present. */
+  level?: import('../../../desktop/src/desktop-error').DesktopErrorLevel;
   /** What the runtime said, in its own words, for the details and for copying. */
   detail?: string;
   /**
@@ -298,6 +306,7 @@ export interface Session {
     waited: number;
     tokens: number;
     retry?: string;
+    localToolsSyncing?: string[];
   };
   /** The failure line (its message id) the conversation stopped at, and whether its turn can go on from there. None once
    * something was said or a turn ran. */
@@ -316,6 +325,8 @@ export interface Session {
   plan?: { file: string; text: string; updatedAt: string };
   /** Of the conversation on screen only: nothing shows another one's goal and loops. */
   goal?: GoalState;
+  /** Set when a saved `session_goals` row exists for this conversation but cannot be read. */
+  goalUnreadable?: string;
   loops?: LoopState[];
   pinned: boolean;
   shared: boolean;
@@ -401,6 +412,8 @@ export interface Job {
   kind: 'command' | 'agent' | 'watch';
   /** What the job does, in the model's words, or else its command. */
   title: string;
+  /** Optional Chinese indexed workflow log line for `zh-CN` desktop UI. */
+  titleZh?: string;
   /** The command a background command runs, after secret redaction. */
   command?: string;
   state:
@@ -480,6 +493,8 @@ export interface WorkflowPhaseRow {
 }
 /** A workflow run that has a background job: where it stands, phase by phase. */
 export interface WorkflowRunRecord {
+  logLine?: string;
+  logLineZh?: string;
   id: string;
   sessionId: string;
   /** Its job, by the job's id in `jobs`. */
@@ -714,6 +729,8 @@ export interface WorkbenchSnapshot {
   runtime?: {
     network?: import('../../../../src/net').NetworkStatus;
     connected: boolean;
+    noticeLines?: Record<string, string | undefined>;
+    noticeLinesZh?: Record<string, string | undefined>;
     configured: boolean;
     /** Whether a key is saved; the key itself never reaches the window. */
     hasKey?: boolean;
@@ -755,8 +772,6 @@ export interface WorkbenchSnapshot {
   /** How much of the connection's plan is used; absent until it was asked for (`plan-usage`). */
   planUsage?: import('../../../../src/plan_usage').PlanUsageView;
   skills: Skill[];
-  /** Skill packs found only in ~/.agents/skills (CLI), outside desktop runtime-home. */
-  legacySkillPacks?: string[];
   commands: PromptCommand[];
   mcp: McpServer[];
   extensions: RuntimeExtension[];

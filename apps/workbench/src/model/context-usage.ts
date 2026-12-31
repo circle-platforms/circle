@@ -9,6 +9,7 @@ export interface ContextUsage {
   /** `14.1k / 128.0k`, the tokens in the window after the last answer of the model's
    * window; `N/A` for what the endpoint did not say. */
   fill: string;
+  /** Empty when there are no meters or the connection shows no cost. */
   cost: string;
   /** `N/A` when the endpoint did not report any cache use. */
   cache: string;
@@ -39,7 +40,7 @@ export function contextUsage(session: Pick<Session, 'meters'>): ContextUsage {
     percent,
     level,
     fill,
-    cost: meters?.cost ?? 'N/A',
+    cost: meters?.cost ?? '',
     cache,
   };
 }

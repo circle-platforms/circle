@@ -1,0 +1,1645 @@
+[
+  {
+    "module": "src/model_pause.ts",
+    "export": "classifyRecoverableModelPause",
+    "input": [
+      "429 Your token-plan quota has been exhausted.",
+      429,
+      null,
+      ["insufficient_quota"]
+    ],
+    "output": {
+      "reason": "quota",
+      "status": 429
+    },
+    "cell": "model-gateway | quota code exhausted plan | pause quota",
+    "why": "A used-up token plan sharing insufficient_quota must pause as quota rather than rate_limit."
+  },
+  {
+    "module": "src/model_pause.ts",
+    "export": "classifyRecoverableModelPause",
+    "input": [
+      "429 Allocated quota exceeded, please increase your quota limit.",
+      429,
+      null,
+      ["insufficient_quota"]
+    ],
+    "output": {
+      "reason": "rate_limit",
+      "status": 429
+    },
+    "cell": "model-gateway | Model Studio per-minute quota wording | pause rate_limit",
+    "why": "Model Studio's per-minute throttle shares insufficient_quota and must be treated as rate_limit."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "bundle_error_kind"
+    },
+    "output": {
+      "openai": ["timeout", "network", "inband", null],
+      "anthropic": ["timeout", "network", "inband", null]
+    },
+    "cell": "model-gateway | bundled SDK error classes | retry kind preserved",
+    "why": "esbuild renamed shared SDK error classes, causing desktop turns to stop instead of retrying timeouts, network drops, and stream errors."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "chatgpt_plan_request"
+    },
+    "output": {
+      "contentEncoding": "zstd",
+      "authorization": "Bearer access-1",
+      "hasMaxOutputTokens": false,
+      "hasInstructions": false,
+      "opening": [
+        {
+          "type": "message",
+          "role": "developer",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "you are circle"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "read a"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "namespace",
+          "name": "circle",
+          "description": "Circle's tools for this workspace.",
+          "tools": [
+            {
+              "type": "function",
+              "name": "read_file",
+              "description": "read a file",
+              "parameters": {
+                "type": "object",
+                "properties": {}
+              },
+              "strict": false
+            }
+          ]
+        }
+      ],
+      "replayStartsSame": true
+    },
+    "cell": "model-gateway | chatgpt plan wire format | developer opening and zstd",
+    "why": "The plan route placed top-level instructions after the conversation so steps missed the system prompt in cache."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "chatgpt_signed_out"
+    },
+    "output": {
+      "scopeStable": true,
+      "errorName": "ChatGPTSignInError",
+      "errorMessage": {
+        "has": "not signed in to ChatGPT"
+      },
+      "extraRequests": 0
+    },
+    "cell": "model-gateway | chatgpt signed-out and token rotation | stable scope and lazy sign-in error",
+    "why": "Signed-out ChatGPT plans failed at startup and reasoning scope had to stay tied to account rather than rotating token."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "chatgpt_plan_errors"
+    },
+    "output": {
+      "http429": {
+        "requests": 1,
+        "message": {
+          "has": "Usage limit reached"
+        },
+        "reason": "rate_limit"
+      },
+      "streamFailed": {
+        "requests": 1,
+        "message": {
+          "has": "https://chatgpt.com/settings/usage"
+        },
+        "reason": "rate_limit"
+      },
+      "admission": {
+        "requests": 1,
+        "message": {
+          "has": "direct permission missing"
+        },
+        "reason": "auth"
+      },
+      "unavailable": {
+        "requests": 2,
+        "content": "hello"
+      }
+    },
+    "cell": "model-gateway | chatgpt plan usage limit and 503 | stop once or retry",
+    "why": "Usage limits returned inside an accepted SSE stream arrived without status and failed to keep the turn resumable."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "recovery_budget_exhausted"
+    },
+    "output": {
+      "rejected": true,
+      "retries": 2,
+      "message": {
+        "has": "synthetic temporary failure"
+      },
+      "passesAtDefined": true,
+      "requests": 3,
+      "recoveryUsed": 2
+    },
+    "cell": "model-gateway | shared recovery budget on 503 | RetriesExhausted preserves outage",
+    "why": "Compaction exhausting retries during an outage lost the outage cause so goals stopped instead of waiting."
+  },
+  {
+    "module": "src/compaction_message.ts",
+    "export": "summaryMessage",
+    "input": [
+      "a",
+      {
+        "text": "old",
+        "historyPath": "/conversation_history/x.jsonl"
+      },
+      [
+        {
+          "id": "a",
+          "role": "user",
+          "content": "do the task"
+        }
+      ]
+    ],
+    "output": {
+      "id": "summary-a",
+      "role": "user",
+      "internal": "summary",
+      "content": "Earlier conversation summary:\nold\nFull earlier history: /conversation_history/x.jsonl"
+    },
+    "cell": "model-gateway | legacy compaction summary | preserves exact earlier text",
+    "why": "Older summaries without resumes must keep their exact format."
+  },
+  {
+    "module": "src/compaction_message.ts",
+    "export": "summaryMessage",
+    "input": [
+      "a",
+      {
+        "text": "new",
+        "historyPath": "/conversation_history/x.jsonl",
+        "resumes": false,
+        "quoteTokens": 100
+      },
+      [
+        {
+          "id": "a",
+          "role": "user",
+          "content": "do the task"
+        }
+      ]
+    ],
+    "output": {
+      "id": "summary-a",
+      "role": "user",
+      "internal": "summary",
+      "content": {
+        "has": "The user's messages so far, word for word:\n<user_message>\ndo the task\n</user_message>\n\nEarlier conversation summary:\nnew\n\nFull earlier history: /conversation_history/x.jsonl",
+        "lacks": "Go on with the work from where it stopped"
+      }
+    },
+    "cell": "model-gateway | between-turns compaction summary | quotes task without resume instruction",
+    "why": "Summaries between turns must quote the user task before the summary and omit the mid-turn continuation sentence."
+  },
+  {
+    "module": "src/compaction_message.ts",
+    "export": "summaryMessage",
+    "input": [
+      "a",
+      {
+        "text": "new",
+        "historyPath": "/conversation_history/x.jsonl",
+        "resumes": true,
+        "quoteTokens": 100
+      },
+      [
+        {
+          "id": "a",
+          "role": "user",
+          "content": "do the task"
+        }
+      ]
+    ],
+    "output": {
+      "id": "summary-a",
+      "role": "user",
+      "internal": "summary",
+      "content": "The user's messages so far, word for word:\n<user_message>\ndo the task\n</user_message>\n\nEarlier conversation summary:\nnew\n\nFull earlier history: /conversation_history/x.jsonl\nRead it when you need an exact detail from before, such as code, an error message or an output.\n\nThe messages after this one, if any, are the latest of the conversation, word for word. Go on with the work from where it stopped, as if nothing had been cut: do not start it over, do not repeat what is done, do not speak of the summary, and do not ask whether to go on."
+    },
+    "cell": "model-gateway | mid-turn compaction summary | task before summary and continue",
+    "why": "After automatic compaction the user task disappeared or moved after the summary so subagents lost it or restarted."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "fold_reminders",
+      "protocol": "anthropic"
+    },
+    "output": {
+      "roles": ["user", "assistant", "user"],
+      "firstTexts": [
+        "fix bug",
+        "<system-reminder data-source=\"circle-hooks\">context</system-reminder>"
+      ],
+      "lastTypes": ["tool_result", "tool_result"],
+      "lastContents": [
+        "const x = 1;",
+        "const y = 2;\n\n<system-reminder data-source=\"loop-guard\">note</system-reminder>\n\n<system-reminder data-source=\"circle-plan\">todo</system-reminder>"
+      ],
+      "lastError": true
+    },
+    "cell": "model-gateway | anthropic internal reminders | folded into tool result",
+    "why": "Internal reminders were emitted as separate user messages instead of inside the preceding tool_result."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "fold_reminders",
+      "protocol": "openai"
+    },
+    "output": {
+      "userCount": 1,
+      "userContent": "<session-hook>rules</session-hook>\n\nfix bug",
+      "toolContent": "const x = 1;\n\n<system-reminder data-source=\"loop-guard\">note</system-reminder>\n\n<system-reminder data-source=\"circle-plan\">todo</system-reminder>\n\n<hook-notice>allowed</hook-notice>\n\n<system-reminder>\nstop repeating\n</system-reminder>"
+    },
+    "cell": "model-gateway | openai internal reminders | folded into tool message",
+    "why": "Synthetic user turns made the model mistake Circle reminders for user messages."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "job_notice_folding",
+      "protocol": "anthropic"
+    },
+    "output": {
+      "afterToolRoles": ["user", "assistant", "user"],
+      "secondToolExact": true,
+      "afterAssistantLastRole": "user"
+    },
+    "cell": "model-gateway | anthropic job notice | folded after tool, standalone after answer",
+    "why": "Background-job notices after tool results went as user messages so the model misattributed them."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "job_notice_folding",
+      "protocol": "openai"
+    },
+    "output": {
+      "afterToolRoles": ["system", "user", "assistant", "tool", "tool"],
+      "secondToolExact": true,
+      "picRoles": ["system", "user", "assistant", "tool", "tool", "user"],
+      "picToolExact": true,
+      "afterAssistantLastRole": "user",
+      "afterAssistantLastContent": {
+        "has": "circle-jobs"
+      }
+    },
+    "cell": "model-gateway | openai job notice | folded before picture message",
+    "why": "Job notices on Chat Completions must fold into the last tool result before any picture message."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "failed_tool_prefix"
+    },
+    "output": {
+      "chatContentsExact": true,
+      "laterStartsSame": true,
+      "emptyErrorContent": "Failed\n(no output)",
+      "anthropicUnchangedAndMarked": true,
+      "historyUnchanged": true
+    },
+    "cell": "model-gateway | failed tool result wire prefix | chat prefixed, anthropic is_error",
+    "why": "Chat Completions has no error flag, so failed tool results need a deterministic prefix without mutating history."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "gemini_thought_signature"
+    },
+    "output": {
+      "storedSig": "SIG_A",
+      "sameHasSig": "SIG_A",
+      "otherModelHasExtra": false,
+      "otherBaseHasExtra": false
+    },
+    "cell": "model-gateway | gemini thought signature scope | replayed only to same endpoint and model",
+    "why": "Requests after a Gemini 3 tool call failed with 400 missing thought_signature."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "gemini_unsigned_retry"
+    },
+    "output": {
+      "content": "ok",
+      "requests": 3,
+      "notices": ["thinking_signature_retry"],
+      "firstAttemptHasExtra": false,
+      "retrySig": "skip_thought_signature_validator",
+      "secondCallHasExtra": false
+    },
+    "cell": "model-gateway | gemini unsigned step retry | skip validator on first call",
+    "why": "An unsigned step refused by Gemini must resend once with skip_thought_signature_validator."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "gemini_refuse_extra_content"
+    },
+    "output": {
+      "storedExtra": {
+        "relay": {
+          "trace": "T"
+        }
+      },
+      "answers": ["ok", "ok"],
+      "requests": 4
+    },
+    "cell": "model-gateway | refused extra_content | dropped once and remembered",
+    "why": "Relays refusing extra_content must have it stripped and remembered on subsequent calls."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "gemini_refuse_both"
+    },
+    "output": {
+      "afterFirst": 4,
+      "afterSecond": 5
+    },
+    "cell": "model-gateway | refused extra_content and reasoning_content | both dropped",
+    "why": "Endpoints refusing both extra_content and reasoning_content must drop both cleanly once."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "gemini_indexless_streams"
+    },
+    "output": {
+      "emptyIds": [
+        ["read_file", "{\"file_path\":\"a\"}"],
+        ["read_file", "{\"file_path\":\"b\"}"]
+      ],
+      "continued": [
+        {
+          "id": "a",
+          "name": "read_file",
+          "args": {
+            "file_path": "x"
+          }
+        }
+      ],
+      "merged": [
+        {
+          "id": "s",
+          "name": "read_file",
+          "args": {
+            "file_path": "x"
+          },
+          "extra_content": {
+            "google": {
+              "thought_signature": "S"
+            },
+            "other": 1
+          }
+        }
+      ],
+      "sigFirst": [
+        {
+          "id": "call_one",
+          "args": {
+            "file_path": "one.txt"
+          },
+          "hasExtra": true
+        },
+        {
+          "id": "call_two",
+          "args": {
+            "file_path": "two.txt"
+          },
+          "hasExtra": false
+        }
+      ]
+    },
+    "cell": "model-gateway | index-less parallel Gemini deltas | kept separate and merged",
+    "why": "Parallel tool calls streamed without an index merged into one broken call."
+  },
+  {
+    "module": "src/request_budget.ts",
+    "export": "requestBudget",
+    "input": [
+      {
+        "model": "fixture",
+        "contextWindow": 32000,
+        "outputLimit": 4096
+      },
+      {
+        "system": "system",
+        "messages": [
+          {
+            "id": "u1",
+            "role": "user",
+            "content": "long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long long "
+          },
+          {
+            "id": "a1",
+            "role": "assistant",
+            "content": "ok",
+            "request_model": "fixture",
+            "usage": {
+              "input_tokens": 254,
+              "output_tokens": 5,
+              "cache_read_tokens": 0
+            },
+            "request_budget": {
+              "model": "fixture",
+              "identity": "fixture",
+              "window": 32000,
+              "inputLimit": 32000,
+              "outputLimit": 4096,
+              "windowKnown": true,
+              "output": 4096,
+              "margin": 3200,
+              "estimate": 508,
+              "input": 762,
+              "factor": 1.5,
+              "availableInput": 24704,
+              "fits": true
+            }
+          },
+          {
+            "id": "more",
+            "role": "user",
+            "content": "more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more more "
+          }
+        ],
+        "tools": []
+      }
+    ],
+    "output": {
+      "has": {
+        "anchor": {
+          "input": 254,
+          "estimate": 508
+        },
+        "estimate": 1789,
+        "input": 2176,
+        "fits": true
+      }
+    },
+    "cell": "model-gateway | anchored request budget | estimates only delta after receipt",
+    "why": "Unanchored whole-conversation estimates triggered premature compaction when most of the context window was free."
+  },
+  {
+    "module": "src/tool_history.ts",
+    "export": "orderModeToolResults",
+    "input": [
+      [
+        {
+          "id": "ai",
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "a",
+              "name": "skill",
+              "args": {}
+            },
+            {
+              "id": "b",
+              "name": "hub_list_task_packs",
+              "args": {}
+            },
+            {
+              "id": "c",
+              "name": "read_file",
+              "args": {}
+            }
+          ]
+        },
+        {
+          "id": "result-a",
+          "role": "tool",
+          "tool_call_id": "a",
+          "content": "a"
+        },
+        {
+          "id": "hook-1",
+          "role": "user",
+          "internal": "hook_notice",
+          "content": "h1"
+        },
+        {
+          "id": "result-b",
+          "role": "tool",
+          "tool_call_id": "b",
+          "content": "b"
+        },
+        {
+          "id": "job-1",
+          "role": "user",
+          "internal": "job_notice",
+          "content": "j1"
+        },
+        {
+          "id": "hook-2",
+          "role": "user",
+          "internal": "hook_notice",
+          "content": "h2"
+        },
+        {
+          "id": "result-c",
+          "role": "tool",
+          "tool_call_id": "c",
+          "content": "c"
+        }
+      ]
+    ],
+    "output": [
+      {
+        "id": "ai",
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "a",
+            "name": "skill",
+            "args": {}
+          },
+          {
+            "id": "b",
+            "name": "hub_list_task_packs",
+            "args": {}
+          },
+          {
+            "id": "c",
+            "name": "read_file",
+            "args": {}
+          }
+        ]
+      },
+      {
+        "id": "result-a",
+        "role": "tool",
+        "tool_call_id": "a",
+        "content": "a"
+      },
+      {
+        "id": "result-b",
+        "role": "tool",
+        "tool_call_id": "b",
+        "content": "b"
+      },
+      {
+        "id": "result-c",
+        "role": "tool",
+        "tool_call_id": "c",
+        "content": "c"
+      },
+      {
+        "id": "hook-1",
+        "role": "user",
+        "internal": "hook_notice",
+        "content": "h1"
+      },
+      {
+        "id": "job-1",
+        "role": "user",
+        "internal": "job_notice",
+        "content": "j1"
+      },
+      {
+        "id": "hook-2",
+        "role": "user",
+        "internal": "hook_notice",
+        "content": "h2"
+      }
+    ],
+    "cell": "model-gateway | notices inside parallel tool batch | moved after all results",
+    "why": "Hook and job notices between parallel tool results caused gateways to reject the history."
+  },
+  {
+    "module": "src/tool_history.ts",
+    "export": "orderModeToolResults",
+    "input": [
+      [
+        {
+          "id": "ai",
+          "role": "assistant",
+          "content": "",
+          "tool_calls": [
+            {
+              "id": "a",
+              "name": "read_file",
+              "args": {}
+            },
+            {
+              "id": "b",
+              "name": "read_file",
+              "args": {}
+            }
+          ]
+        },
+        {
+          "id": "result-a",
+          "role": "tool",
+          "tool_call_id": "a",
+          "content": "a"
+        },
+        {
+          "id": "off",
+          "role": "user",
+          "internal": "mode-boundary",
+          "content": "off"
+        },
+        {
+          "id": "result-b",
+          "role": "tool",
+          "tool_call_id": "b",
+          "content": "b"
+        }
+      ]
+    ],
+    "output": [
+      {
+        "id": "ai",
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+          {
+            "id": "a",
+            "name": "read_file",
+            "args": {}
+          },
+          {
+            "id": "b",
+            "name": "read_file",
+            "args": {}
+          }
+        ]
+      },
+      {
+        "id": "result-a",
+        "role": "tool",
+        "tool_call_id": "a",
+        "content": "a"
+      },
+      {
+        "id": "result-b",
+        "role": "tool",
+        "tool_call_id": "b",
+        "content": "b"
+      },
+      {
+        "id": "off",
+        "role": "user",
+        "internal": "mode-boundary",
+        "content": "off"
+      }
+    ],
+    "cell": "model-gateway | mode boundary inside parallel tool batch | moved after results",
+    "why": "Mode boundaries recorded mid-batch broke assistant/tool pairing on the wire."
+  },
+  {
+    "module": "src/pricing.ts",
+    "export": "priceCall",
+    "input": [
+      {
+        "model": "glm-5.3",
+        "contextWindow": 1000000,
+        "windowKnown": true,
+        "windowSource": "models.dev",
+        "provider": "zhipuai",
+        "priceProvider": "zhipuai",
+        "rates": {
+          "input": 1.4,
+          "output": 4.4,
+          "cache_read": 0.26,
+          "cache_write": 0
+        }
+      },
+      {
+        "input_tokens": 12476,
+        "output_tokens": 162,
+        "cache_read_tokens": 0
+      }
+    ],
+    "output": {
+      "has": {
+        "currency": "USD",
+        "amount": 0.018179199999999996
+      }
+    },
+    "cell": "model-gateway | stopped turn call pricing | positive USD amount",
+    "why": "Stopped turns must price positively with cache reads 0 rather than producing negative cost."
+  },
+  {
+    "module": "src/pricing.ts",
+    "export": "priceCall",
+    "input": [
+      {
+        "model": "glm-5.3",
+        "contextWindow": 1000000,
+        "windowKnown": true,
+        "windowSource": "models.dev",
+        "provider": "zhipuai",
+        "priceProvider": "zhipuai",
+        "rates": {
+          "input": 1.4,
+          "output": 4.4,
+          "cache_read": 0.26,
+          "cache_write": 0
+        }
+      },
+      {
+        "input_tokens": 1000,
+        "output_tokens": 0,
+        "cache_read_tokens": 5000
+      }
+    ],
+    "output": {
+      "has": {
+        "currency": "USD",
+        "amount": 0.00026,
+        "tokens": {
+          "input_miss": 0,
+          "input_hit": 1000,
+          "input_write": 0,
+          "input_write_1h": 0,
+          "output": 0
+        }
+      }
+    },
+    "cell": "model-gateway | cache read above input | clamped non-negative",
+    "why": "cache_read_tokens exceeding input_tokens must clamp to input_tokens instead of subtracting cost."
+  },
+  {
+    "module": "src/pricing.ts",
+    "export": "formatUsdAmount",
+    "input": [-0.0181792],
+    "output": "$0.0000",
+    "cell": "model-gateway | negative USD formatting | clamped to zero",
+    "why": "Negative amounts must never render with a minus sign."
+  },
+  {
+    "module": "src/pricing.ts",
+    "export": "formatUsdAmount",
+    "input": [0.0181792, true],
+    "output": "$0.0182~",
+    "cell": "model-gateway | estimated USD formatting | trailing tilde",
+    "why": "Stopped-turn estimates use a trailing tilde rather than a leading tilde that read like a negative sign."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "empty_history_content"
+    },
+    "output": {
+      "openaiRows": [
+        ["system", "you are circle"],
+        ["user", "inspect synthetic workspace"],
+        ["assistant", ""],
+        ["tool", "(no output)"],
+        ["user", "continue"]
+      ],
+      "anthropicRoles": ["user", "assistant", "user"],
+      "anthropicLastTypes": ["tool_result", "text"],
+      "noPrivateReasoning": true,
+      "historyUnchanged": true
+    },
+    "cell": "model-gateway | empty tool output and blank partial history | content present on every row",
+    "why": "After stopping mid-thinking, subsequent requests failed with 400 content field required."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 429,
+        "message": "429 Allocated quota exceeded, please increase your quota limit.",
+        "error": {
+          "code": "insufficient_quota",
+          "type": "insufficient_quota"
+        }
+      }
+    ],
+    "output": "rate_limit",
+    "cell": "model-gateway | Model Studio 429 allocation throttle | retry rate_limit",
+    "why": "Per-minute throttle wording was treated as exhausted quota and ended subagents without retry."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 429,
+        "message": "limited",
+        "error": {
+          "code": "Throttling.AllocationQuota",
+          "message": "limited"
+        }
+      }
+    ],
+    "output": "rate_limit",
+    "cell": "model-gateway | Throttling.AllocationQuota code | retry rate_limit",
+    "why": "Throttling.AllocationQuota is a transient per-minute limit."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 429,
+        "message": "429 month allocated quota exceeded",
+        "error": {
+          "code": "insufficient_quota",
+          "message": "month allocated quota exceeded"
+        }
+      }
+    ],
+    "output": null,
+    "cell": "model-gateway | month allocated quota exceeded | no retry",
+    "why": "Multi-hour/day exhausted allowances must not be retried as rate limits."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 429,
+        "message": "429 Free allocated quota exceeded.",
+        "error": {
+          "code": "insufficient_quota",
+          "message": "Free allocated quota exceeded."
+        }
+      }
+    ],
+    "output": null,
+    "cell": "model-gateway | free tier quota exceeded | no retry",
+    "why": "Free tier exhaustion must stop immediately."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 403,
+        "message": "403 Allocated quota exceeded, please increase your quota limit.",
+        "error": {
+          "code": "insufficient_quota"
+        }
+      }
+    ],
+    "output": null,
+    "cell": "model-gateway | 403 allocated quota exceeded | no retry",
+    "why": "Non-429 status must not match Model Studio rate-limit throttle."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 402,
+        "message": "quota"
+      }
+    ],
+    "output": null,
+    "cell": "model-gateway | HTTP 402 payment required | no retry",
+    "why": "Exhausted balance must stop immediately."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "input": [
+      {
+        "status": 429,
+        "message": "余额不足或无可用资源包,请充值。",
+        "error": {
+          "code": "1113",
+          "message": "余额不足或无可用资源包,请充值。"
+        }
+      }
+    ],
+    "output": null,
+    "cell": "model-gateway | code 1113 exhausted resource package | no retry",
+    "why": "Chinese resource package exhaustion stops on the first 429."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "ModelGuard.execute",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "inband_retry_after_20m"
+    },
+    "output": {
+      "content": "whole",
+      "attempts": 3
+    },
+    "cell": "model-gateway | in-band stream error after 20m | retried from failure",
+    "why": "A writer running 91 minutes aborted on h2 protocol error because elapsed time was counted from turn start."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "errorKind",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "network_error_codes",
+      "codes": [
+        "UND_ERR_SOCKET",
+        "ENETDOWN",
+        "ENETUNREACH",
+        "EHOSTUNREACH",
+        "EHOSTDOWN",
+        "EADDRNOTAVAIL"
+      ]
+    },
+    "output": {
+      "UND_ERR_SOCKET": "network",
+      "ENETDOWN": "network",
+      "ENETUNREACH": "network",
+      "EHOSTUNREACH": "network",
+      "EHOSTDOWN": "network",
+      "EADDRNOTAVAIL": "network"
+    },
+    "cell": "model-gateway | undici and OS network drop codes | classified network",
+    "why": "Dropped networks mid-stream were not classified as transient network failures."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "ModelGuard.execute",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "workflow_outage_patience"
+    },
+    "output": {
+      "allTransientWaitedAndUsualGaveUp": true,
+      "defaultPatienceAround120m": true,
+      "nonRetrySends": [1, 1, 1],
+      "alone500GaveUp": true,
+      "recoveryOutcome": "answered",
+      "recoveryUsed": 0
+    },
+    "cell": "model-gateway | unattended workflow outage patience | waits 120m, spares recovery budget",
+    "why": "Rate limits over 10m or 5m network loss terminated workflow agents and lost work."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "workflowPatienceMs",
+    "input": [{}],
+    "output": 7200000,
+    "cell": "model-gateway | workflow patience default env | 120 minutes",
+    "why": "Default unattended patience is 120 minutes."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "workflowPatienceMs",
+    "input": [
+      {
+        "CIRCLE_WORKFLOW_PATIENCE_MS": "0"
+      }
+    ],
+    "output": 0,
+    "cell": "model-gateway | workflow patience disabled env | 0",
+    "why": "Explicit 0 disables extended patience."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "workflowPatienceMs",
+    "input": [
+      {
+        "CIRCLE_WORKFLOW_PATIENCE_MS": "600000"
+      }
+    ],
+    "output": 600000,
+    "cell": "model-gateway | workflow patience explicit ms env | exact ms",
+    "why": "Valid numeric env overrides default patience."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "workflowPatienceMs",
+    "input": [
+      {
+        "CIRCLE_WORKFLOW_PATIENCE_MS": "soon"
+      }
+    ],
+    "output": 7200000,
+    "cell": "model-gateway | workflow patience invalid env | falls back to 120m",
+    "why": "Unparseable env value retains the 120m default."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "anthropic_streaming_stall"
+    },
+    "output": {
+      "requests": 1,
+      "toolCalls": [
+        {
+          "id": "call",
+          "name": "write_file",
+          "args": {
+            "file_path": "a.txt",
+            "content": "xxxxxxxxxx"
+          }
+        }
+      ]
+    },
+    "cell": "model-gateway | anthropic streaming tool_use arguments | not stalled by active deltas",
+    "why": "Long Anthropic tool calls were killed as stalled while input_json_delta chunks kept arriving."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isReasoningContentError",
+    "input": [
+      {
+        "status": 400,
+        "message": "messages[1]: unknown field reasoning_content"
+      }
+    ],
+    "output": true,
+    "cell": "model-gateway | unknown reasoning_content field | true",
+    "why": "Endpoint refusing the reasoning_content message field must be recognized."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isReasoningContentError",
+    "input": [
+      {
+        "status": 500,
+        "message": "reasoning_content failed"
+      }
+    ],
+    "output": false,
+    "cell": "model-gateway | 500 mentioning reasoning_content | false",
+    "why": "Server errors are not field rejections."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isReasoningContentError",
+    "input": [
+      {
+        "status": 400,
+        "message": "reasoning_effort: this model does not support reasoning"
+      }
+    ],
+    "output": false,
+    "cell": "model-gateway | reasoning_effort refusal | false",
+    "why": "Reasoning depth refusal is not a message-field rejection."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isReasoningContentError",
+    "input": [
+      {
+        "status": 400,
+        "message": "messages with images are not supported when reasoning is on"
+      }
+    ],
+    "output": false,
+    "cell": "model-gateway | image with reasoning error | false",
+    "why": "Multimodal restriction is not a reasoning_content field refusal."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isReasoningContentError",
+    "input": [
+      {
+        "status": 400,
+        "message": "messages[3].reasoning_content is missing"
+      }
+    ],
+    "output": false,
+    "cell": "model-gateway | missing reasoning_content error | false",
+    "why": "A 400 saying reasoning_content is missing was mistaken for a refusal of the field."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "openai",
+      "qwen4-max"
+    ],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan qwen4-max | responses search adapter",
+    "why": "Token Plan OpenAI routes support native Responses web search."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "openai",
+      "glm-5.4"
+    ],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan glm-5.4 | responses search adapter",
+    "why": "Token Plan glm-5.4 supports native Responses web search."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "openai",
+      "deepseek-v4.1-flash"
+    ],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan deepseek-v4.1-flash | responses search adapter",
+    "why": "Token Plan deepseek-v4.1-flash supports native Responses web search."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "openai",
+      "qwen-plus"
+    ],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | DashScope qwen-plus | responses search adapter",
+    "why": "DashScope qwen-plus supports native Responses web search."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": ["https://api.deepseek.com", "openai", "deepseek-v4-pro"],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | DeepSeek root deepseek-v4-pro | responses search adapter",
+    "why": "DeepSeek root endpoint supports native search for deepseek-v4-pro."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": ["https://api.deepseek.com/v1", "openai", "deepseek-v4-pro"],
+    "output": {
+      "has": {
+        "adapter": "responses"
+      }
+    },
+    "cell": "model-gateway | DeepSeek v1 deepseek-v4-pro | responses search adapter",
+    "why": "DeepSeek /v1 endpoint supports native search for deepseek-v4-pro."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": ["https://api.deepseek.com", "openai", "deepseek-flash"],
+    "output": {
+      "has": {
+        "adapter": "unsupported"
+      }
+    },
+    "cell": "model-gateway | DeepSeek deepseek-flash | unsupported",
+    "why": "Deepseek-flash ignores web_search and is marked unsupported."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "openai",
+      "qwen-max"
+    ],
+    "output": {
+      "has": {
+        "adapter": "unsupported"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan qwen-max | unsupported",
+    "why": "Qwen-max lacks native web_search."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+      "anthropic",
+      "qwen3.8-max"
+    ],
+    "output": {
+      "has": {
+        "adapter": "anthropic"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan anthropic qwen3.8-max | anthropic adapter",
+    "why": "Token Plan Anthropic route supports native search for qwen3.8-max."
+  },
+  {
+    "module": "src/providers.ts",
+    "export": "searchProvider",
+    "input": [
+      "https://token-plan.cn-beijing.maas.aliyuncs.com/apps/anthropic",
+      "anthropic",
+      "qwen-plus"
+    ],
+    "output": {
+      "has": {
+        "adapter": "unsupported"
+      }
+    },
+    "cell": "model-gateway | Bailian Token Plan anthropic qwen-plus | unsupported",
+    "why": "Qwen-plus is excluded on the Anthropic search route."
+  },
+  {
+    "module": "src/native_websearch.ts",
+    "export": "nativeWebSearch",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "bailian_stream_thinking_search"
+    },
+    "output": {
+      "executed": true,
+      "summary": "The answer.",
+      "retriedExecuted": true,
+      "thinkingSent": [
+        {
+          "type": "disabled"
+        },
+        null
+      ]
+    },
+    "cell": "model-gateway | Bailian streamed thoughts and thinking disabled | last text kept and retries without thinking",
+    "why": "Bailian streamed thoughts as ordinary text; thinking is now disabled and retried without it if required."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "opencode_routing"
+    },
+    "output": {
+      "glm-5.4": {
+        "path": "/openai/v1/chat/completions",
+        "session": "circle-1",
+        "userAgentMatches": true,
+        "authorization": "Bearer oc-synthetic-key",
+        "hasApiKeyHeader": false
+      },
+      "gpt-6-luna": {
+        "path": "/openai/v1/responses",
+        "session": "circle-1",
+        "userAgentMatches": true,
+        "authorization": "Bearer oc-synthetic-key",
+        "hasApiKeyHeader": false
+      },
+      "gemini-4-argon": {
+        "path": "/openai/v1/responses",
+        "session": "circle-1",
+        "userAgentMatches": true,
+        "authorization": "Bearer oc-synthetic-key",
+        "hasApiKeyHeader": false
+      },
+      "minimax-m4": {
+        "path": "/anthropic/v1/messages",
+        "session": "circle-1",
+        "userAgentMatches": true,
+        "authorization": "Bearer oc-synthetic-key",
+        "hasApiKeyHeader": false
+      }
+    },
+    "cell": "model-gateway | OpenCode per-model API routing | path, session header, bearer auth",
+    "why": "OpenCode Go rejected requests missing x-opencode-session, sent wrong user-agent, and used only one API path."
+  },
+  {
+    "module": "src/model_catalog.ts",
+    "export": "ModelCatalog.facts",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "minimax_thinking_switch"
+    },
+    "output": {
+      "cn": {
+        "thinkingSwitch": true,
+        "effortLevels": [],
+        "canDisableThinking": true
+      },
+      "io": {
+        "thinkingSwitch": true,
+        "effortLevels": [],
+        "canDisableThinking": true
+      },
+      "openai": {
+        "thinkingSwitch": null,
+        "effortLevels": null,
+        "canDisableThinking": null
+      },
+      "dashscope": {
+        "thinkingSwitch": null,
+        "effortLevels": null,
+        "canDisableThinking": true
+      }
+    },
+    "cell": "model-gateway | MiniMax M3 thinking switch | enabled on anthropic endpoints only",
+    "why": "MiniMax M3 never thought in Circle because no thinking switch was sent on MiniMax Anthropic endpoints."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "missing_reasoning_retry",
+      "protocol": "openai"
+    },
+    "output": {
+      "requests": 2,
+      "firstAttempt": [null],
+      "retryAttempt": [" "],
+      "theirsLeaked": false
+    },
+    "cell": "model-gateway | openai missing reasoning after model switch | retried with space placeholder",
+    "why": "Switching to DeepSeek mid-conversation returned 400 until prior steps carried reasoning_content."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "missing_reasoning_retry",
+      "protocol": "responses"
+    },
+    "output": {
+      "requests": 2,
+      "firstAttempt": [null],
+      "retryAttempt": [" "],
+      "theirsLeaked": false
+    },
+    "cell": "model-gateway | responses missing reasoning after model switch | retried with space placeholder",
+    "why": "Responses protocol must fill placeholder reasoning without leaking another model's thought."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "missing_reasoning_retry",
+      "protocol": "anthropic"
+    },
+    "output": {
+      "requests": 2,
+      "firstAttempt": [null],
+      "retryAttempt": [" "],
+      "theirsLeaked": false
+    },
+    "cell": "model-gateway | anthropic missing reasoning after model switch | retried with space placeholder",
+    "why": "Anthropic protocol must fill placeholder thinking without leaking another model's thought."
+  },
+  {
+    "module": "src/model_guard.ts",
+    "export": "isMissingReasoningError",
+    "input": [
+      {
+        "status": 400,
+        "message": "The `reasoning_content` in the thinking mode must be passed back to the API. (request_id: 1)"
+      }
+    ],
+    "output": true,
+    "cell": "model-gateway | missing reasoning error text | true",
+    "why": "DeepSeek's missing-reasoning refusal must be distinguished from an unsupported-field refusal."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "model_studio_reasoning_replay"
+    },
+    "output": {
+      "studioReplayed": ["thought 1"],
+      "studioPreserve": true,
+      "relayIsModelStudio": false,
+      "relayReplayed": ["thought 3"],
+      "relayHasPreserve": false,
+      "refusedHasPreserve": false,
+      "refusedReplayed": [null],
+      "refusedDowngrades": ["preserve_thinking"]
+    },
+    "cell": "model-gateway | Model Studio reasoning replay and preserve_thinking | host-scoped and downgradeable",
+    "why": "Qwen lost its thinking after tool calls because reasoning_content and preserve_thinking were omitted."
+  },
+  {
+    "module": "src/middleware/tool_result_prune.ts",
+    "export": "nextPruneState",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "prune_keeps_text_reasoning"
+    },
+    "output": {
+      "prunedIds": ["result-0", "result-1"],
+      "hasPruneMarker": true,
+      "replayed": ["thought 1", "thought 2", "thought 3"]
+    },
+    "cell": "model-gateway | pruning older tool output | preserves text-only reasoning",
+    "why": "Pruning older tool output stripped text-only reasoning from every assistant answer."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "responses_affinity"
+    },
+    "output": [
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": null,
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": "token-1",
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": "token-1",
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-two",
+        "requestId": "circle-two",
+        "turnState": null,
+        "cacheKey": "circle-two"
+      },
+      {
+        "session": "circle-two",
+        "requestId": "circle-two",
+        "turnState": "token-4",
+        "cacheKey": "circle-two"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": null,
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": "token-6",
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": null,
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-one",
+        "requestId": "circle-one",
+        "turnState": "token-6",
+        "cacheKey": "circle-one"
+      },
+      {
+        "session": "circle-two",
+        "requestId": "circle-two",
+        "turnState": "token-4",
+        "cacheKey": "circle-two"
+      },
+      {
+        "session": null,
+        "requestId": null,
+        "turnState": null,
+        "cacheKey": null
+      }
+    ],
+    "cell": "model-gateway | Responses sticky-routing headers | scoped to conversation and turn",
+    "why": "Naming the conversation only in the body lost cache affinity across turn steps."
+  },
+  {
+    "module": "src/model.ts",
+    "export": "GatewayModel.complete",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "responses_failed_tool_prefix"
+    },
+    "output": [
+      "Failed (exit code 1)\ntwo tests failed\nExit code: 1",
+      "Failed\nno such file: a.ts",
+      "all passed\nExit code: 0"
+    ],
+    "cell": "model-gateway | Responses failed tool result prefix | Failed line added",
+    "why": "Responses has no error field on function_call_output, so failures start with Failed."
+  },
+  {
+    "module": "src/passing_failure.ts",
+    "export": "passesAt",
+    "adapter": "model-request",
+    "input": {
+      "scenario": "passes_at"
+    },
+    "output": {
+      "empty_response": true,
+      "missing_finish": true,
+      "output_limit": true,
+      "http_503": true,
+      "retry_15m": true,
+      "plan_with_reset": true,
+      "network_retries": true,
+      "http_401": null,
+      "http_402": null,
+      "http_400": null,
+      "plan_no_reset": null,
+      "filtered": null,
+      "folder_gone": null
+    },
+    "cell": "model-gateway | passing vs stopping failures | retry timestamp or null",
+    "why": "Goals paused overnight on brief outages or empty responses instead of waiting to retry."
+  },
+  {
+    "module": "src/model_error.ts",
+    "export": "isQuotaFailureText",
+    "input": [
+      "429 Your token-plan quota has been exhausted.",
+      429,
+      ["insufficient_quota"]
+    ],
+    "output": true,
+    "cell": "model-gateway | quota failure text with insufficient_quota code | true",
+    "why": "Exhausted Token Plan answers were judged by wording alone without forwarding error codes."
+  }
+]

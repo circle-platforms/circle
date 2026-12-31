@@ -14,9 +14,21 @@ try {
 let host: NativeAccessibilityState | undefined;
 const listeners = new Set<() => void>();
 let stop: (() => void) | undefined;
+let stopStorage: (() => void) | undefined;
 let generation = 0;
 const notify = () => {
   for (const listener of listeners) listener();
+};
+const parseChoice = (
+  value: string | null | undefined,
+): TerminalAccessibilityChoice =>
+  value === 'always' || value === 'never' ? value : 'auto';
+const onStorage = (event: StorageEvent) => {
+  if (event.key !== null && event.key !== key) return;
+  const next = parseChoice(event.newValue);
+  if (next === choice) return;
+  choice = next;
+  notify();
 };
 const enabled = () =>
   choice === 'auto' ? !host?.supported || host.enabled : choice === 'always';
@@ -47,6 +59,13 @@ function subscribe(listener: () => void) {
   if (listeners.size === 1) {
     const epoch = ++generation;
     host = undefined;
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.addEventListener === 'function'
+    ) {
+      window.addEventListener('storage', onStorage);
+      stopStorage = () => window.removeEventListener('storage', onStorage);
+    }
     const bridge =
       typeof window === 'undefined' ? undefined : window.circleDesktop;
     // Older hosts and web previews remain enabled. Subscribe before reading so
@@ -69,6 +88,8 @@ function subscribe(listener: () => void) {
       generation++;
       stop?.();
       stop = undefined;
+      stopStorage?.();
+      stopStorage = undefined;
       host = undefined;
     }
   };

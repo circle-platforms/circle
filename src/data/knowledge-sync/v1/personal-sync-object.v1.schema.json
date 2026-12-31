@@ -16,400 +16,11 @@
           "type": "object",
           "properties": {
             "bytes_base64": {
-              "type": "string",
-              "maxLength": 12582912
+              "type": "string"
             }
           },
           "required": [
             "bytes_base64"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schema",
-        "kind",
-        "body"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "personal-sync-object@1"
-        },
-        "kind": {
-          "type": "string",
-          "const": "source_revision"
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "item_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "parents": {
-              "maxItems": 500,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "directory_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "name": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 300
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "media_type": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            "raw_sha256": {
-              "type": "string",
-              "pattern": "^[0-9a-f]{64}$"
-            },
-            "size": {
-              "type": "integer",
-              "minimum": 0,
-              "maximum": 9007199254740991
-            },
-            "chunks": {
-              "maxItems": 4096,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            }
-          },
-          "required": [
-            "item_id",
-            "parents",
-            "directory_id",
-            "name",
-            "media_type",
-            "raw_sha256",
-            "size",
-            "chunks"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schema",
-        "kind",
-        "body"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "personal-sync-object@1"
-        },
-        "kind": {
-          "type": "string",
-          "const": "entry_revision"
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "item_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "parents": {
-              "maxItems": 500,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "directory_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "content": {
-              "type": "object",
-              "properties": {
-                "kind": {
-                  "type": "string",
-                  "enum": [
-                    "definition",
-                    "behaviour",
-                    "case",
-                    "defect",
-                    "observation",
-                    "procedure",
-                    "pitfall"
-                  ]
-                },
-                "statement": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 262144
-                },
-                "data": {
-                  "type": "object",
-                  "propertyNames": {
-                    "type": "string"
-                  },
-                  "additionalProperties": {}
-                },
-                "applicability": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "propertyNames": {
-                        "type": "string"
-                      },
-                      "additionalProperties": {}
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "kind",
-                "statement",
-                "data",
-                "applicability"
-              ],
-              "additionalProperties": false
-            },
-            "grounds": {
-              "maxItems": 100,
-              "type": "array",
-              "items": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "source": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      },
-                      "parser": {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9_.-]*@(?:0|[1-9][0-9]*)$"
-                      },
-                      "selector": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4000
-                      },
-                      "quotation": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      }
-                    },
-                    "required": [
-                      "source",
-                      "parser",
-                      "selector",
-                      "quotation"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "reference": {
-                        "type": "string",
-                        "maxLength": 8192,
-                        "pattern": "^(?:src:[0-9a-f]{64}(?:\\/[a-z][a-z0-9_.-]{0,63}@(?:0|[1-9][0-9]{0,8})\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/:\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*(?::(?:0|[1-9][0-9]{0,15})-(?:0|[1-9][0-9]{0,15}))?)?|tree:[0-9a-f]{64}\\/(?:(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+(?:\\/(?:[^%/@\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2})+)*)?(?:@[0-9a-f]{64})?|rec:[0-9a-f]{64}(?:#(?:\\/(?:[^%~/#\\u0000-\\u0020\\u007F-\\u00A0\\u00AD\\u0600-\\u0605\\u061C\\u06DD\\u070F\\u0890-\\u0891\\u08E2\\u1680\\u180E\\u2000-\\u200F\\u2028-\\u202F\\u205F-\\u2064\\u2066-\\u206F\\u3000\\uFEFF\\uFFF9-\\uFFFB]|%[0-9A-F]{2}|~[01])*)+)?)$",
-                        "description": "reference a claim rests on: src, tree or rec; a knowledge entry is cited by its tree address"
-                      },
-                      "quotation": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      }
-                    },
-                    "required": [
-                      "reference",
-                      "quotation"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "object",
-                    "properties": {
-                      "entry": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      },
-                      "quotation": {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{64}$"
-                      }
-                    },
-                    "required": [
-                      "entry",
-                      "quotation"
-                    ],
-                    "additionalProperties": false
-                  }
-                ]
-              }
-            }
-          },
-          "required": [
-            "item_id",
-            "parents",
-            "directory_id",
-            "content",
-            "grounds"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schema",
-        "kind",
-        "body"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "personal-sync-object@1"
-        },
-        "kind": {
-          "type": "string",
-          "const": "directory_revision"
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "item_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "parents": {
-              "maxItems": 500,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "parent_directory": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "format": "uuid",
-                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-                },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "name": {
-              "type": "string",
-              "maxLength": 300
-            }
-          },
-          "required": [
-            "item_id",
-            "parents",
-            "parent_directory",
-            "name"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "required": [
-        "schema",
-        "kind",
-        "body"
-      ],
-      "additionalProperties": false
-    },
-    {
-      "type": "object",
-      "properties": {
-        "schema": {
-          "type": "string",
-          "const": "personal-sync-object@1"
-        },
-        "kind": {
-          "type": "string",
-          "const": "memory_revision"
-        },
-        "body": {
-          "type": "object",
-          "properties": {
-            "item_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "parents": {
-              "maxItems": 500,
-              "type": "array",
-              "items": {
-                "type": "string",
-                "pattern": "^[0-9a-f]{64}$"
-              }
-            },
-            "directory_id": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
-            },
-            "title": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 300
-            },
-            "markdown": {
-              "type": "string"
-            },
-            "state": {
-              "type": "string",
-              "enum": [
-                "enabled",
-                "disabled"
-              ]
-            }
-          },
-          "required": [
-            "item_id",
-            "parents",
-            "directory_id",
-            "title",
-            "markdown",
-            "state"
           ],
           "additionalProperties": false
         }
@@ -441,7 +52,6 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "parents": {
-              "maxItems": 500,
               "type": "array",
               "items": {
                 "type": "string",
@@ -457,7 +67,7 @@
                 },
                 "id": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]{1,40}$"
+                  "pattern": "^[a-z][a-z0-9-]+$"
                 },
                 "version": {
                   "type": "string",
@@ -479,14 +89,13 @@
                   "minLength": 1
                 },
                 "dependencies": {
-                  "maxItems": 64,
                   "type": "array",
                   "items": {
                     "type": "object",
                     "properties": {
                       "pack": {
                         "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{1,40}$"
+                        "pattern": "^[a-z][a-z0-9-]+$"
                       },
                       "space": {
                         "type": "string",
@@ -511,33 +120,37 @@
                       "description": "minimum Circle client version required (MAJOR.MINOR.PATCH); omit when unconstrained",
                       "type": "string",
                       "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
+                    },
+                    "hub": {
+                      "description": "minimum Hub version the pack needs (MAJOR.MINOR.PATCH); an older Hub refuses to publish it",
+                      "type": "string",
+                      "pattern": "^(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)$"
                     }
                   },
                   "additionalProperties": false
                 },
                 "embeds": {
-                  "description": "skill modules this pack carries as generated files; publication compares them with the named skill version (T01 R[6])",
-                  "maxItems": 64,
+                  "description": "skill modules this pack carries as generated files; publication compares them with the version of the named skill that is published now (T01 R[6])",
                   "type": "array",
                   "items": {
                     "type": "object",
                     "properties": {
                       "pack": {
                         "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{1,40}$"
-                      },
-                      "version": {
-                        "type": "string",
-                        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+                        "pattern": "^[a-z][a-z0-9-]+$"
                       },
                       "module": {
                         "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{0,62}$"
+                        "pattern": "^[a-z][a-z0-9-]*$"
+                      },
+                      "version": {
+                        "description": "in manifests that earlier releases published; a new publication that carries it is refused",
+                        "type": "string",
+                        "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
                       }
                     },
                     "required": [
                       "pack",
-                      "version",
                       "module"
                     ],
                     "additionalProperties": false
@@ -621,10 +234,6 @@
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "source_revision",
-                      "entry_revision",
-                      "directory_revision",
-                      "memory_revision",
                       "pack_manifest"
                     ]
                   },
@@ -634,7 +243,6 @@
                     "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                   },
                   "heads": {
-                    "maxItems": 500,
                     "type": "array",
                     "items": {
                       "type": "string",
@@ -679,7 +287,6 @@
           "type": "object",
           "properties": {
             "parents": {
-              "maxItems": 500,
               "type": "array",
               "items": {
                 "type": "string",
@@ -687,7 +294,6 @@
               }
             },
             "pages": {
-              "maxItems": 500,
               "type": "array",
               "items": {
                 "type": "string",
@@ -729,7 +335,6 @@
               "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
             },
             "parents": {
-              "maxItems": 500,
               "type": "array",
               "items": {
                 "type": "string",
@@ -739,10 +344,6 @@
             "target_kind": {
               "type": "string",
               "enum": [
-                "source_revision",
-                "entry_revision",
-                "directory_revision",
-                "memory_revision",
                 "pack_manifest"
               ]
             }

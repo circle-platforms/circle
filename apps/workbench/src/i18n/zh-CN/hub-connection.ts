@@ -10,7 +10,7 @@ export const hubConnection: Record<string, string> = {
   'remote bot disconnected': '机器人连接中断',
   'new bot conversation': '新建机器人对话',
   'message your bot': '给机器人发消息',
-  'Hub plugin': 'Hub 插件',
+  'Hub plugin': 'Hub 连接',
   'Connect a Circle Hub by its IP address and sign in with your Hub account.':
     '填写 IP 地址连接 Circle Hub，用 Hub 账号登录。',
   'Hub connection': 'Hub 连接',
@@ -34,7 +34,7 @@ export const hubConnection: Record<string, string> = {
   'a Hub address starts with https:// or http://':
     'Hub 地址以 https:// 或 http:// 开头',
   'type your user name and password on the Hub’s page, not in its address':
-    '用户名和密码在 Hub 的网页上填写，不写进地址',
+    '用户名和密码在 Hub 的网页上填写，不写入地址',
   'a Hub address has no query or fragment': 'Hub 地址不带查询参数或片段',
   'type the Hub address without a path': 'Hub 地址不带路径',
   'Enter both Hub user name and password, or leave both empty to sign in in the browser.':
@@ -57,28 +57,23 @@ export const hubConnection: Record<string, string> = {
   'Your Hub administrator has disabled my bot access.':
     'Hub 管理员已停用机器人功能。',
   'Ask your Hub administrator to enable it on the Hub "Bot 管理" page, then retry.':
-    '请联系 Hub 管理员在 Hub「Bot 管理」页面启用后再重试。',
+    '请联系 Hub 管理员在 Hub“Bot 管理”页面启用后再重试。',
   'bot access not granted': '未授予机器人访问权限',
-  'Check “Allow this client to use my bot” on the Hub confirmation page.':
-    '请在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
-  'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.':
-    '重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
-  'Or configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.':
-    '也可以在 {path} 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
-  'direct member token required': '需要使用直接成员令牌',
+  'Hub refused this sign-in for my bot.': 'Hub 拒绝了这次登录访问我的机器人。',
+  'direct member token required': '需要使用直接用户令牌',
   'Hub refused the OAuth sign-in token for my bot API.':
     'Hub 拒绝了 OAuth 登录令牌对机器人接口的访问。',
   'Configure a direct member Bearer token in the Hub MCP settings, then retry.':
-    '请在 Hub 的 MCP 设置中配置直接成员 Bearer 令牌后再重试。',
+    '请在 Hub 的 MCP 设置中配置直接用户 Bearer 令牌后再重试。',
   '<app data folder>/runtime-home/settings.json':
     '<应用数据文件夹>/runtime-home/settings.json',
   'Add a direct member Bearer Authorization header (format: Bearer <token>) for Hub in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.':
-    '请先在 {path} 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
+    '请先在 {path} 的 Hub 配置 headers.Authorization 中填入直接用户 Bearer 令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
   'console credential not allowed': '不能使用控制台凭据',
   'Hub rejected the console session credential for my bot API.':
     'Hub 拒绝了控制台会话凭据对机器人接口的访问。',
   'Configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in {path}, then retry. Disconnecting removes manual headers; add them again after reconnecting.':
-    '请先在 {path} 的 Hub 配置 headers.Authorization 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
+    '请先在 {path} 的 Hub 配置 headers.Authorization 中填入直接用户 Bearer 令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。',
   'request origin or host rejected': '请求 Host 或 Origin 被拒绝',
   'Hub rejected the request Host or Origin header for my bot API.':
     'Hub 拒绝了当前请求的 Host 或 Origin 请求头。',
@@ -88,7 +83,7 @@ export const hubConnection: Record<string, string> = {
   'Hub rejected the credential because it expired or was revoked.':
     'Hub 拒绝了当前凭据，可能已过期或被撤销。',
   'Update the direct member Bearer token (format: Bearer <token>) for Hub in {path}, then retry.':
-    '请更新 {path} 中 Hub 的直接成员 Bearer 令牌（格式：Bearer <令牌>），然后再重试。',
+    '请更新 {path} 中 Hub 的直接用户 Bearer 令牌（格式：Bearer <令牌>），然后再重试。',
   'Sign in to Hub again in Settings -> Extensions, then retry.':
     '请在 设置 -> 扩展 中重新登录 Hub 后再重试。',
   'Hub authorization secret missing': '缺少 Hub 授权密钥',
@@ -105,7 +100,7 @@ export const hubConnection: Record<string, string> = {
   'Hub connection is missing a valid local sign-in credential.':
     '当前 Hub 连接缺少有效的本地登录凭据。',
   'Sign in to Hub in Settings -> Extensions or add a direct member Bearer token (format: Bearer <token>) in {path}, then retry.':
-    '请在 设置 -> 扩展 中登录 Hub，或在 {path} 中填入直接成员 Bearer 令牌（格式：Bearer <令牌>）后再重试。',
+    '请在 设置 -> 扩展 中登录 Hub，或在 {path} 中填入直接用户 Bearer 令牌（格式：Bearer <令牌>）后再重试。',
   'HTTPS required for remote bot': '远程机器人需要 HTTPS 连接',
   'Remote bot connections require an https:// address or a loopback http:// address.':
     '远程机器人连接需要使用 https:// 地址或本机回环 http:// 地址。',
@@ -125,7 +120,7 @@ export const hubConnection: Record<string, string> = {
     'Circle 将在短时间退避后自动重试，也可以立即手动重试。',
   'bot attachment quota exceeded': '机器人附件配额已满',
   'Your member bot attachment storage has reached its limit.':
-    '当前成员的机器人附件存储已达到上限。',
+    '当前用户的机器人附件存储已达到上限。',
   'Wait for older attachments to expire, or send without attachments.':
     '请等待旧附件过期清理后再上传，或先发送不带附件的消息。',
   'remote bot resource not found': '未找到机器人目标资源',
@@ -142,9 +137,9 @@ export const hubConnection: Record<string, string> = {
     '请求参数或内容长度不符合要求，已被 Hub 拒绝。',
   'Check the message or attachment limits and retry.':
     '请检查消息内容或附件限制后再重试。',
-  'attachment integrity check failed': '附件完整性校验失败',
+  'attachment integrity check failed': '附件完整性检查失败',
   'Hub rejected the message because the attachment check failed.':
-    '附件校验未通过，Hub 拒绝了该消息。',
+    '附件检查未通过，Hub 拒绝了该消息。',
   'Remove and attach the file again, then retry.':
     '请移除并重新附加该文件后再试。',
   'remote bot request failed': '机器人请求失败',
@@ -159,7 +154,7 @@ export const hubConnection: Record<string, string> = {
     '远程机器人连接需要使用 HTTPS 或本机回环 HTTP 地址',
   'file upload was not verified': '文件上传未通过验证',
   'file unavailable': '文件不可用',
-  'file digest mismatch': '文件校验不一致',
+  'file digest mismatch': '文件验证不一致',
   'file size mismatch': '文件大小不一致',
   'remote bot unavailable': '远程机器人暂不可用',
   'remote bot connection changed': '机器人连接配置已变更，请重试',
@@ -175,7 +170,7 @@ export const hubConnection: Record<string, string> = {
   'unknown remote bot operation': '未知的机器人操作',
   'runtime not enabled': '运行时未启用',
   'oauth client token rejected':
-    '重新登录并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」，或在 settings.json 的 Hub 配置 headers.Authorization 中填入成员直接访问令牌后再重试',
+    '重新登录，或在 settings.json 的 Hub 配置 headers.Authorization 中填入直接用户 Bearer 令牌后再重试',
   'remote bot request timed out': '机器人请求接收超时',
   'untrusted IPC sender': '不受信任的窗口请求，请刷新或重新打开窗口后再试',
   'MCP sign-in is required':
@@ -207,7 +202,7 @@ export const hubConnection: Record<string, string> = {
   'host restarted; previous request outcome unknown':
     '宿主服务已重启，上一请求结果未知，机器人会接着处理',
   'bot model is not enabled':
-    '机器人模型未启用，请联系 Hub 管理员在「Bot 管理」页面启用',
+    '机器人模型未启用，请联系 Hub 管理员在“Bot 管理”页面启用',
   'model quota or balance exhausted; please contact your Hub administrator':
     '机器人模型额度已用完，请联系 Hub 管理员充值或更新模型连接',
   'model did not provide a valid question': '模型未提供有效的提问内容',
@@ -268,8 +263,8 @@ export const hubConnection: Record<string, string> = {
   'hide conversations': '收起全部对话',
   conversations: '全部对话',
   'Open your personal Hub bot': '打开个人 Hub 机器人',
-  'search by keyword or mind map': '按关键词或脑图搜索',
-  'mind map name': '脑图文件名',
+  'search by keyword or file name': '按关键词或文件名搜索',
+  'file name': '文件名',
   search: '搜索',
   clear: '清除',
   'no matching bot conversations': '没有匹配的机器人会话',

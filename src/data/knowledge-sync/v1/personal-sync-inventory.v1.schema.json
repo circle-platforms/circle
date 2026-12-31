@@ -20,10 +20,6 @@
             "type": "string",
             "enum": [
               "bytes",
-              "source_revision",
-              "entry_revision",
-              "directory_revision",
-              "memory_revision",
               "pack_manifest",
               "inventory_page",
               "snapshot",
@@ -33,7 +29,7 @@
           "bytes": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 8388608
+            "maximum": 9007199254740991
           }
         },
         "required": [
@@ -45,14 +41,9 @@
       }
     },
     "next": {
-      "anyOf": [
-        {
-          "type": "string",
-          "maxLength": 4000
-        },
-        {
-          "type": "null"
-        }
+      "type": [
+        "string",
+        "null"
       ]
     }
   },

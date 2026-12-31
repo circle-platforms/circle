@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { tlsAwareFetch } from '../tls_trust.js';
 import { computeObjectDigest } from './canonical.js';
 import { KnowledgeService } from './service.js';
 import {
@@ -172,7 +171,7 @@ export function normalizeKnowledgeSpace(
 }
 
 function validatePath(path: string): string {
-  if (!path.startsWith('/') || path.includes('\0') || path.length > 4000)
+  if (!path.startsWith('/') || path.includes('\0'))
     throw new TypeError(`invalid knowledge path: ${path}`);
   return path;
 }
@@ -183,7 +182,6 @@ function cloneReference(ref: RagSourceReference): RagSourceReference {
   if (
     typeof ref.pointer !== 'string' ||
     !ref.pointer.length ||
-    ref.pointer.length > 4000 ||
     !wellFormedText(ref.pointer)
   ) {
     throw new TypeError('invalid verbatim reference pointer');
@@ -441,8 +439,8 @@ export class LocalDeterministicEmbeddingProvider implements EmbeddingProvider {
   readonly dimensions: number;
 
   constructor(dimensions = 128, model = 'circle-local-hash-v1') {
-    if (!Number.isInteger(dimensions) || dimensions < 16 || dimensions > 4096)
-      throw new RangeError('dimensions must be between 16 and 4096');
+    if (!Number.isInteger(dimensions) || dimensions < 16)
+      throw new RangeError('dimensions must be at least 16');
     this.dimensions = dimensions;
     this.model = model;
   }
@@ -477,116 +475,6 @@ export class LocalDeterministicEmbeddingProvider implements EmbeddingProvider {
       }
     }
     return l2Normalize(vec);
-  }
-}
-
-export interface OpenAICompatibleEmbeddingOptions {
-  endpoint: string;
-  model: string;
-  apiKey?: string;
-  dimensions?: number;
-  home?: string;
-  timeoutMs?: number;
-  fetcher?: typeof fetch;
-}
-
-/**
- * Client-side OpenAI-compatible `/embeddings` provider. Credentials stay on the Circle client
- * or bot host; Hub never invokes embedding models.
- */
-export class OpenAICompatibleEmbeddingProvider implements EmbeddingProvider {
-  readonly model: string;
-  readonly dimensions: number;
-  private readonly endpointUrl: string;
-  private readonly apiKey?: string;
-  private readonly timeoutMs: number;
-  private readonly fetcher: typeof fetch;
-  private resolvedDimensions: number;
-
-  constructor(options: OpenAICompatibleEmbeddingOptions) {
-    const trimmed = options.endpoint.trim().replace(/\/+$/, '');
-    if (!trimmed) throw new TypeError('embedding endpoint is required');
-    this.endpointUrl = trimmed.endsWith('/embeddings')
-      ? trimmed
-      : `${trimmed}/embeddings`;
-    this.model = options.model.trim();
-    if (!this.model) throw new TypeError('embedding model is required');
-    this.apiKey = options.apiKey;
-    this.resolvedDimensions = options.dimensions ?? 0;
-    this.dimensions = this.resolvedDimensions;
-    this.timeoutMs = options.timeoutMs ?? 30_000;
-    this.fetcher = options.fetcher ?? tlsAwareFetch({ home: options.home });
-  }
-
-  async embed(
-    texts: readonly string[],
-    signal?: AbortSignal,
-  ): Promise<Float32Array[]> {
-    if (!texts.length) return [];
-    const controller = new AbortController();
-    const onAbort = () => controller.abort(signal?.reason);
-    signal?.addEventListener('abort', onAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-    try {
-      const headers: Record<string, string> = {
-        'content-type': 'application/json',
-      };
-      if (this.apiKey) headers.authorization = `Bearer ${this.apiKey}`;
-      const body: Record<string, unknown> = {
-        model: this.model,
-        input: [...texts],
-      };
-      if (this.resolvedDimensions > 0)
-        body.dimensions = this.resolvedDimensions;
-
-      const response = await this.fetcher(this.endpointUrl, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const raw = await response.text().catch(() => '');
-        const safeSnippet = raw.slice(0, 200).replace(/\s+/g, ' ').trim();
-        // Never retry auth/quota failures cleanly and never echo Bearer keys.
-        throw Error(
-          `embedding request failed (${response.status})${safeSnippet ? `: ${safeSnippet}` : ''}`,
-        );
-      }
-      const json = (await response.json()) as {
-        data?: { index?: number; embedding?: unknown }[];
-      };
-      if (!Array.isArray(json.data) || json.data.length !== texts.length) {
-        throw Error(
-          `embedding response length mismatch: expected ${texts.length}, got ${Array.isArray(json.data) ? json.data.length : 0}`,
-        );
-      }
-      const ordered = [...json.data].sort(
-        (a, b) => (a.index ?? 0) - (b.index ?? 0),
-      );
-      return ordered.map((item, expectedIndex) => {
-        if (item.index !== undefined && item.index !== expectedIndex) {
-          throw Error(
-            `embedding response index mismatch: expected ${expectedIndex}, got ${item.index}`,
-          );
-        }
-        if (!Array.isArray(item.embedding) || !item.embedding.length) {
-          throw Error('embedding response missing numeric vector');
-        }
-        const rawVec = item.embedding as number[];
-        if (this.resolvedDimensions === 0) {
-          this.resolvedDimensions = rawVec.length;
-        } else if (rawVec.length !== this.resolvedDimensions) {
-          throw new RangeError(
-            `embedding dimension mismatch: expected ${this.resolvedDimensions}, got ${rawVec.length}`,
-          );
-        }
-        return l2Normalize(rawVec);
-      });
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
-    }
   }
 }
 
@@ -760,14 +648,11 @@ export class KnowledgeRagIndex {
     signal?: AbortSignal,
   ): Promise<{ totalMatchedChunks: number; hits: RagSearchHit[] }> {
     signal?.throwIfAborted();
-    if (
-      !wellFormedText(options.query) ||
-      Buffer.byteLength(options.query) > 4096
-    )
-      throw new RangeError('knowledge query limit');
+    if (!wellFormedText(options.query))
+      throw new RangeError('knowledge query invalid');
     const path = validatePath(options.path ?? '/');
     const limit = options.limit ?? 10;
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+    if (!Number.isInteger(limit) || limit < 1)
       throw new RangeError('knowledge page limit');
 
     const lexicalWeight = options.lexicalWeight ?? 0.45;
@@ -961,7 +846,7 @@ export class KnowledgeRagIndex {
               ? { ownerId: options.ownerId }
               : {}),
             path,
-            title: object.body.content.statement.slice(0, 120),
+            title: object.body.content.statement,
             text: textParts.join('\n\n'),
             kind: object.body.content.kind,
             status,
@@ -1093,13 +978,4 @@ export class KnowledgeRagIndex {
       list.push({ chunk: { ...entry.chunk }, vector, counts, length });
     }
   }
-}
-
-export function extractIndexedSyncObjectText(
-  object: SyncObject,
-): string | null {
-  if (object.kind === 'entry_revision') return object.body.content.statement;
-  if (object.kind === 'memory_revision')
-    return `${object.body.title}\n\n${object.body.markdown}`;
-  return null;
 }

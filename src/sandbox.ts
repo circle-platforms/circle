@@ -1,6 +1,16 @@
-import { randomBytes } from 'node:crypto';
+import { constants as bufferConstants } from 'node:buffer';
+import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { isAbsolute, posix, relative, resolve, sep, win32 } from 'node:path';
+import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs';
+import {
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from 'node:path';
 import {
   AUTO_MEMORY_FOLDER,
   canonicalPath,
@@ -79,15 +89,25 @@ export function newTraceId(): string {
 export function formatTraceparent(traceId = newTraceId()): string {
   return `00-${traceId}-${nonZeroHex(8)}-01`;
 }
-/** Who a call runs for: the conversation's session, in a subagent its own session (#551), and any workflow trace. */
+/** Printable ASCII attribution id accepted by Hub trace headers (1..200 chars). */
+const ATTRIBUTION_ID = /^[\x21-\x7e]{1,200}$/;
+export function validAttributionId(value?: string): string | undefined {
+  return typeof value === 'string' && ATTRIBUTION_ID.test(value)
+    ? value
+    : undefined;
+}
+/** Who a call runs for: the conversation's session, in a subagent its own session (#551), and any workflow trace/step. */
 export interface CallIdentity {
   sessionId: string;
   agentId?: string;
   traceId?: string;
+  workflowExecutionId?: string;
+  stepId?: string;
 }
 /**
- * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, `CIRCLE_AGENT_ID` in a subagent, and
- * `TRACEPARENT` during a traced workflow run. An unset session/agent value removes any inherited one.
+ * What a process started for a call is told of it: `CIRCLE_SESSION_ID`, `CIRCLE_AGENT_ID` in a subagent,
+ * `CIRCLE_WORKFLOW_EXECUTION_ID` / `CIRCLE_STEP_ID` during a workflow step, and `TRACEPARENT` during a traced
+ * workflow run. Unset values remove any inherited ones.
  */
 export function identityEnvironment(
   identity?: CallIdentity,
@@ -95,6 +115,10 @@ export function identityEnvironment(
   return {
     CIRCLE_SESSION_ID: identity?.sessionId,
     CIRCLE_AGENT_ID: identity?.agentId,
+    CIRCLE_WORKFLOW_EXECUTION_ID: validAttributionId(
+      identity?.workflowExecutionId,
+    ),
+    CIRCLE_STEP_ID: validAttributionId(identity?.stepId),
     ...(identity?.traceId
       ? { TRACEPARENT: formatTraceparent(identity.traceId) }
       : {}),
@@ -109,8 +133,6 @@ export function shellEnvironment(
     ),
   );
 }
-// The most output bytes kept from a command; the text keeps its last 2 000 000 characters.
-const OUTPUT_BYTES = 8_000_000;
 function resolvedTarget(path: string): string {
   return canonicalPath(path);
 }
@@ -549,9 +571,8 @@ export class Sandbox {
           : spawn(command, { ...own, shell: true });
       givePrivately(child, hidden?.input);
       // Bytes, decoded once at the end, so no character is split between two reads.
-      let chunks: Buffer[] = [];
-      let size = 0;
-      let cut = false;
+      const chunks: Buffer[] = [];
+      let totalBytes = 0;
       let stopping = false;
       let timedOut = false;
       let timer: NodeJS.Timeout | undefined;
@@ -559,12 +580,7 @@ export class Sandbox {
       let windowsKill: Promise<void> | undefined;
       const collect = (chunk: Buffer): void => {
         chunks.push(chunk);
-        size += chunk.length;
-        if (size > 2 * OUTPUT_BYTES) {
-          chunks = [Buffer.concat(chunks).subarray(-OUTPUT_BYTES)];
-          size = OUTPUT_BYTES;
-          cut = true;
-        }
+        totalBytes += chunk.length;
       };
       child.stdout!.on('data', collect);
       child.stderr!.on('data', collect);
@@ -601,21 +617,71 @@ export class Sandbox {
         reject(error);
       });
       child.once('close', async (code) => {
-        if (stopping) kill(true);
-        await windowsKill;
-        cleanup();
-        let output = decodeOutput(Buffer.concat(chunks), { cutStart: cut });
-        if (output.length > 2_000_000) output = output.slice(-2_000_000);
-        resolveResult({
-          output: signal.aborted
-            ? output +
-              '\nStopped: the user pressed esc, so the command was ended before it finished.'
-            : timedOut
-              ? output + '\nCommand timed out.'
-              : output,
-          exit_code: code ?? 130,
-          timed_out: timedOut,
-        });
+        try {
+          if (stopping) kill(true);
+          await windowsKill;
+          cleanup();
+          const writeAllSync = (fd: number, buf: Buffer): void => {
+            let offset = 0;
+            while (offset < buf.length) {
+              const written = writeSync(fd, buf, offset, buf.length - offset);
+              if (written <= 0)
+                throw new Error('short write while spilling command output');
+              offset += written;
+            }
+          };
+          const spillToDisk = (): string => {
+            const folder = join(this.offloadRoot!, 'large_tool_results');
+            mkdirSync(folder, { recursive: true, mode: 0o700 });
+            const hash = createHash('sha256')
+              .update(randomBytes(16))
+              .digest('hex')
+              .slice(0, 24);
+            const name = `${hash}.txt`;
+            const target = join(folder, name);
+            const fd = openSync(target, 'w', 0o600);
+            try {
+              for (const chunk of chunks) writeAllSync(fd, chunk);
+            } finally {
+              closeSync(fd);
+            }
+            return `[command output (${totalBytes} bytes) exceeded the V8 string/buffer limit; full raw output saved to /large_tool_results/${name}. Use read_file with offset/limit or grep to inspect it.]`;
+          };
+          let output: string;
+          if (totalBytes > bufferConstants.MAX_STRING_LENGTH) {
+            // V8 imposes an external maximum string length (~512 MiB ASCII).
+            // Spill raw chunks directly without doubling memory via Buffer.concat.
+            if (!this.offloadRoot)
+              throw new RangeError(
+                `command output (${totalBytes} bytes) exceeds V8 MAX_STRING_LENGTH (${bufferConstants.MAX_STRING_LENGTH})`,
+              );
+            output = spillToDisk();
+          } else {
+            try {
+              output = decodeOutput(Buffer.concat(chunks), { cutStart: false });
+            } catch (decodeError) {
+              const isV8Limit =
+                decodeError instanceof RangeError ||
+                (decodeError as NodeJS.ErrnoException)?.code ===
+                  'ERR_STRING_TOO_LONG';
+              if (!isV8Limit || !this.offloadRoot) throw decodeError;
+              output = spillToDisk();
+            }
+          }
+          resolveResult({
+            output: signal.aborted
+              ? output +
+                '\nStopped: the user pressed esc, so the command was ended before it finished.'
+              : timedOut
+                ? output + '\nCommand timed out.'
+                : output,
+            exit_code: code ?? 130,
+            timed_out: timedOut,
+          });
+        } catch (error) {
+          cleanup();
+          reject(error);
+        }
       });
     });
   }

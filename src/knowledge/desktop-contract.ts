@@ -70,6 +70,54 @@ export interface KnowledgeSyncView {
   /** `fallback`: the server has no discovery document and fixed v1 paths are used. */
   discovery?: 'document' | 'fallback' | null;
   syncing?: boolean;
+  /** Sync item kinds declared by the server; omitted on plain legacy v1 servers or before discovery. */
+  syncedKinds?: readonly string[];
+  /** MCP capabilities declared by the server in discovery; omitted before discovery. */
+  mcpCapabilities?: readonly string[];
+}
+
+export const KNOWLEDGE_ITEM_KINDS = Object.freeze([
+  'directory_revision',
+  'entry_revision',
+  'source_revision',
+] as const);
+
+export function syncsKind(
+  status: Pick<KnowledgeSyncView, 'syncedKinds'> | undefined,
+  kind: string,
+): boolean {
+  return status?.syncedKinds === undefined || status.syncedKinds.includes(kind);
+}
+
+export function syncsKnowledge(
+  status: Pick<KnowledgeSyncView, 'syncedKinds'> | undefined,
+): boolean {
+  return KNOWLEDGE_ITEM_KINDS.some((kind) => syncsKind(status, kind));
+}
+
+export function syncsMemory(
+  status: Pick<KnowledgeSyncView, 'syncedKinds'> | undefined,
+): boolean {
+  return syncsKind(status, 'memory_revision');
+}
+
+export function syncsPacks(
+  status: Pick<KnowledgeSyncView, 'syncedKinds'> | undefined,
+): boolean {
+  return syncsKind(status, 'pack_manifest');
+}
+
+export function syncsAny(
+  status: Pick<KnowledgeSyncView, 'syncedKinds'> | undefined,
+): boolean {
+  return status?.syncedKinds === undefined || status.syncedKinds.length > 0;
+}
+
+export function hasMcpCapability(
+  status: Pick<KnowledgeSyncView, 'mcpCapabilities'> | undefined,
+  capability: string,
+): boolean {
+  return status?.mcpCapabilities?.includes(capability) ?? false;
 }
 export interface KnowledgeList {
   rows: KnowledgeRow[];
@@ -181,26 +229,15 @@ export function validateKnowledgeRequest(
       !nativeSelection)
   )
     throw Error('invalid knowledge operation');
-  if (JSON.stringify(value).length > 1500000)
-    throw Error('knowledge request too large');
   for (const [key, part] of Object.entries(p)) {
     if (key === 'op') continue;
     if (!fields[op].includes(key)) throw Error('invalid knowledge field');
     if (['confirmed', 'enabled'].includes(key)) {
       if (typeof part !== 'boolean') throw Error('invalid knowledge flag');
     } else if (key === 'offset') {
-      if (!Number.isSafeInteger(part) || part < 0 || part > 100000)
+      if (!Number.isSafeInteger(part) || part < 0)
         throw Error('invalid knowledge offset');
-    } else if (
-      typeof part !== 'string' ||
-      part.length >
-        (key === 'text'
-          ? 300000
-          : ['directory', 'path'].includes(key)
-            ? 8000
-            : 4000) ||
-      !wellFormedText(part)
-    )
+    } else if (typeof part !== 'string' || !wellFormedText(part))
       throw Error('invalid knowledge text');
   }
   if (p.sort !== undefined && !['title', 'kind', 'status'].includes(p.sort))
@@ -219,7 +256,5 @@ export function validateKnowledgeRequest(
     throw Error('invalid knowledge scope');
   if (p.mode !== undefined && !['hub', 'local'].includes(p.mode))
     throw Error('invalid sync mode');
-  if (p.query !== undefined && p.query.length > 200)
-    throw Error('knowledge search too long');
   return p;
 }

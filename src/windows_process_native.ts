@@ -47,12 +47,11 @@ export function enumerateWindowsProcesses(
   let issueCount = 0;
   const note = (error: unknown) => {
     issueCount++;
-    if (issues.length < 32)
-      issues.push(
-        error instanceof WindowsProcessApiError
-          ? { stage: error.stage, code: error.code }
-          : { stage: 'unknown' },
-      );
+    issues.push(
+      error instanceof WindowsProcessApiError
+        ? { stage: error.stage, code: error.code }
+        : { stage: 'unknown' },
+    );
   };
   const close = (handle: bigint) => {
     emit('DISPOSE');
@@ -250,7 +249,7 @@ async function runWorker() {
   const mark = (stage: string) => {
     const count = (counts.get(stage) ?? 0) + 1;
     counts.set(stage, count);
-    if (count <= 32) writeSync(2, `CIRCLE_QUERY_${nonce} ${stage}\n`);
+    writeSync(2, `CIRCLE_QUERY_${nonce} ${stage}\n`);
   };
   mark('DECODE');
   const names: unknown = JSON.parse(

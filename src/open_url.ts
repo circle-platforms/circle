@@ -5,7 +5,7 @@ import { execFile } from 'node:child_process';
 
 export class OpenUrlError extends Error {}
 export function checkedUrl(raw: unknown): string {
-  if (typeof raw !== 'string' || !raw || raw.length > 4096)
+  if (typeof raw !== 'string' || !raw)
     throw new OpenUrlError('a link must be a web address');
   let url: URL;
   try {

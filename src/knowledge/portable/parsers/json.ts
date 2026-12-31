@@ -155,21 +155,6 @@ function parse(
         ? null
         : fragment(canonical, value);
     },
-    listSelectors(prefix = '', options = {}) {
-      const limit = options.limit ?? Number.POSITIVE_INFINITY;
-      const out: string[] = [];
-      if (limit <= 0) return out;
-      // Below a selector that neither starts with the prefix nor leads to it, nothing can match.
-      const relevant = (selector: string): boolean =>
-        prefix === '' ||
-        selector.startsWith(prefix) ||
-        prefix.startsWith(selector);
-      walk((_value, selector) => {
-        if (prefix === '' || selector.startsWith(prefix)) out.push(selector);
-        return out.length < limit;
-      }, relevant);
-      return out;
-    },
     summary() {
       return {
         parser: KEY,

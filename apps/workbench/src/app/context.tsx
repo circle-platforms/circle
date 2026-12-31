@@ -15,6 +15,7 @@ import type {
   WorkbenchSnapshot,
 } from '../model/types';
 import { t, useLocale } from '../i18n';
+import { formatDesktopError } from '../model/desktop-error-text';
 import { SessionActionError } from '../model/action-error';
 import {
   runtimeStoppedNotice,
@@ -124,7 +125,7 @@ export function RuntimeProvider({
           error instanceof SessionActionError ? error.sessionId : sessionId;
         if (runtime.getSnapshot().activeSessionId === source)
           showNotice(
-            error instanceof Error ? error.message : t('action failed'),
+            formatDesktopError(error, t('action failed')).inline,
             error instanceof SessionActionError ? 'session-error' : 'action',
           );
       };

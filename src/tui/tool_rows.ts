@@ -194,7 +194,7 @@ export function resultContent(raw: string, singleLine = false): string[] {
     'status',
     'verdict',
     'ok',
-    'autoid',
+    'item_id',
     'error',
     'message',
     'result',
@@ -471,6 +471,16 @@ export function extensionRows(
   return rows;
 }
 
+// Only the level field of an indexed status line controls its ink.
+export function messageColour(line: string) {
+  const p = palette();
+  if (line.startsWith('ERROR ')) return p.red;
+  if (line.startsWith('WARNING ')) return p.yellow;
+  return p.dim;
+}
+
+const JOB_NOTICE = /^j\d+ (done|failed|stopped)(?:\s|$)/;
+
 // A finished job's notice, where it wakes the model: ` ◆ j3 done · npm test · 12s`, one row
 // per job. The glyph is green when it is done, red when it failed and dim when it was
 // stopped; the words are dim.
@@ -481,29 +491,58 @@ export function noticeRows(display: string, width: number): string[] {
     .filter((line) => line.trim())
     .map((line) => {
       const words = line.replace(/^◆\s*/, '');
-      const status = words.match(/^\S+ (\S+)/)?.[1];
+      const status = JOB_NOTICE.exec(words)?.[1];
+      const ink = messageColour(words);
       const colour =
-        status === 'done' ? p.green : status === 'failed' ? p.red : p.dim;
-      return ` ${colour}◆${p.reset} ${p.dim}${truncate(words, Math.max(1, width - 3))}${p.reset}`;
+        status === 'done' ? p.green : status === 'failed' ? p.red : ink;
+      return ` ${colour}◆${p.reset} ${ink}${truncate(words, Math.max(1, width - 3))}${p.reset}`;
     });
 }
 
-// A leading `**Title**` paragraph of the reasoning is its title; the rest is the body.
-export function reasoningSummary(text: string): {
-  title?: string;
-  body: string;
-} {
-  const content = text.trim();
-  const match = content.match(/^\*\*([^*\n]+)\*\*(?:\r?\n\r?\n|$)/);
-  if (!match) return { body: content };
-  const title = match[1]!
+const REASONING_HEADING = /^\s*(?:#{1,6}\s+)?\*\*(.+?)\*\*\s*:?\s*$/;
+
+/** Remove HTML comments from reasoning summaries, matching the desktop model. */
+export function stripHtmlComments(text: string): string {
+  return text.replace(/<!--[\s\S]*?-->/g, '');
+}
+
+function cleanReasoningTitle(raw: string): string | undefined {
+  const title = raw
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
     .replace(/[\x00-\x1f\x7f]/g, '')
     .split(/\s+/)
     .filter(Boolean)
     .join(' ');
   if (!title || /^\d+$/.test(title) || /^[0-9a-f]{7,64}$/i.test(title))
-    return { body: content };
-  return { title, body: content.slice(match[0].length).trimEnd() };
+    return undefined;
+  return title;
+}
+
+// The newest `**Title**` heading line is the row head, matching the desktop; HTML
+// comments are removed before parsing or rendering.
+export function reasoningSummary(text: string): {
+  title?: string;
+  body: string;
+} {
+  const content = stripHtmlComments(text).trim();
+  if (!content) return { body: '' };
+  const lines = content.split(/\r?\n/);
+  const headings: { index: number; title: string }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i]!.match(REASONING_HEADING);
+    if (!match) continue;
+    const title = cleanReasoningTitle(match[1]!);
+    if (title) headings.push({ index: i, title });
+  }
+  if (!headings.length) return { body: content };
+  const newest = headings.at(-1)!;
+  if (headings.length === 1 && newest.index === 0) {
+    const rest = lines.slice(1).join('\n').trim();
+    return { title: newest.title, body: rest };
+  }
+  return { title: newest.title, body: content };
 }
 
 // `∴ Thinking · title` while it runs, `∴ Thought 6.3s · title` when settled, with `ctrl+t`
@@ -512,7 +551,10 @@ export function reasoningSummary(text: string): {
 // body is `faint`, already held to a contrast floor on that background.
 function visibleThought(text: string): boolean {
   return (
-    text.replace(/[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g, '').length > 0
+    stripHtmlComments(text).replace(
+      /[\s\u200b\u200c\u200d\ufeff\u2060\u00ad]/g,
+      '',
+    ).length > 0
   );
 }
 

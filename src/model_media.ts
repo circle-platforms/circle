@@ -9,21 +9,12 @@ import type { MediaAttachment, Message } from './types.js';
 import { validateAttachments } from './media.js';
 
 export function checkRequestMedia(messages: Message[]): void {
-  let size = 0;
   for (const message of messages) {
     if (!message.attachments) continue;
     if (!['user', 'tool'].includes(message.role))
       throw new Error('attachments require a user or tool message');
     validateAttachments(message.attachments);
-    size += message.attachments.reduce(
-      (sum, item) => sum + item.data.length,
-      0,
-    );
   }
-  if (size > 28 * 1024 * 1024)
-    throw new Error(
-      'media in this request exceeds 28 MiB of encoded data; compact the conversation or use smaller files',
-    );
 }
 // What pictures are called where an endpoint says it takes none
 const PICTURES =

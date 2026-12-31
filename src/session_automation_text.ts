@@ -28,6 +28,8 @@ export type AutomationNotice =
       goal?: GoalReport;
       /** The objective a new one took the place of, or the one that was cleared. */
       was?: string;
+      /** Set when a saved `session_goals` row could not be read. */
+      unreadable?: string;
     }
   | {
       kind: 'loops';
@@ -141,7 +143,10 @@ function goalText(
   notice: Extract<AutomationNotice, { kind: 'goal' }>,
   t: Words,
 ): string {
-  const { event, goal, was } = notice;
+  const { event, goal, was, unreadable } = notice;
+  if (event === 'cleared' && unreadable)
+    return `${t('unreadable goal cleared')} · ${unreadable}`;
+  if (unreadable) return `${t('goal unreadable')} · ${unreadable}`;
   if (event === 'cleared' && was) return `${t('goal cleared')} · ${was}`;
   if (!goal) return t('no goal');
   if (notice.by === 'restart')

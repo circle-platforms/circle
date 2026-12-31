@@ -15,9 +15,6 @@ export interface PopoutWindow {
 
 export const popoutKinds: readonly PopoutKind[] = ['browser', 'terminal'];
 
-/** The longest window title: the renderer shortens a conversation's title to fit. */
-export const MAX_POPOUT_TITLE = 200;
-
 export function validPopoutKind(value: unknown): PopoutKind {
   if (value !== 'browser' && value !== 'terminal')
     throw Error('invalid window kind');
@@ -29,11 +26,7 @@ export function validPopoutSession(value: unknown): string {
   return value;
 }
 export function validPopoutTitle(value: unknown): string {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > MAX_POPOUT_TITLE
-  )
+  if (typeof value !== 'string' || !value.trim())
     throw Error('invalid window title');
   return value.replace(/[\u0000-\u001f]/g, ' ').trim();
 }
@@ -42,8 +35,7 @@ export function validPopoutTitle(value: unknown): string {
  * would (an extension's api.openUrl): http or https, with no user name or password.
  */
 export function validPopoutAddress(value: unknown): string {
-  if (typeof value !== 'string' || !value || value.length > 4096)
-    throw Error('invalid address');
+  if (typeof value !== 'string' || !value) throw Error('invalid address');
   let url: URL;
   try {
     url = new URL(value);

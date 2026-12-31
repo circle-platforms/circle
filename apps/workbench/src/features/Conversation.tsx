@@ -133,6 +133,7 @@ import {
 } from '../model/composer-focus';
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 import { goalGoesOn, runs, stopsTurn } from '../model/stop-key';
+import { goalRef } from '../model/goal';
 interface Props {
   /** The goal and the loops, while the overview is not there to show them. */
   goal?: GoalControls;
@@ -154,7 +155,6 @@ const MEDIA_TYPES = new Set([
   'image/webp',
   'application/pdf',
 ]);
-const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
 /** Scroll a transcript item inside the transcript. scrollIntoView also scrolls
     every ancestor, which walks the composer off the window. */
 export function revealIn(scroller: HTMLElement, target: Element): void {
@@ -326,10 +326,6 @@ export function Conversation({
   // Pictures and PDFs pasted or dropped on the box go with the message, as attached ones do
   const addMedia = async (files: File[]) => {
     for (const file of files) {
-      if (file.size > MAX_MEDIA_BYTES) {
-        notify(t('{name} is over 20 MB', { name: file.name || t('picture') }));
-        continue;
-      }
       const content = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result));
@@ -429,8 +425,38 @@ export function Conversation({
     field.setSelectionRange(field.value.length, field.value.length);
   }, [session.draft, session.id]);
   // The window's key handler is set up once per session: it reads what is current here.
-  const latestView = useRef({ session, onDialog, onPanel, onCommand });
-  latestView.current = { session, onDialog, onPanel, onCommand };
+  const latestView = useRef({ session, onDialog, onPanel, onCommand, goal });
+  latestView.current = { session, onDialog, onPanel, onCommand, goal };
+  const pauseOrInterrupt = (target: typeof session) => {
+    // Desktop abort ignores a waiting goal when no turn is busy, so pause it directly.
+    if (
+      !runs(target) &&
+      target.goal?.status === 'active' &&
+      target.goal.waits
+    ) {
+      const currentGoal = latestView.current.goal;
+      if (currentGoal) {
+        if (!currentGoal.busy) currentGoal.run('pause');
+      } else {
+        perform(async () => {
+          const { notice, automationNotice } = await runtime.command(
+            'goal',
+            'pause',
+            target.id,
+            goalRef(target.goal!),
+          );
+          if (notice) runtime.appendNotice(target.id, notice, automationNotice);
+        });
+      }
+      return;
+    }
+    perform(() =>
+      runtime.change((state) => {
+        currentSession(state).state = 'paused';
+      }),
+    );
+    runtime.request('abort');
+  };
   const matches = useMemo(
     () =>
       !find
@@ -746,14 +772,8 @@ export function Conversation({
               target.queue = [];
             }),
           );
-        else if (mapped === 'interrupt') {
-          perform(() =>
-            runtime.change((state) => {
-              currentSession(state).state = 'paused';
-            }),
-          );
-          runtime.request('abort');
-        } else if (mapped === 'clear') setDraft('');
+        else if (mapped === 'interrupt') pauseOrInterrupt(current);
+        else if (mapped === 'clear') setDraft('');
         else if (mapped === 'newline') setDraft(current.draft + '\n');
         else if (mapped === 'thinking.cycle')
           perform(() =>
@@ -1800,12 +1820,7 @@ export function Conversation({
                     runs(session) ||
                     (!session.draft && goalGoesOn(session))
                   ) {
-                    perform(() =>
-                      runtime.change((state) => {
-                        currentSession(state).state = 'paused';
-                      }),
-                    );
-                    runtime.request('abort');
+                    pauseOrInterrupt(session);
                   } else if (session.draft) setDraft('');
                   else {
                     if (

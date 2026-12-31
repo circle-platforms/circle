@@ -34,7 +34,7 @@ export interface SecretRequest {
   /** The extension that asked: the value goes back to it and is written to no file. */
   extension?: string;
 }
-const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const EXTENSION_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 // Where an entered value goes, as a card says it: `KEY → path` or `→ extension name`.
 export function secretDestination(request: SecretRequest): string {
   return request.extension
@@ -118,7 +118,7 @@ export function createRequest(
     schema: SCHEMA,
     id: randomUUID().replaceAll('-', ''),
     created_at: Date.now() / 1000,
-    question: input.question.trim().slice(0, 200),
+    question: input.question.trim(),
     key,
     target_file: input.target_file,
     mask: input.mask !== false,
@@ -137,7 +137,7 @@ export function createExtensionRequest(
     schema: SCHEMA,
     id: randomUUID().replaceAll('-', ''),
     created_at: Date.now() / 1000,
-    question: input.question.trim().slice(0, 200),
+    question: input.question.trim(),
     key: '',
     target_file: '',
     mask: input.mask !== false,
@@ -191,8 +191,6 @@ export async function submitAnswer(
 ): Promise<void> {
   const bytes = Buffer.from(value);
   if (!bytes.byteLength) throw new SecretPromptError('the value is empty');
-  if (bytes.byteLength > 4096)
-    throw new SecretPromptError('the value is too long');
   await locked(home, () => {
     if (!existsSync(requestPath(home, id)))
       throw new SecretPromptError(
@@ -277,10 +275,8 @@ export async function pollAnswer(
               throw new SecretPromptTimeout(
                 'no value was entered before the deadline',
               );
-            if (!bytes.byteLength || bytes.byteLength > 4096)
-              throw new SecretPromptError(
-                'the answer file was empty or too long',
-              );
+            if (!bytes.byteLength)
+              throw new SecretPromptError('the answer file was empty');
             return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
           }
           if (!existsSync(requestPath(home, id)))
@@ -314,7 +310,6 @@ export async function applyToTarget(
   if (
     !/^[A-Z][A-Z0-9_]*$/.test(request.key) ||
     !value ||
-    Buffer.byteLength(value) > 4096 ||
     /[\r\n\0]/.test(value)
   )
     throw new SecretPromptError('the value is not valid for an env file');

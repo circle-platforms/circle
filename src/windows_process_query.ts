@@ -10,7 +10,6 @@ export const queryStages = [
   'COMPLETE',
 ] as const;
 type Stage = (typeof queryStages)[number];
-const markerLimit = 32;
 
 export function windowsProcessQuery(
   names: string[],
@@ -91,9 +90,7 @@ export function readWindowsQueryMarkers(stderr: string, nonce: string) {
     cleaned,
     counts,
     lastCapturedStage,
-    possiblyCappedStages: queryStages.filter(
-      (stage) => counts[stage] >= markerLimit,
-    ),
+    possiblyCappedStages: [] as Stage[],
   };
 }
 

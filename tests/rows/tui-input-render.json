@@ -1,0 +1,860 @@
+[
+  {
+    "module": "src/ink/components/dialog_card.ts",
+    "export": "dialogRows",
+    "adapter": "tui-input",
+    "input": {
+      "case": "card_wrap_cached_until_answered"
+    },
+    "output": {
+      "hasKey0": true,
+      "hasOverflowMarker": true,
+      "repaintCached": true,
+      "keptForPalettes": [true, true],
+      "widthOk61": [true, true],
+      "tailPresent": [true, true],
+      "cardRefreshesText": true,
+      "reWrappedAfterForget": true
+    },
+    "cell": "tui-input-render | repainting and forgetting a long write_file card | wrapped once while open and forgotten on answer",
+    "why": "Approval text re-wrapped six times a second and on every key, stalling large one-line edits."
+  },
+  {
+    "module": "src/ink/components/dialog_card.ts",
+    "export": "cardRows",
+    "adapter": "tui-input",
+    "input": {
+      "case": "card_colours_only_shown_rows"
+    },
+    "output": {
+      "rowCount": 20,
+      "hasRow14": true,
+      "hasOverflow": true,
+      "lowResetReads": true
+    },
+    "cell": "tui-input-render | 2000-line card body at width 60 height 20 | only visible rows coloured",
+    "why": "Styling off-screen card rows wasted time on every repaint."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets API_KEY=synthetic-value-0123456789"],
+    "output": "/secrets API_KEY",
+    "cell": "tui-input-render | /secrets NAME=VALUE in history | value removed",
+    "why": "A secret typed after its name was refused, yet the raw line still entered input history."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandEcho",
+    "input": ["/secrets API_KEY=synthetic-value-0123456789"],
+    "output": "/secrets API_KEY=…",
+    "cell": "tui-input-render | /secrets NAME=VALUE in echo | value masked",
+    "why": "Secret text typed after its name must not appear in the conversation echo."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets API_KEY = synthetic-value-0123456789"],
+    "output": "/secrets API_KEY",
+    "cell": "tui-input-render | /secrets NAME = VALUE in history | value removed",
+    "why": "Spaces around '=' still leaked secret values into input history."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandEcho",
+    "input": ["/secrets API_KEY = synthetic-value-0123456789"],
+    "output": "/secrets API_KEY=…",
+    "cell": "tui-input-render | /secrets NAME = VALUE in echo | value masked",
+    "why": "Spaces around '=' still leaked secret values into the echo."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets API_KEY synthetic-value-0123456789"],
+    "output": "/secrets API_KEY",
+    "cell": "tui-input-render | /secrets NAME VALUE with space in history | value removed",
+    "why": "A space-separated secret value still entered input history."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/ secrets API_KEY=synthetic-value-0123456789"],
+    "output": "/ secrets API_KEY",
+    "cell": "tui-input-render | '/ secrets' with space after slash | value removed",
+    "why": "Leading space after '/' still ran /secrets and leaked the value into history."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets synthetic-value-0123456789"],
+    "output": "/secrets",
+    "cell": "tui-input-render | /secrets bare value in history | value removed",
+    "why": "A lone non-name word after /secrets may be the value itself."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets API_KEY"],
+    "output": "/secrets API_KEY",
+    "cell": "tui-input-render | /secrets NAME alone | kept as typed",
+    "why": "Name alone opens the masked card and must stay intact."
+  },
+  {
+    "module": "src/tui/command_echo.ts",
+    "export": "commandHistory",
+    "input": ["/secrets API_KEY="],
+    "output": "/secrets API_KEY=",
+    "cell": "tui-input-render | /secrets NAME= with empty value | kept as typed",
+    "why": "Clearing a secret with NAME= carries no secret and must stay intact."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["中", "文", "，", "后"], 4],
+    "output": [
+      [0, 1],
+      [1, 3],
+      [3, 4]
+    ],
+    "cell": "tui-input-render | wrap '中文，后' at width 4 | comma stays with '文'",
+    "why": "Chinese closing punctuation started the next draft row apart from its character."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["中", "中", "中", "中", "，", "。", "后"], 8],
+    "output": [
+      [0, 3],
+      [3, 7]
+    ],
+    "cell": "tui-input-render | wrap '中中中中，。后' at width 8 | marks stay with preceding char",
+    "why": "Closing marks broke onto a new draft row."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["甲", "（", "乙", "丙", "丁"], 4],
+    "output": [
+      [0, 1],
+      [1, 3],
+      [3, 5]
+    ],
+    "cell": "tui-input-render | wrap '甲（乙丙丁' at width 4 | opening paren stays with '乙'",
+    "why": "Opening CJK punctuation stayed stranded at the end of a draft row."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["中", "文", "，", "\n", "后", "文", "。"], 4],
+    "output": [
+      [0, 1],
+      [1, 3],
+      [4, 5],
+      [5, 7]
+    ],
+    "cell": "tui-input-render | wrap '中文，\\n后文。' at width 4 | respects newline and punctuation",
+    "why": "Newline plus CJK punctuation misaligned wrapped draft rows."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["中", "，"], 2],
+    "output": [
+      [0, 1],
+      [1, 2]
+    ],
+    "cell": "tui-input-render | wrap '中，' at width 2 | terminates without looping",
+    "why": "A box narrower than a punctuation pair still had to make progress."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "visualLines",
+    "input": [["a", "b", " ", "。", "中"], 3],
+    "output": [
+      [0, 3],
+      [3, 4],
+      [4, 5]
+    ],
+    "cell": "tui-input-render | wrap 'ab 。中' at width 3 | never pulls break across a space",
+    "why": "Pulling punctuation back across a space broke spacing and box width."
+  },
+  {
+    "module": "src/tui/composer.ts",
+    "export": "cursorRow",
+    "input": [
+      [
+        [0, 1],
+        [1, 3],
+        [3, 4]
+      ],
+      2
+    ],
+    "output": 1,
+    "cell": "tui-input-render | cursor index 2 in wrapped '中文，后' | row 1",
+    "why": "Cursor row mapping had to stay aligned with wrapped CJK punctuation."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "spacedCommand",
+    "input": ["/goal把 @plan.md 里的三项都做完"],
+    "output": "/goal 把 @plan.md 里的三项都做完",
+    "cell": "tui-input-render | /goal followed immediately by Han text | space inserted",
+    "why": "/goal without a space before Chinese ran as a plain single-turn message."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "parseSlash",
+    "input": ["/goal把 @plan.md 里的三项都做完"],
+    "output": {
+      "name": "goal",
+      "rawName": "goal",
+      "args": "把 @plan.md 里的三项都做完"
+    },
+    "cell": "tui-input-render | parse /goal without space before Han text | parsed as goal command",
+    "why": "/goal without a space was not parsed as the goal command."
+  },
+  {
+    "module": "src/tui/input_history.ts",
+    "export": "InputHistory",
+    "adapter": "tui-input",
+    "input": {
+      "case": "input_history_merge"
+    },
+    "output": {
+      "instanceItems": ["A first", "B second", "A third"],
+      "processCount": 60,
+      "unique": true,
+      "orderedPerWriter": true
+    },
+    "cell": "tui-input-render | two views and three processes append concurrently | all 60 entries preserved in order",
+    "why": "Two Circle terminals sharing one data folder overwrote each other's prompt history."
+  },
+  {
+    "module": "src/tui/input_history.ts",
+    "export": "InputHistory",
+    "adapter": "tui-input",
+    "input": {
+      "case": "input_history_permission_retry"
+    },
+    "output": {
+      "retriedWhileDenied": true,
+      "pendingUp": "A pending",
+      "pendingDown": "A draft",
+      "savedWhileDenied": ["A first"],
+      "mergedAfterAllow": ["A first", "B second", "A pending", "A third"],
+      "transientResults": {
+        "EPERM": ["first", "peer", "retried"],
+        "EBUSY": ["first", "peer", "retried"],
+        "EACCES": ["first", "peer", "retried"],
+        "readEACCES": ["first", "peer", "retried"]
+      }
+    },
+    "cell": "tui-input-render | EACCES/EPERM/EBUSY during history save or read | pending entries retained and merged later",
+    "why": "Failed history saves were dropped or overwrote another terminal's entries."
+  },
+  {
+    "module": "src/ink/parse_keypress.ts",
+    "export": "InputParser.feed",
+    "adapter": "tui-input",
+    "input": {
+      "case": "input_parser_esc_and_alt"
+    },
+    "output": {
+      "escThenQuick": ["escape", "q", "u", "i", "c", "k"],
+      "altV": ["alt+v"],
+      "keypadEnter": ["enter"],
+      "kittyEnter": ["enter"],
+      "kittyEnterMod1": ["enter"],
+      "kittyEsc": ["escape"],
+      "kittyEscMod1": ["escape"],
+      "altUp": ["alt+up"],
+      "altDown": ["alt+down"],
+      "altPageUp": ["alt+pageup"],
+      "altShiftRight": ["alt+shift+right"],
+      "splitAltUp": ["alt+up"],
+      "escThenUp": ["escape", "up"]
+    },
+    "cell": "tui-input-render | split esc, alt+letter, alt+arrows, keypad/kitty enter and esc | exact key sequence decoded",
+    "why": "Split esc+letter turned into alt+letter and keypad/kitty Enter and Esc were dropped."
+  },
+  {
+    "module": "src/ink/string_width.ts",
+    "export": "wrap",
+    "input": ["I don't know what", 12],
+    "output": ["I don't know", "what"],
+    "cell": "tui-input-render | English contraction wrapped at width 12 | apostrophe stays in word",
+    "why": "Wrap split English words at apostrophes."
+  },
+  {
+    "module": "src/ink/string_width.ts",
+    "export": "wrap",
+    "input": ["Circle's settings live in the data folder", 30],
+    "output": ["Circle's settings live in the", "data folder"],
+    "cell": "tui-input-render | possessive English phrase wrapped at width 30 | word kept whole",
+    "why": "Wrap broke English possessives across lines."
+  },
+  {
+    "module": "src/ink/string_width.ts",
+    "export": "wrap",
+    "input": ["甲（乙丙丁", 4],
+    "output": ["甲", "（乙", "丙丁"],
+    "cell": "tui-input-render | CJK opening paren wrapped at width 4 | paren moves with following char",
+    "why": "Wrap left opening punctuation stranded at line end."
+  },
+  {
+    "module": "src/tui/render.ts",
+    "export": "renderScreen",
+    "adapter": "tui-input",
+    "input": {
+      "case": "lamps_idle_vs_running"
+    },
+    "output": {
+      "dark": {
+        "planIdle": ["ok"],
+        "planRunning": ["running", "ok", "running"],
+        "planWait": ["wait", "ok", "wait"],
+        "screenHasPlan": true,
+        "screenHasRunning": false,
+        "orphanIdle": [],
+        "orphanRunning": ["running"],
+        "orphanWait": ["wait"]
+      },
+      "light": {
+        "planIdle": ["ok"],
+        "planRunning": ["running", "ok", "running"],
+        "planWait": ["wait", "ok", "wait"],
+        "screenHasPlan": true,
+        "screenHasRunning": false,
+        "orphanIdle": [],
+        "orphanRunning": ["running"],
+        "orphanWait": ["wait"]
+      }
+    },
+    "cell": "tui-input-render | finished turn and unanswered older call on both palettes | no running lamp when idle",
+    "why": "After a turn ended, in_progress plan items and unanswered calls kept blinking as running."
+  },
+  {
+    "module": "src/ink/components/picker.ts",
+    "export": "Picker.matches",
+    "adapter": "tui-input",
+    "input": {
+      "case": "picker_search_memo"
+    },
+    "output": {
+      "firstKeys": ["a", "c"],
+      "memoSameRef": true,
+      "secondKeys": ["c"],
+      "changedRef": true
+    },
+    "cell": "tui-input-render | repeated and narrowed picker queries | cached haystack matched and memoized",
+    "why": "Every keystroke in a picker rescanned the full text haystack."
+  },
+  {
+    "module": "src/ink/components/picker.ts",
+    "export": "Picker.rows",
+    "adapter": "tui-input",
+    "input": {
+      "case": "picker_long_labels_lazy"
+    },
+    "output": {
+      "widths": [
+        {
+          "width": 12,
+          "lazyLayout": true,
+          "fewReads": true,
+          "exactWidths": true,
+          "noLoneSurrogate": true
+        },
+        {
+          "width": 81,
+          "lazyLayout": true,
+          "fewReads": true,
+          "exactWidths": true,
+          "noLoneSurrogate": true
+        },
+        {
+          "width": 200,
+          "lazyLayout": true,
+          "fewReads": true,
+          "exactWidths": true,
+          "noLoneSurrogate": true
+        }
+      ],
+      "searchKeys": ["41"]
+    },
+    "cell": "tui-input-render | 60 picker items with 8k-char labels | only visible labels laid out and tail still searchable",
+    "why": "Every key in /tree measured the full text of every answer in the list instead of laying out only visible labels while keeping tails searchable."
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp.requestRender",
+    "adapter": "tui-input",
+    "input": {
+      "case": "request_render_coalesces"
+    },
+    "output": {
+      "afterFirst": 1,
+      "afterBurst": 2,
+      "afterSupersede": 3
+    },
+    "cell": "tui-input-render | burst of 50 requestRender calls then direct repaint | coalesced into one frame and superseded",
+    "why": "Redrawing on every streamed chunk stalled the terminal."
+  },
+  {
+    "module": "src/ink/components/plan_panel.ts",
+    "export": "PlanPanel",
+    "adapter": "tui-input",
+    "input": {
+      "case": "plan_panel_scroll_and_rows"
+    },
+    "output": {
+      "initialStart": 4,
+      "afterScroll2": 6,
+      "afterSameUpdate": 6,
+      "afterScroll100": 7,
+      "afterFollow": 4,
+      "afterAdvance": 5,
+      "widths": [
+        {
+          "width": 24,
+          "count": 7,
+          "exactWidth": true,
+          "hasRange": true,
+          "noNewline": true
+        },
+        {
+          "width": 60,
+          "count": 7,
+          "exactWidth": true,
+          "hasRange": true,
+          "noNewline": true
+        },
+        {
+          "width": 100,
+          "count": 7,
+          "exactWidth": true,
+          "hasRange": true,
+          "noNewline": true
+        }
+      ],
+      "allDoneStart": 7,
+      "allDoneHeader": true
+    },
+    "cell": "tui-input-render | scrolling and updating 12-item plan at widths 24/60/100 | manual scroll kept and rows fit width",
+    "why": "Plan scrolling broke in the terminal and rows had to preserve exact width."
+  },
+  {
+    "module": "src/tui/render.ts",
+    "export": "renderScreen",
+    "adapter": "tui-input",
+    "input": {
+      "case": "plan_stays_above_card"
+    },
+    "output": {
+      "hasPlan": true,
+      "hasCard": true,
+      "planAboveCard": true,
+      "cardDirectlyBelowPlan": true
+    },
+    "cell": "tui-input-render | open plan-exit dialog with active plan at 60x24 | plan frame stays right above card",
+    "why": "The plan-exit card hid the plan while asking to implement it."
+  },
+  {
+    "module": "src/tui/setup_flow.ts",
+    "export": "SetupFlow",
+    "adapter": "tui-input",
+    "input": {
+      "case": "setup_flow_stale_probe"
+    },
+    "output": {
+      "stepAfterOld": "probing",
+      "modelsAfterOld": [],
+      "modelsAfterNew": ["new-model"],
+      "baseUrlAfterNew": "http://127.0.0.1/new"
+    },
+    "cell": "tui-input-render | old probe resolves after newer endpoint started | stale model list ignored",
+    "why": "A late endpoint discovery reply overwrote the newer connection's model list."
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp.applyRunSettings",
+    "adapter": "tui-input",
+    "input": {
+      "case": "run_settings_ephemeral"
+    },
+    "output": {
+      "runState": {
+        "model": "flag-model",
+        "stateModel": "flag-model",
+        "theme": "light",
+        "defaultThinking": "low",
+        "showThinking": false,
+        "allowedCommands": ["npm *", "git *"]
+      },
+      "savedAfterThemeAndTrust": {
+        "theme": "auto",
+        "model": "saved-model",
+        "hideThinking": false,
+        "defaultThinking": "",
+        "allowedCommands": ["npm *"]
+      }
+    },
+    "cell": "tui-input-render | project settings and --model plus /themes auto | run applies overrides without saving them",
+    "why": "-m, --thinking, and project settings leaked into the user's settings.json."
+  },
+  {
+    "module": "src/ink/screen.ts",
+    "export": "ScreenRenderer.render",
+    "adapter": "tui-input",
+    "input": {
+      "case": "screen_erase_before_write"
+    },
+    "output": {
+      "writeCount": 1,
+      "exactMatch": true
+    },
+    "cell": "tui-input-render | full-width 160-col row rendered | erased before text so last cell kept",
+    "why": "Erasing after writing a full-width row deleted its last border cell."
+  },
+  {
+    "module": "src/ink/screen.ts",
+    "export": "ScreenRenderer.render",
+    "adapter": "tui-input",
+    "input": {
+      "case": "screen_cursor_hidden_while_scrolling"
+    },
+    "output": {
+      "astrayCount": 0,
+      "seenAtLeast24": true
+    },
+    "cell": "tui-input-render | 24 scrolling frames with invalidate mid-run | cursor never shown outside composer cell",
+    "why": "Cursor stayed visible during scrolling writes and jumped around."
+  },
+  {
+    "module": "src/ink/screen.ts",
+    "export": "ScreenRenderer.render",
+    "adapter": "tui-input",
+    "input": {
+      "case": "screen_cursor_park_and_composer"
+    },
+    "output": {
+      "composerLineHasCaret": true,
+      "composerColMatches": true,
+      "parkedInitial": true,
+      "countAfterSame": 1,
+      "movedWrite": "\u001b[1;7H\u001b[?25h",
+      "reparkedAfterChange": true,
+      "hiddenWithoutCell": "\u001b[?25l"
+    },
+    "cell": "tui-input-render | composer caret cell and screen cursor parking | parks on caret and hides without cell",
+    "why": "Real cursor did not track the composer caret, misplacing IME candidate windows."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": ["/usr/bin", "/usr/bin"],
+    "output": false,
+    "cell": "tui-input-render | bare path /usr/bin | sent as plain text",
+    "why": "Bare paths such as /usr/bin were refused as unknown slash commands."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": ["/Users/me/a.md", "/Users/me/a.md"],
+    "output": false,
+    "cell": "tui-input-render | file path /Users/me/a.md | sent as plain text",
+    "why": "Absolute file paths were refused as unknown slash commands."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": ["/usr/bin/env is missing", "/usr/bin/env is missing"],
+    "output": false,
+    "cell": "tui-input-render | sentence starting with path | sent as plain text",
+    "why": "Sentences starting with a path were refused as unknown slash commands."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": [" /modles", "/modles"],
+    "output": false,
+    "cell": "tui-input-render | leading space before mistyped command | sent as plain text",
+    "why": "A leading space escapes slash-command parsing."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": ["/modles", "/modles"],
+    "output": true,
+    "cell": "tui-input-render | mistyped slash command /modles | refused",
+    "why": "Mistyped slash commands must still be refused instead of sent to the model."
+  },
+  {
+    "module": "src/tui/slash_commands.ts",
+    "export": "refusedSlash",
+    "input": ["/hooks/hotkeys", "/hooks/hotkeys"],
+    "output": true,
+    "cell": "tui-input-render | known command running into another | refused",
+    "why": "Malformed concatenated command tokens must be refused."
+  },
+  {
+    "module": "src/tui/welcome_state.ts",
+    "export": "WelcomeState.info",
+    "adapter": "tui-input",
+    "input": {
+      "case": "welcome_instruction_excludes_and_links"
+    },
+    "output": {
+      "allFiles": [
+        "AGENTS.md",
+        "CLAUDE.md",
+        ".claude/rules/api.md",
+        ".claude/rules/style.md",
+        "MEMORY.md"
+      ],
+      "excludedBeforeLoad": [
+        "AGENTS.md",
+        ".claude/rules/style.md",
+        "MEMORY.md"
+      ],
+      "loadedBeforeRun": ["AGENTS.md", ".claude/rules/style.md", "MEMORY.md"],
+      "afterRefreshOnly": ["AGENTS.md", ".claude/rules/style.md", "MEMORY.md"],
+      "afterReload": [
+        "AGENTS.md",
+        ".claude/rules/style.md",
+        "CLAUDE.local.md",
+        "MEMORY.md"
+      ],
+      "noContextFiles": ["MEMORY.md"],
+      "linkCheck": {
+        "beforeMatches": true,
+        "unapprovedMatches": true,
+        "approvedMatches": true
+      }
+    },
+    "cell": "tui-input-render | instructionExcludes, reload, no_context_files, and symlinks | welcome lists only read files",
+    "why": "Welcome listed excluded instruction files as if the session had read them."
+  },
+  {
+    "module": "src/tui/status_rows.ts",
+    "export": "footerRow",
+    "input": [
+      {
+        "usage": {
+          "input_tokens": 1500,
+          "output_tokens": 42,
+          "cache_read_tokens": 0,
+          "cache_unreported_input": 1500
+        }
+      },
+      "",
+      80
+    ],
+    "output": {
+      "has": "cache N/A",
+      "lacks": "cache 0.0%"
+    },
+    "cell": "tui-input-render | usage omitted cache fields | footer reads cache N/A",
+    "why": "Endpoints omitting cache fields were indistinguishable from zero cache hits."
+  },
+  {
+    "module": "src/tui/status_rows.ts",
+    "export": "footerRow",
+    "input": [
+      {
+        "usage": {
+          "input_tokens": 1600,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "cache_unreported_input": 1500
+        }
+      },
+      "",
+      80
+    ],
+    "output": {
+      "has": "cache 0.0%",
+      "lacks": "cache N/A"
+    },
+    "cell": "tui-input-render | mixed reported and omitted cache usage | footer reads cache 0.0%",
+    "why": "Once any call reports cache fields, footer must report the percentage instead of N/A."
+  },
+  {
+    "module": "src/tui/turn_status.ts",
+    "export": "TurnStatus.apply",
+    "adapter": "tui-input",
+    "input": {
+      "case": "turn_status_negative_cost"
+    },
+    "output": {
+      "creditedCost": 0.02,
+      "onlyCreditCost": 0
+    },
+    "cell": "tui-input-render | negative llm_end cost receipt | negative amount ignored",
+    "why": "A stopped turn could report negative cost."
+  },
+  {
+    "module": "src/tui/terminal_write.ts",
+    "export": "settleTerminalInput",
+    "adapter": "tui-input",
+    "input": {
+      "case": "settle_terminal_input"
+    },
+    "output": {
+      "answered": true,
+      "asked": ["\u001b[c"],
+      "listenersAfterAnswer": 0,
+      "scheduledMs": 500,
+      "expectedSettleMs": 500,
+      "answeredTimeout": false,
+      "listenersAfterTimeout": 0
+    },
+    "cell": "tui-input-render | terminal exit replies split or silent | replies consumed or timed out with listeners removed",
+    "why": "Late terminal answers leaked into the shell as typed text after exiting Circle."
+  },
+  {
+    "module": "src/terminal/sessions.ts",
+    "export": "TerminalSessions.request",
+    "adapter": "tui-input",
+    "input": {
+      "case": "terminal_profile_save_preserves_fields"
+    },
+    "output": {
+      "message": {
+        "has": "Updated profile lab85: ssh 192.0.2.99:2222 as operator"
+      },
+      "host": "192.0.2.99",
+      "port": 2222,
+      "user": "operator",
+      "destructiveWords": ["factory default", "zeroize"],
+      "cols": 132,
+      "rows": 50
+    },
+    "cell": "tui-input-render | profile-save updates host/port/user without optional fields | destructiveWords and size kept",
+    "why": "Saving an existing profile wiped window size and destructiveWords."
+  },
+  {
+    "module": "src/ink/string_width.ts",
+    "export": "wrap",
+    "adapter": "tui-input",
+    "input": {
+      "case": "wrap_indented_cjk_terminates"
+    },
+    "output": {
+      "allTerminatedAndPreserved": true,
+      "caseCount": 15,
+      "fencedContainsChar": true
+    },
+    "cell": "tui-input-render | CJK punctuation indented past width 80 | wrap terminates without losing text",
+    "why": "Deeply indented full-width punctuation looped until OOM and hung Circle on reopen."
+  },
+  {
+    "module": "src/ink/components/markdown_renderer.ts",
+    "export": "markdownRows",
+    "adapter": "tui-input",
+    "input": {
+      "case": "markdown_formulas_and_rule"
+    },
+    "output": {
+      "formulaLineOk": true,
+      "tablePipeOk": true,
+      "unknownFormulaAndRuleOk": true,
+      "footnoteOk": true,
+      "paragraphNotBoldHeading": true
+    },
+    "cell": "tui-input-render | formulas, table pipes, footnotes, and setext dashes | rendered intact without losing text",
+    "why": "Formulas displayed raw and table cells with formulas between bars lost their second half."
+  },
+  {
+    "module": "src/ink/parse_keypress.ts",
+    "export": "InputParser.feed",
+    "adapter": "tui-input",
+    "input": {
+      "case": "input_parser_kitty_csi_u"
+    },
+    "output": {
+      "ctrlC": [
+        {
+          "type": "key",
+          "key": "ctrl+c",
+          "char": ""
+        }
+      ],
+      "ctrlU": [
+        {
+          "type": "key",
+          "key": "ctrl+u",
+          "char": ""
+        }
+      ],
+      "enterPress": [
+        {
+          "type": "key",
+          "key": "enter",
+          "char": ""
+        }
+      ],
+      "ctrlCRelease": [],
+      "ignored": [],
+      "capsCtrlC": [
+        {
+          "type": "key",
+          "key": "ctrl+c",
+          "char": ""
+        }
+      ],
+      "numEnter": [
+        {
+          "type": "key",
+          "key": "enter",
+          "char": ""
+        }
+      ],
+      "shiftedUpper": [
+        {
+          "type": "key",
+          "key": "C",
+          "char": "C"
+        }
+      ],
+      "shiftAscii": [
+        {
+          "type": "key",
+          "key": "A",
+          "char": "A"
+        }
+      ],
+      "shiftedBang": [
+        {
+          "type": "key",
+          "key": "!",
+          "char": "!"
+        }
+      ],
+      "baseLayoutCtrlQ": [
+        {
+          "type": "key",
+          "key": "ctrl+q",
+          "char": ""
+        }
+      ]
+    },
+    "cell": "tui-input-render | Kitty CSI-u chords, releases, PUA, surrogates, and Super | chords decoded and invalid events dropped",
+    "why": "Kitty CSI-u Enter, ctrl+c, and ctrl+u chords must decode cleanly and invalid events must be dropped."
+  },
+  {
+    "module": "src/tui/turn_status.ts",
+    "export": "TurnStatus.apply",
+    "adapter": "tui-input",
+    "input": {
+      "case": "turn_status_local_tools_syncing"
+    },
+    "output": {
+      "during": ["hub"],
+      "screenMentionsHub": true,
+      "after": null
+    },
+    "cell": "tui-input-render | info event sets and clears local_tools_syncing | state and screen show hub then clear",
+    "why": "Stalling MCP list_packs left users seeing only a running clock with no sync status."
+  }
+]

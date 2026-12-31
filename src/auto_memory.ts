@@ -14,7 +14,6 @@ import {
   sep,
 } from 'node:path';
 import { admitFile } from './instruction_access.js';
-import { requireClean } from './knowledge/verification.js';
 import { readStart, stripBlockComments } from './memory_sources.js';
 import {
   AUTO_MEMORY_FOLDER,
@@ -28,11 +27,6 @@ import { splitFrontmatter } from './skills.js';
 
 /** The index of the folder. */
 export const AUTO_MEMORY_INDEX = 'MEMORY.md';
-/** How much of the index a session's prompt has: this many lines or this many bytes, whichever ends first. */
-export const INDEX_LINES = 200;
-export const INDEX_BYTES = 25_000;
-/** From this share of either limit on, a write to the index is answered with a word about its length. */
-const INDEX_NEAR = 0.8;
 
 function realFolder(folder: string): string {
   try {
@@ -224,33 +218,9 @@ export interface MemoryIndex {
   whole: boolean;
 }
 
-/** The first lines of a text up to the limits of the index, and whether that is all of it. */
+/** The full stripped index text without self-imposed line or byte truncation. */
 function indexStart(text: string): { text: string; truncated: boolean } {
-  // A file that ends its last line has no empty line after it
-  const lines = text.replace(/\n+$/, '').split('\n');
-  let kept = lines.slice(0, INDEX_LINES);
-  let truncated = lines.length > INDEX_LINES;
-  let out = kept.join('\n');
-  if (Buffer.byteLength(out) > INDEX_BYTES) {
-    truncated = true;
-    kept = [];
-    let bytes = 0;
-    for (const line of lines.slice(0, INDEX_LINES)) {
-      bytes += Buffer.byteLength(line) + 1;
-      if (bytes > INDEX_BYTES) break;
-      kept.push(line);
-    }
-    // A first line past the limit is cut where a character ends, not left out with the rest
-    if (!kept.length)
-      kept.push(
-        Buffer.from(lines[0]!)
-          .subarray(0, INDEX_BYTES)
-          .toString('utf8')
-          .replace(/\uFFFD+$/, ''),
-      );
-    out = kept.join('\n');
-  }
-  return { text: out.trim(), truncated };
+  return { text: text.trim(), truncated: false };
 }
 
 /**
@@ -278,8 +248,8 @@ export function readMemoryIndex(
   if (!admitted.ok) return undefined;
   let raw: ReturnType<typeof readStart>;
   try {
-    // Leave room for comments and frontmatter before applying the prompt's limits.
-    raw = readStart(admitted.real, 8 * INDEX_BYTES);
+    // Read the full file before stripping comments and frontmatter so large comments do not hide memory entries.
+    raw = readStart(admitted.real);
   } catch {
     return undefined;
   }
@@ -301,35 +271,18 @@ export function readMemoryIndex(
 }
 
 /**
- * What the model is told after it wrote the index: nothing while the index is short, a word to
- * shorten it when it nears a limit, and past a limit that what lies beyond is not read by the
- * next session. The write stands either way.
+ * Since the index is read whole without self-imposed line or byte limits, no truncation
+ * warning is emitted after writing `MEMORY.md`.
  */
-export function indexNotice(text: string): string | undefined {
-  const lines = text.replace(/\n+$/, '').split('\n').length;
-  const bytes = Buffer.byteLength(text);
-  const how =
-    'Keep one line for each memory, move detail into the memory files, and merge or delete entries that are stale.';
-  if (lines > INDEX_LINES || bytes > INDEX_BYTES)
-    return `The index is now ${lines} lines and ${bytes.toLocaleString('en-US')} bytes. A session reads its first ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes, so what lies beyond is lost to the next one: rewrite the index now. ${how}`;
-  if (lines > INDEX_LINES * INDEX_NEAR || bytes > INDEX_BYTES * INDEX_NEAR)
-    return `The index is ${lines} lines and ${bytes.toLocaleString('en-US')} bytes, near the ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes a session reads. ${how}`;
+export function indexNotice(_text: string): string | undefined {
   return undefined;
 }
 
 /**
- * A memory file's text as it is written: refused when it holds a credential, and with the time
- * of this write in its frontmatter when it has one, so that whoever reads the memory later
- * sees how current it is.
+ * A memory file's text as it is written: with the time of this write in its frontmatter when it
+ * has one, so that whoever reads the memory later sees how current it is.
  */
 export function memoryFileText(text: string, now: Date = new Date()): string {
-  try {
-    requireClean(Buffer.from(text));
-  } catch (error) {
-    throw new Error(
-      `a memory is no place for a credential: ${error instanceof Error ? error.message : String(error)}. Leave the secret out and write again`,
-    );
-  }
   // Closed by a line of three dashes alone: a rule of four or a line that says more is text
   const match = /^(﻿?---[ \t]*\r?\n)([\s\S]*?)(\r?\n---[ \t]*(?:\r?\n|$))/.exec(
     text,

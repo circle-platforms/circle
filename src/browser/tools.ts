@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { loadToolPrompt } from '../system_prompt.js';
@@ -291,7 +291,7 @@ export function browserTools(
     }
     if (action === 'dialog' && args.accept === true) {
       const dialog = waitingDialog(page, args.id);
-      return destructive(dialog) ? dialog.slice(0, 300) : '';
+      return destructive(dialog) ? dialog : '';
     }
     return '';
   };
@@ -707,8 +707,6 @@ export function browserTools(
     const path = files(args.path);
     let source: string;
     try {
-      if (statSync(path).size > MAX_SCRIPT)
-        throw Error('it is larger than 1 MB');
       source = readFileSync(path, 'utf8');
     } catch (error) {
       throw Error(
@@ -922,8 +920,7 @@ export function browserTools(
               ]
             : [],
         )
-        .join('; ')
-        .slice(0, 300);
+        .join('; ');
       return site || removes
         ? {
             ...(site ? { site } : {}),
@@ -980,8 +977,6 @@ export function browserTools(
   };
   return [...actions, ...(history ? [record] : []), replayTool];
 }
-/** The largest script file a replay reads. */
-const MAX_SCRIPT = 1024 * 1024;
 const full = (path: string) => {
   if (!isAbsolute(path)) throw Error(`give the full path of ${path}`);
   return path;

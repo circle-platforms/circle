@@ -91,17 +91,3 @@ export function describeStalledRuntime(
     detail: 'its thread pool stopped taking work, so Circle ended it',
   };
 }
-
-/** Values that look like credentials do not reach the log. */
-export function redactRuntimeOutput(text: string): string {
-  return text
-    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [redacted]')
-    .replace(
-      /\b(?:sk|pk|rk|ghp|gho|ghs|ghu|github_pat|xox[abp])[-_][A-Za-z0-9_-]{8,}/g,
-      '[redacted]',
-    )
-    .replace(
-      /((?:api[_-]?key|authorization|token|password|secret)["']?\s*[:=]\s*["']?)[^\s"',}]+/gi,
-      '$1[redacted]',
-    );
-}

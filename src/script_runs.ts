@@ -19,7 +19,6 @@ import {
   type PreparedScriptCommand,
   type RunToolOptions,
 } from './local_skills.js';
-import { redactSecrets } from './secrets.js';
 
 export interface ScriptRunOptions {
   jobs?: JobRegistry;
@@ -36,13 +35,14 @@ function unstartedError(
   script: PreparedScriptCommand,
   output: string,
   exitCode: number | null | undefined,
-  secrets: Record<string, string>,
+  _secrets: Record<string, string>,
+  outputPath?: string,
 ): LocalSkillsError {
-  const detail = redactSecrets(stripAnsi(output), secrets).trim().slice(0, 240);
+  const detail = stripAnsi(output).trim();
   return new LocalSkillsError(
-    `脚本没有启动：Node 运行时未执行脚本入口（Node: ${script.nodeExecutable}，退出码: ${exitCode ?? 'none'}）` +
-      (detail ? `：${detail}` : ''),
-    '确认 Circle 自带的 node 可执行文件正常后再试',
+    `Script did not start: Node runtime did not execute the script entry (node: ${script.nodeExecutable}, exit code: ${exitCode ?? 'none'}${outputPath ? `, full output: ${outputPath}` : ''})` +
+      (detail ? `: ${detail}` : ''),
+    'Check that Circle’s bundled node executable works and try again.',
   );
 }
 
@@ -90,6 +90,7 @@ async function requireBackgroundStart(
       outputTail(current.outputPath, 4096, 40),
       current.exitCode,
       secrets,
+      current.virtualPath || current.outputPath,
     );
   } finally {
     watcher?.close();
@@ -104,11 +105,13 @@ export async function runScript(
 ): Promise<string> {
   const { jobs, owner, signal, timeout, background } = options;
   const confinement = options.confinement ?? jobs?.sandbox.confinement;
+  /** Node.js 32-bit signed millisecond timer ceiling in whole seconds. */
+  const maxSeconds = Math.floor(2_147_483_647 / 1000);
   if (
     timeout !== undefined &&
-    (!Number.isFinite(timeout) || timeout < 0 || timeout > 600)
+    (!Number.isFinite(timeout) || timeout < 0 || timeout > maxSeconds)
   )
-    throw new Error('timeout is in seconds, at most 600');
+    throw new Error(`timeout is in seconds, at most ${maxSeconds}`);
   if (jobs) {
     const prepared = await prepareRun(run);
     const script = await prepareScriptCommand(

@@ -119,7 +119,7 @@ export class WorkspaceStreamStore {
       const json = JSON.stringify(value);
       if (
         new TextEncoder().encode(json).byteLength >
-        (this.options.maxBytes ?? 4 * 1024 * 1024) + 65536
+        (this.options.maxBytes ?? Infinity)
       )
         return false;
       const saved = JSON.parse(json) as WorkspaceStreamCheckpoint;
@@ -135,15 +135,10 @@ export class WorkspaceStreamStore {
         saved.version !== 1 ||
         !validCursor(saved.cursor) ||
         typeof saved.epoch !== 'string' ||
-        saved.epoch.length > 200 ||
         !Array.isArray(saved.retiredEpochs) ||
-        saved.retiredEpochs.length > 64 ||
         saved.retiredEpochs.some(
           (epoch) =>
-            typeof epoch !== 'string' ||
-            !epoch ||
-            epoch.length > 200 ||
-            epoch === saved.epoch,
+            typeof epoch !== 'string' || !epoch || epoch === saved.epoch,
         ) ||
         !Array.isArray(saved.resources)
       )
@@ -162,7 +157,8 @@ export class WorkspaceStreamStore {
           values.has(resource.key) ||
           !Array.isArray(resource.events) ||
           !resource.events.length ||
-          resource.events.length > (this.options.maxEventsPerResource ?? 128)
+          resource.events.length >
+            (this.options.maxEventsPerResource ?? Infinity)
         )
           return false;
         let previousSeq = 0,
@@ -180,7 +176,6 @@ export class WorkspaceStreamStore {
             event.cursor.offset > saved.cursor.offset ||
             typeof event.epoch !== 'string' ||
             !event.epoch ||
-            event.epoch.length > 200 ||
             typeof event.at !== 'string' ||
             !event.data ||
             typeof event.data !== 'object' ||
@@ -192,14 +187,9 @@ export class WorkspaceStreamStore {
               'git',
               'tasks',
               'delivery',
-              // Services of earlier versions: their events are history the journal
-              // replays as well, so a checkpoint holding them is still whole
-              'cycles',
-              'language',
-              'debug',
             ].includes(event.service) ||
             [event.workspaceId, event.sessionId, event.resourceId].some(
-              (id) => typeof id !== 'string' || !id || id.length > 200,
+              (id) => typeof id !== 'string' || !id,
             ) ||
             WorkspaceStreamStore.resourceKey(event) !== resource.key
           )
@@ -224,7 +214,7 @@ export class WorkspaceStreamStore {
           lengths.reduce((sum, length) => sum + length, 0) +
           Math.max(0, lengths.length - 1);
         bytes += size;
-        if (bytes > (this.options.maxBytes ?? 4 * 1024 * 1024)) return false;
+        if (bytes > (this.options.maxBytes ?? Infinity)) return false;
         values.set(resource.key, freezeJson(resource.events));
         sizes.set(resource.key, size);
         eventSizes.set(resource.key, lengths);
@@ -266,8 +256,6 @@ export class WorkspaceStreamStore {
       return 'gap';
     if (this.epoch && this.epoch !== event.epoch) {
       this.retiredEpochs.add(this.epoch);
-      if (this.retiredEpochs.size > 64)
-        this.retiredEpochs.delete(this.retiredEpochs.values().next().value!);
     }
     // Own the JSON event once. Public snapshots are immutable; caller mutations
     // must never invalidate byte accounting or alter already delivered evidence.
@@ -278,18 +266,21 @@ export class WorkspaceStreamStore {
     this.cursorValue = { ...event.cursor };
     const key = WorkspaceStreamStore.resourceKey(event);
     const previous = this.snapshot(key);
-    const maximum = this.options.maxEventsPerResource ?? 128;
-    const lengths = [...(this.eventBytesByKey.get(key) ?? []), length].slice(
-      -maximum,
+    const maximum = this.options.maxEventsPerResource ?? Infinity;
+    const prevLengths = this.eventBytesByKey.get(key) ?? [];
+    const dropCount = Number.isFinite(maximum)
+      ? Math.max(0, previous.length + 1 - maximum)
+      : 0;
+    const lengths = dropCount
+      ? [...prevLengths, length].slice(dropCount)
+      : [...prevLengths, length];
+    const events = Object.freeze(
+      dropCount ? [...previous, owned].slice(dropCount) : [...previous, owned],
     );
-    const events = Object.freeze([...previous, owned].slice(-maximum));
     // Exact JSON array cost: brackets + each individually encoded event + commas.
     // No retained event is stringified or encoded again on the append hot path.
     const previousBytes = this.bytesByKey.get(key) ?? 2;
-    const dropped = (this.eventBytesByKey.get(key) ?? []).slice(
-      0,
-      Math.max(0, previous.length + 1 - maximum),
-    );
+    const dropped = dropCount ? prevLengths.slice(0, dropCount) : [];
     const bytes =
       previousBytes +
       length +
@@ -303,7 +294,7 @@ export class WorkspaceStreamStore {
     this.eventBytesByKey.set(key, lengths);
     this.pendingKeys.add(key);
     while (
-      this.retainedBytes > (this.options.maxBytes ?? 4 * 1024 * 1024) &&
+      this.retainedBytes > (this.options.maxBytes ?? Infinity) &&
       this.values.size
     ) {
       const oldest = this.values.keys().next().value!;

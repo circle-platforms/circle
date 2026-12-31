@@ -16,10 +16,6 @@ import type { BotApprovalDecision } from './remote_bot_protocol.js';
 import { readJson, writePrivateJson } from './settings.js';
 
 export const PROJECT_SERVERS_FILE = 'mcp-project-servers.json';
-/** The most entries one member keeps agreed, and the most noes kept: past it the oldest go and are asked about again. */
-const MAX_KEPT = 500;
-/** The most entries one request asks about: a file that names more is a flood of questions, not a list of servers. */
-export const MAX_QUESTIONS_PER_REQUEST = 5;
 
 /** The keys of every object in order, so that one entry has one text whatever order a file wrote its fields in. */
 function canonical(value: unknown): unknown {
@@ -83,8 +79,8 @@ export class ProjectServers implements ProjectServerGate {
   private write(kept: Kept): void {
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
     writePrivateJson(this.file, {
-      agreed: kept.agreed.slice(-MAX_KEPT),
-      declined: kept.declined.slice(-MAX_KEPT),
+      agreed: kept.agreed,
+      declined: kept.declined,
     });
   }
   /** Whether he agreed to this entry exactly as it is written now. */
@@ -160,9 +156,7 @@ export class ProjectServers implements ProjectServerGate {
       else if (this.agreed(entry)) continue;
       else if (this.declined(entry)) found.declined.push(entry);
       else if (mcpEntryTooLong(config)) found.unshown.push(entry);
-      else if (found.waiting.length < MAX_QUESTIONS_PER_REQUEST)
-        found.waiting.push(entry);
-      else found.unasked.push(entry);
+      else found.waiting.push(entry);
     }
     return found;
   }

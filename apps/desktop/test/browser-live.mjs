@@ -487,15 +487,21 @@ writeFileSync(${JSON.stringify(hookSeen)}, JSON.stringify({ tool: input.tool_nam
 `,
 );
 await writeFile(
-  join(dataPath, 'runtime-home', 'hooks.json'),
+  join(dataPath, 'runtime-home', 'settings.json'),
   JSON.stringify({
     hooks: {
-      after_tool: [
+      PostToolUse: [
         {
-          name: 'keep the page',
-          command: `${JSON.stringify(process.execPath)} ${JSON.stringify(join(temp, 'hook-screenshot.mjs'))}`,
-          tools: 'browser_screenshot',
-          screenshot: true,
+          matcher: 'browser_screenshot',
+          hooks: [
+            {
+              type: 'command',
+              name: 'keep the page',
+              command: process.execPath,
+              args: [join(temp, 'hook-screenshot.mjs')],
+              screenshot: true,
+            },
+          ],
         },
       ],
     },

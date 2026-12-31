@@ -2,13 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { workspaceFileToReveal } from './reveal';
 
 /** The scheme a conversation's browser serves the workspace's pages under. */
 export const LOCAL_SCHEME = 'circle-local';
-/** Larger than any page or file a page loads that a person reads here. */
-export const LOCAL_PAGE_MAX_BYTES = 50 * 1024 * 1024;
 
 const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -108,10 +107,7 @@ export class LocalPages {
   }
 
   /** A file of a served workspace, for a page of it. */
-  async respond(
-    url: string,
-    maxBytes = LOCAL_PAGE_MAX_BYTES,
-  ): Promise<Response> {
+  async respond(url: string, maxBytes = Infinity): Promise<Response> {
     const refused = (status: number, text: string) =>
       new Response(text, {
         status,
@@ -155,11 +151,15 @@ export class LocalPages {
       constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
     ).catch(() => undefined);
     if (!handle) return refused(404, 'not found');
+    let streamed = false;
     try {
       const info = await handle.stat();
       if (!info.isFile()) return refused(404, 'not found');
       if (info.size > maxBytes) return refused(413, 'too large');
-      const body = await handle.readFile();
+      const body = Readable.toWeb(
+        handle.createReadStream({ autoClose: true }),
+      ) as ReadableStream<Uint8Array>;
+      streamed = true;
       return new Response(body, {
         headers: {
           'content-type':
@@ -171,7 +171,7 @@ export class LocalPages {
         },
       });
     } finally {
-      await handle.close();
+      if (!streamed) await handle.close();
     }
   }
 }

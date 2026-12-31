@@ -297,10 +297,10 @@ export class WorkspaceDocuments {
         ...DEFAULT_CREDENTIAL_FILES,
         ...(options.credentialFiles ?? []),
       ],
-      maxBytes: options.maxBytes ?? 4_000_000,
-      maxPictureBytes: options.maxPictureBytes ?? 10_000_000,
-      maxFiles: options.maxFiles ?? 2000,
-      maxDepth: options.maxDepth ?? 12,
+      maxBytes: options.maxBytes ?? Infinity,
+      maxPictureBytes: options.maxPictureBytes ?? Infinity,
+      maxFiles: options.maxFiles ?? Infinity,
+      maxDepth: options.maxDepth ?? Infinity,
       ignoredDirectories: options.ignoredDirectories ?? ignoredDirectories,
       platform: options.platform ?? process.platform,
     };
@@ -562,7 +562,10 @@ export class WorkspaceDocuments {
       before,
       after,
     } = await this.readOpen(full, path, signal, async (handle, info) => {
-      if (info.size > BigInt(this.options.maxBytes))
+      if (
+        Number.isFinite(this.options.maxBytes) &&
+        info.size > BigInt(this.options.maxBytes)
+      )
         throw this.tooLarge(info.size);
       const bytes = await handle.readFile({ signal });
       if (bytes.length > this.options.maxBytes)
@@ -623,6 +626,7 @@ export class WorkspaceDocuments {
           target.path,
           signal,
           async (handle, info) =>
+            Number.isFinite(this.options.maxBytes) &&
             info.size > BigInt(this.options.maxBytes)
               ? { value: await use(textPieces(handle, info.size, signal)) }
               : undefined,
@@ -663,7 +667,10 @@ export class WorkspaceDocuments {
         target.path,
         options.signal,
         async (handle, info) => {
-          if (info.size > BigInt(this.options.maxPictureBytes))
+          if (
+            Number.isFinite(this.options.maxPictureBytes) &&
+            info.size > BigInt(this.options.maxPictureBytes)
+          )
             throw Error('picture is too large to show');
           const bytes = await handle.readFile({ signal: options.signal });
           if (bytes.length > this.options.maxPictureBytes)

@@ -240,7 +240,7 @@ export async function toolCacheMismatch(destination, expected) {
       .map((path) => `+${path}`),
   ];
   if (!changed.length) return '';
-  return `files differ: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''}`;
+  return `files differ: ${changed.join(', ')}`;
 }
 export async function prepareDeveloperTools(
   dist,
@@ -315,8 +315,9 @@ export async function prepareDeveloperTools(
           'powershell.exe',
           [
             '-NoProfile',
+            '-NonInteractive',
             '-Command',
-            'Expand-Archive -LiteralPath $env:CIRCLE_TOOL_ARCHIVE -DestinationPath $env:CIRCLE_TOOL_EXTRACT',
+            '$ErrorActionPreference="Stop"; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($env:CIRCLE_TOOL_ARCHIVE, $env:CIRCLE_TOOL_EXTRACT)',
           ],
           {
             env: {

@@ -101,6 +101,9 @@
             "session_seconds"
           ],
           "additionalProperties": false
+        },
+        "never_synced": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -121,7 +124,7 @@
       "properties": {
         "operation_id": {
           "type": "string",
-          "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+          "pattern": "^[a-zA-Z0-9_-]+$"
         },
         "epoch": {
           "type": "string",

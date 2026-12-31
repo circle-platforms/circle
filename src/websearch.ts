@@ -125,18 +125,16 @@ export function parseSearchHtml(
     `Web search results for ${JSON.stringify(query)} (as of ${year}):`,
     '',
   ];
-  links
-    .slice(0, Math.max(1, Math.min(10, numResults)))
-    .forEach((link, index) => {
-      lines.push(`${index + 1}. ${link.title}`, `   ${link.url}`);
-      if (link.snippet) lines.push('   ' + link.snippet);
-      lines.push('');
-    });
+  links.slice(0, Math.max(1, numResults)).forEach((link, index) => {
+    lines.push(`${index + 1}. ${link.title}`, `   ${link.url}`);
+    if (link.snippet) lines.push('   ' + link.snippet);
+    lines.push('');
+  });
   return lines.join('\n').trimEnd();
 }
 export async function limitedBody(
   response: Response,
-  limit: number,
+  limit?: number,
 ): Promise<{ text: string; truncated: boolean }> {
   if (!response.body) return { text: '', truncated: false };
   const reader = response.body.getReader();
@@ -147,7 +145,7 @@ export async function limitedBody(
     while (true) {
       const next = await reader.read();
       if (next.done) break;
-      if (size + next.value.byteLength > limit) {
+      if (limit !== undefined && size + next.value.byteLength > limit) {
         chunks.push(next.value.subarray(0, Math.max(0, limit - size)));
         truncated = true;
         break;
@@ -210,7 +208,7 @@ export async function webSearch(
       });
       if (response.status === 202) throw new SearchLimited();
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body = await limitedBody(response, 500000);
+      const body = await limitedBody(response);
       if (!body.text) throw new Error('empty body');
       page = body.text;
     } catch (error) {
@@ -365,7 +363,7 @@ export async function webFetch(
     );
   let body: Awaited<ReturnType<typeof limitedBody>>;
   try {
-    body = await limitedBody(response, 500000);
+    body = await limitedBody(response);
   } catch (error) {
     signal.throwIfAborted();
     throw webError(error, url.host);
@@ -383,5 +381,5 @@ export async function webFetch(
     (type.includes('html') || /<html/i.test(body.text.slice(0, 200)))
   )
     rendered = stripTags(body.text);
-  return `URL: ${url}\nContent-Type: ${type}\n${body.truncated ? '(truncated to 500000 bytes)\n' : ''}\n${rendered}`;
+  return `URL: ${url}\nContent-Type: ${type}\n\n${rendered}`;
 }

@@ -169,11 +169,6 @@ export function createTerminalCommandLauncher(
       client.setEncoding('utf8');
       client.on('data', (part: string) => {
         input += part;
-        if (Buffer.byteLength(input) > 64 * 1024) {
-          client.destroy();
-          if (authenticated) fail('private command control exceeded its limit');
-          return;
-        }
         for (let index; (index = input.indexOf('\n')) >= 0;) {
           const line = input.slice(0, index);
           input = input.slice(index + 1);
@@ -207,13 +202,6 @@ export function createTerminalCommandLauncher(
                 command: hidden ? hidden.args.at(-1) : request.command,
                 ...(hidden ? { input: hidden.input } : {}),
               }) + '\n';
-            if (Buffer.byteLength(payload) > 4 * 1024 * 1024) {
-              fail(
-                'approved command is too large for its private control pipe',
-              );
-              client.end();
-              return;
-            }
             startSent = true;
             client.write(payload);
             continue;

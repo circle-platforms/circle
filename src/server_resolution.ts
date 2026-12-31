@@ -5,7 +5,6 @@ import { untrustedCertificateOf } from './tls_trust.js';
 
 export const SYNC_V1_TEMPLATE_PREFIX = '/api/sync/v1';
 export const DISCOVERY_PATH = '/.well-known/knowledge-sync';
-const DISCOVERY_BYTES = 64 * 1024;
 
 export interface McpToolUse {
   tool: string;
@@ -17,15 +16,28 @@ export interface ProtectedResourceMetadata {
   resourceMetadata: string | null;
   bearerMethodsSupported: string[] | null;
 }
+export const SYNC_ITEM_KINDS = Object.freeze(['pack_manifest'] as const);
+
 export interface ServerDiscovery {
   source: 'document' | 'fallback';
   origin: string;
   syncBase: string;
   capabilities: readonly string[];
+  /** Sync object kinds declared by the server for v1; omitted when the server does not send `object_kinds`. */
+  objectKinds?: readonly string[];
   localToolsBase: string;
   mcp: Readonly<Record<string, McpToolUse>>;
   minCircleVersion?: string;
   authorization?: ProtectedResourceMetadata;
+}
+
+/** Item kinds synced over `/api/sync/v1`. Absent `objectKinds` defaults to `SYNC_ITEM_KINDS` (`['pack_manifest']`). */
+export function syncedItemKinds(
+  discovery: Pick<ServerDiscovery, 'objectKinds'> | undefined,
+): readonly string[] {
+  if (!discovery || discovery.objectKinds === undefined) return SYNC_ITEM_KINDS;
+  const declared = new Set(discovery.objectKinds);
+  return SYNC_ITEM_KINDS.filter((kind) => declared.has(kind));
 }
 export class DiscoveryError extends Error {
   constructor(
@@ -59,14 +71,6 @@ export function safeServerUrl(value: string, allowHttp = false): URL {
     );
   return url;
 }
-const sameEndpoint = (a: string, b: string): boolean => {
-  const left = new URL(a),
-    right = new URL(b);
-  return (
-    left.origin === right.origin &&
-    trimSlashes(left.pathname) === trimSlashes(right.pathname)
-  );
-};
 
 export function fallbackDiscovery(
   entry: string,
@@ -80,8 +84,7 @@ export function fallbackDiscovery(
     syncBase: base + SYNC_V1_TEMPLATE_PREFIX,
     capabilities: Object.freeze([]),
     localToolsBase: base + '/local-tools',
-    // No document names the MCP tools that share or read team memory, and Circle names no server's tools itself
-    // (#502): without one, sharing and team memory are unavailable, and say so
+    // Without a discovery document, no MCP capabilities are declared.
     mcp: Object.freeze({}),
   });
 }
@@ -102,11 +105,16 @@ export function parseDiscovery(
   const doc = value as {
     issuer: string;
     sync: {
-      versions: { version: string; base_url: string; capabilities: string[] }[];
+      versions: {
+        version: string;
+        base_url: string;
+        capabilities: string[];
+        object_kinds?: unknown;
+      }[];
     };
     local_tools: { base_url: string };
     min_circle_version?: unknown;
-    mcp?: { endpoint: string; capabilities: Record<string, McpToolUse> };
+    mcp?: { endpoint: string };
     authorization?: {
       resource: string;
       resource_metadata?: string | null;
@@ -133,14 +141,24 @@ export function parseDiscovery(
   const v1 = doc.sync.versions.find((v) => v.version === 'v1');
   if (!v1)
     throw new DiscoveryError('server offers no knowledge-sync v1', false);
+  let objectKinds: readonly string[] | undefined;
+  if (v1.object_kinds !== undefined) {
+    if (
+      !Array.isArray(v1.object_kinds) ||
+      v1.object_kinds.some(
+        (kind) => typeof kind !== 'string' || kind.length === 0,
+      ) ||
+      !v1.object_kinds.every(
+        (kind, i, list) => i === 0 || (list[i - 1] as string) < kind,
+      )
+    )
+      throw new DiscoveryError(
+        'discovery object_kinds must be sorted unique non-empty strings',
+        false,
+      );
+    objectKinds = Object.freeze([...v1.object_kinds]);
+  }
   const mcp: Record<string, McpToolUse> = {};
-  if (doc.mcp && sameEndpoint(doc.mcp.endpoint, entry))
-    for (const [name, use] of Object.entries(doc.mcp.capabilities))
-      mcp[name] = Object.freeze({
-        tool: use.tool,
-        argument: use.argument,
-        ...(use.fixed ? { fixed: Object.freeze({ ...use.fixed }) } : {}),
-      });
   const metaUrl =
     doc.authorization?.resource_metadata ??
     doc.authorization?.resourceMetadata ??
@@ -155,6 +173,7 @@ export function parseDiscovery(
     origin,
     syncBase: sameOrigin(v1.base_url),
     capabilities: Object.freeze([...v1.capabilities]),
+    ...(objectKinds !== undefined ? { objectKinds } : {}),
     localToolsBase: sameOrigin(doc.local_tools.base_url),
     mcp: Object.freeze(mcp),
     ...(minCircleVersion ? { minCircleVersion } : {}),
@@ -211,21 +230,13 @@ export async function discoverServer(
       response.status >= 500 || response.status === 429,
     );
   }
-  if (Number(response.headers.get('content-length')) > DISCOVERY_BYTES) {
-    await response.body?.cancel();
-    throw new DiscoveryError('discovery document too large', false);
-  }
   const chunks: Uint8Array[] = [];
-  let size = 0;
   if (response.body) {
     const reader = response.body.getReader();
     try {
       while (true) {
         const part = await reader.read();
         if (part.done) break;
-        size += part.value.length;
-        if (size > DISCOVERY_BYTES)
-          throw new DiscoveryError('discovery document too large', false);
         chunks.push(part.value);
       }
     } catch (error) {

@@ -1,9 +1,188 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { AgentRuntime } from './runtime.js';
 import { normalizeWorkspace } from './paths.js';
+import { withPrivateJsonLock, writePrivateJson } from './settings.js';
+import { removeFiles, runsOf } from './conversation_files.js';
+import { discardOutputOf } from './job_output.js';
+import { planFile } from './plan_file.js';
 
 export type SessionLifecycle = 'open' | 'deleting' | 'deleted';
 /** How long quitting waits for the files of deleted conversations. In a long history who names them takes longer. */
 const FILES_WAIT_MS = 1000;
+const PENDING_DELETES_FILE = 'pending-deletes.json';
+
+export interface PendingDeleteEntry {
+  id: string;
+  sessions: string[];
+  files: string[];
+  unsentImages: string[];
+  projects: string;
+}
+
+export interface PendingDeletesRead {
+  entries: PendingDeleteEntry[];
+  corrupt?: boolean;
+  corruptPath?: string;
+  error?: string;
+}
+
+export const pendingDeletesPath = (home: string): string =>
+  join(home, PENDING_DELETES_FILE);
+
+function isPendingDeleteEntry(item: unknown): item is PendingDeleteEntry {
+  return (
+    !!item &&
+    typeof item === 'object' &&
+    typeof (item as PendingDeleteEntry).id === 'string' &&
+    Array.isArray((item as PendingDeleteEntry).sessions) &&
+    Array.isArray((item as PendingDeleteEntry).files) &&
+    Array.isArray((item as PendingDeleteEntry).unsentImages) &&
+    typeof (item as PendingDeleteEntry).projects === 'string'
+  );
+}
+
+function preserveCorruptPendingDeletes(home: string): string {
+  const src = pendingDeletesPath(home);
+  const dest = join(
+    home,
+    `pending-deletes.corrupt-${Date.now()}-${randomUUID().slice(0, 8)}.json`,
+  );
+  renameSync(src, dest);
+  return dest;
+}
+
+export function readPendingDeletes(home: string): PendingDeletesRead {
+  const path = pendingDeletesPath(home);
+  let text: string;
+  try {
+    text = readFileSync(path, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { entries: [] };
+    }
+    throw error;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error;
+    return {
+      entries: [],
+      corrupt: true,
+      error: error.message,
+    };
+  }
+  if (!Array.isArray(raw)) {
+    return {
+      entries: [],
+      corrupt: true,
+      error: 'expected a JSON array',
+    };
+  }
+  const entries = raw.filter(isPendingDeleteEntry);
+  if (entries.length !== raw.length) {
+    return {
+      entries,
+      corrupt: true,
+      error: `${raw.length - entries.length} invalid pending delete record(s)`,
+    };
+  }
+  return { entries };
+}
+
+export function loadPendingDeletes(home: string): PendingDeleteEntry[] {
+  const result = readPendingDeletes(home);
+  if (result.error) {
+    throw new Error(
+      `Could not read ${pendingDeletesPath(home)}: ${result.error}`,
+    );
+  }
+  return result.entries;
+}
+
+function writePendingDeletes(
+  home: string,
+  entries: readonly PendingDeleteEntry[],
+): void {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  writePrivateJson(pendingDeletesPath(home), entries);
+}
+
+export function savePendingDelete(
+  home: string,
+  entry: PendingDeleteEntry,
+): void {
+  mkdirSync(home, { recursive: true, mode: 0o700 });
+  withPrivateJsonLock(pendingDeletesPath(home), () => {
+    const result = readPendingDeletes(home);
+    if (result.corrupt === true) preserveCorruptPendingDeletes(home);
+    const entries = result.entries.filter((item) => item.id !== entry.id);
+    entries.push(entry);
+    writePendingDeletes(home, entries);
+  });
+}
+
+export function removePendingDelete(home: string, id: string): void {
+  if (!existsSync(home)) return;
+  withPrivateJsonLock(pendingDeletesPath(home), () => {
+    const result = readPendingDeletes(home);
+    if (result.error) {
+      throw new Error(
+        `Could not read ${pendingDeletesPath(home)}: ${result.error}`,
+      );
+    }
+    const entries = result.entries.filter((item) => item.id !== id);
+    if (entries.length === result.entries.length) return;
+    writePendingDeletes(home, entries);
+  });
+}
+
+/**
+ * Finishes persisted conversation file deletions written before removal. When `namedFiles`
+ * fails, the entry and its full file list stay on disk so a later start retries it instead
+ * of emptying the list.
+ */
+export async function flushPendingDeletes(
+  home: string,
+  namedFiles: (files: ReadonlySet<string>) => Promise<Set<string>>,
+  onUnsentRemoved?: (paths: readonly string[]) => void,
+): Promise<{ finished: number; kept: number }> {
+  const entries = loadPendingDeletes(home);
+  let finished = 0;
+  let kept = 0;
+  for (const entry of entries) {
+    const files = new Set(entry.files);
+    await discardOutputOf(entry.sessions, entry.projects).catch(() => {});
+    for (const run of await runsOf(
+      new Set(entry.sessions),
+      entry.projects,
+    ).catch(() => []))
+      files.add(run);
+    let named: Set<string>;
+    try {
+      named = files.size ? await namedFiles(files) : new Set();
+    } catch {
+      savePendingDelete(home, { ...entry, files: [...files] });
+      kept++;
+      continue;
+    }
+    for (const file of named) files.delete(file);
+    for (const id of entry.sessions) files.add(planFile(id));
+    await removeFiles(files, entry.projects);
+    if (entry.unsentImages.length) {
+      for (const path of entry.unsentImages)
+        await rm(path, { force: true, maxRetries: 3 }).catch(() => {});
+      onUnsentRemoved?.(entry.unsentImages);
+    }
+    removePendingDelete(home, entry.id);
+    finished++;
+  }
+  return { finished, kept };
+}
 
 /** UI selection belongs to the caller; execution and cleanup belong to the session. */
 export class SessionRuntimeManager {

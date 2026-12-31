@@ -31,7 +31,7 @@ export function profileTarget(profile: TerminalProfile): string {
   return `${profile.host.toLowerCase()}:${profile.port}`;
 }
 
-const NAME = /^[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,99}$/;
+const NAME = /^[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*$/;
 
 function hostAllowed(host: string): boolean {
   // A bare host: no scheme, no path, no spaces, no credentials. IPv6 in brackets.
@@ -60,12 +60,11 @@ function parseDestructiveWords(raw: unknown): string[] | undefined {
   for (const item of raw) {
     if (typeof item !== 'string') continue;
     const clean = item.trim().replace(/\s+/g, ' ');
-    if (!clean || clean.length > 128 || /[\x00-\x1f\x7f]/.test(clean)) continue;
+    if (!clean || /[\x00-\x1f\x7f]/.test(clean)) continue;
     const key = clean.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     words.push(clean);
-    if (words.length >= 128) break;
   }
   return words.length ? words : undefined;
 }
@@ -88,14 +87,14 @@ export function parseProfile(
       : entry.port === undefined
         ? defaultPort
         : undefined;
+  // TCP port range (RFC 793 / IANA): 1..65535.
   if (!port || port < 1 || port > 65535) return;
   const auth = (entry.auth ?? {}) as Record<string, unknown>;
   const secret = (value: unknown): string | undefined =>
     typeof value === 'string' && VARIABLE_NAME.test(value) ? value : undefined;
-  const text = (value: unknown, max: number): string | undefined =>
+  const text = (value: unknown): string | undefined =>
     typeof value === 'string' &&
-    value.length &&
-    value.length <= max &&
+    value.length > 0 &&
     !/[\x00-\x1f\x7f]/.test(value)
       ? value
       : undefined;
@@ -107,24 +106,23 @@ export function parseProfile(
     transport: entry.transport,
     host: entry.host,
     port,
-    ...(text(entry.user, 128) ? { user: entry.user as string } : {}),
+    ...(text(entry.user) ? { user: entry.user as string } : {}),
     ...(secret(auth.password) ? { passwordSecret: secret(auth.password) } : {}),
-    ...(text(auth.key, 4096) ? { keyPath: auth.key as string } : {}),
+    ...(text(auth.key) ? { keyPath: auth.key as string } : {}),
     ...(secret(auth.passphrase)
       ? { passphraseSecret: secret(auth.passphrase) }
       : {}),
+    // @xterm/headless enforces MINIMUM_COLS = 2 and MINIMUM_ROWS = 1.
     cols:
       typeof entry.cols === 'number' &&
       Number.isInteger(entry.cols) &&
-      entry.cols >= 20 &&
-      entry.cols <= 400
+      entry.cols >= 2
         ? entry.cols
         : DEFAULT_COLS,
     rows:
       typeof entry.rows === 'number' &&
       Number.isInteger(entry.rows) &&
-      entry.rows >= 8 &&
-      entry.rows <= 200
+      entry.rows >= 1
         ? entry.rows
         : DEFAULT_ROWS,
     ...(destructiveWords ? { destructiveWords } : {}),
@@ -223,6 +221,7 @@ export function parseTarget(
   }
   if (!hostAllowed(given)) return;
   const wanted = port ?? written ?? (transport === 'ssh' ? 22 : 23);
+  // TCP port range (RFC 793 / IANA): 1..65535.
   if (!Number.isInteger(wanted) || wanted < 1 || wanted > 65535) return;
   return { host: given, port: wanted, target: `${given}:${wanted}` };
 }

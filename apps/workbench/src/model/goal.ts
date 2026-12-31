@@ -138,11 +138,11 @@ export function nextRun(
   const next = loops.map((loop) => loop.next).filter((at) => at > now);
   return next.length ? Math.min(...next) : undefined;
 }
-/** `2 loops · next 15:52` */
+/** `loop active · next 15:52` / `2 loops active · next 15:52` */
 export function loopWords(loops: readonly LoopState[], now: number): string {
   const next = nextRun(loops, now);
   return [
-    tn(loops.length, '{n} loop', '{n} loops'),
+    tn(loops.length, 'loop active', '{n} loops active'),
     next === undefined
       ? t('due now')
       : t('next {time}', { time: clockTime(next, now) }),

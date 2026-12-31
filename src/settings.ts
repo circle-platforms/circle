@@ -21,11 +21,7 @@ import {
 import type { SessionMode } from './approvals.js';
 import { defaultAttribution, type AttributionSettings } from './attribution.js';
 import { sleepSync } from './session_lock.js';
-import {
-  migrateMcpServersFile,
-  withOldMcpServers,
-  type McpServerConfig,
-} from './mcp_config.js';
+import { mcpServersOf, type McpServerConfig } from './mcp_config.js';
 
 // Circle signs in only with an API URL and key. A `mode` or `oauth_provider` that older
 // releases wrote is dropped on load.
@@ -109,14 +105,11 @@ export interface CircleSettings {
   workflow_agents?: number;
   [key: string]: unknown;
 }
-/** Whether a value can be `workflow_agents`: a whole number from 1 to 256. */
+/** Whether a value can be `workflow_agents`: a positive safe integer. */
 export const isWorkflowAgents = (value: unknown): value is number =>
-  Number.isSafeInteger(value) &&
-  (value as number) >= 1 &&
-  (value as number) <= 256;
-/** A variable's or a secret's name: capital letters, digits and _, from a letter. */
-export const VARIABLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
-const MAX_VARIABLE = 2000;
+  Number.isSafeInteger(value) && (value as number) >= 1;
+/** A variable's or a secret's name: capital letters, digits and _, starting with a letter. */
+export const VARIABLE_NAME = /^[A-Z][A-Z0-9_]*$/;
 export const defaultAuth = (): ModelAuth => ({
   protocol: 'openai',
   base_url: '',
@@ -196,7 +189,7 @@ export function loadSettingsFromDict(
     ]),
   ) as unknown as ModelAuth;
   if (typeof auth.provider === 'string' && auth.provider.trim())
-    settings.auth.provider = auth.provider.trim().slice(0, 100);
+    settings.auth.provider = auth.provider.trim();
   settings.version = Number(raw.version || 1);
   settings.initialized = Boolean(raw.initialized);
   settings.trusted_folders = strings(raw.trusted_folders);
@@ -206,15 +199,13 @@ export function loadSettingsFromDict(
   settings.theme = theme === 'dark' || theme === 'light' ? theme : 'auto';
   const sync = isRecord(raw.knowledge_sync) ? raw.knowledge_sync : {};
   settings.knowledge_sync = {
-    server: typeof sync.server === 'string' ? sync.server.slice(0, 200) : '',
+    server: typeof sync.server === 'string' ? sync.server : '',
     binding:
       typeof sync.binding === 'string' && /^[0-9a-f]{64}$/.test(sync.binding)
         ? sync.binding
         : '',
   };
-  // A list of the format before this one is read as the current format until the file is migrated
-  settings.mcpServers = withOldMcpServers(raw);
-  delete settings.mcp_servers;
+  settings.mcpServers = mcpServersOf(raw.mcpServers);
   settings.projects = Object.fromEntries(
     Object.entries(isRecord(raw.projects) ? raw.projects : {}).flatMap(
       ([folder, entry]) =>
@@ -252,16 +243,10 @@ export function loadSettingsFromDict(
   );
   const vision = isRecord(raw.vision) ? raw.vision : {};
   settings.vision = {
-    base_url: String(vision.base_url || '')
-      .trim()
-      .slice(0, 4096),
-    model: String(vision.model || '')
-      .trim()
-      .slice(0, 200),
+    base_url: String(vision.base_url || '').trim(),
+    model: String(vision.model || '').trim(),
     api_key_ref:
-      String(vision.api_key_ref || 'vision_key')
-        .trim()
-        .slice(0, 200) || 'vision_key',
+      String(vision.api_key_ref || 'vision_key').trim() || 'vision_key',
   };
   settings.update_check =
     raw.update_check === undefined ? true : Boolean(raw.update_check);
@@ -294,17 +279,13 @@ export function loadSettingsFromDict(
   };
   const folder =
     typeof raw.workspace_folder === 'string' ? raw.workspace_folder.trim() : '';
-  settings.workspace_folder =
-    folder.length && folder.length <= 4096 ? folder : '';
+  settings.workspace_folder = folder;
   const tasks =
     typeof raw.task_folder === 'string' ? raw.task_folder.trim() : '';
-  settings.task_folder = tasks.length && tasks.length <= 4096 ? tasks : '';
+  settings.task_folder = tasks;
   settings.variables = Object.fromEntries(
     Object.entries(isRecord(raw.variables) ? raw.variables : {}).filter(
-      ([name, value]) =>
-        VARIABLE_NAME.test(name) &&
-        typeof value === 'string' &&
-        value.length <= MAX_VARIABLE,
+      ([name, value]) => VARIABLE_NAME.test(name) && typeof value === 'string',
     ),
   ) as Record<string, string>;
   return settings;
@@ -335,20 +316,7 @@ export function saveSettings(
   const path = settingsPath(ensureHome(home));
   return withPrivateJsonLock(path, () => saveSettingsUnlocked(settings, path));
 }
-/**
- * Moves the `mcp_servers` of settings.json into `mcpServers`, once, keeping a copy of the file as it was. Returns what
- * was done, for the person to read.
- */
-export function migrateMcpSettings(home = circleHome()): string[] {
-  const path = settingsPath(home);
-  if (!existsSync(path)) return [];
-  return withPrivateJsonLock(path, () =>
-    migrateMcpServersFile(path, writePrivateJson),
-  );
-}
 function saveSettingsUnlocked(settings: CircleSettings, path: string): string {
-  // A file still in the format before this one is migrated first, so the list is not written back beside its entries
-  migrateMcpServersFile(path, writePrivateJson);
   let previous: Record<string, unknown> = {};
   try {
     const raw = readJson(path);
@@ -356,8 +324,7 @@ function saveSettingsUnlocked(settings: CircleSettings, path: string): string {
   } catch {
     /* Initial setup can repair malformed settings. */
   }
-  const { mcp_servers: _old, ...next } = { ...previous, ...settings };
-  writePrivateJson(path, next);
+  writePrivateJson(path, { ...previous, ...settings });
   return path;
 }
 function transientLockError(error: unknown): boolean {
@@ -587,20 +554,6 @@ export function keepsSavedKey(saved: CircleSettings, url: string): boolean {
     return false;
   }
 }
-export function applyAuthToEnviron(
-  settings: CircleSettings,
-  home = circleHome(),
-): void {
-  const credentials = loadCredentials(home);
-  const key =
-    credentials[settings.auth.api_key_ref] || credentials.api_key || '';
-  const prefix =
-    settings.auth.protocol === 'anthropic' ? 'ANTHROPIC' : 'OPENAI';
-  if (settings.auth.base_url)
-    process.env[`${prefix}_BASE_URL`] = settings.auth.base_url;
-  if (key) process.env[`${prefix}_API_KEY`] = key;
-  if (settings.auth.model) process.env.CIRCLE_MODEL = settings.auth.model;
-}
 export const PROJECT_KEYS = [
   'model',
   'default_thinking',
@@ -721,17 +674,4 @@ export function settingsForRun(
     : { problems: [] };
   if (modelOverride) settings.auth.model = modelOverride;
   return { settings, problems };
-}
-export function withoutProjectSettings(
-  settings: CircleSettings,
-  changes: ProjectChanges,
-): CircleSettings {
-  const copy = structuredClone(settings);
-  for (const [key, [mine, theirs]] of Object.entries(changes)) {
-    if (key === 'model') {
-      if (copy.auth.model === theirs) copy.auth.model = String(mine);
-    } else if (JSON.stringify(copy[key]) === JSON.stringify(theirs))
-      copy[key] = structuredClone(mine);
-  }
-  return copy;
 }

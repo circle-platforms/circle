@@ -724,7 +724,7 @@ try {
       .textContent()) ?? '';
   assert.ok(
     enForbiddenText.includes(
-      'Sign in again, and check “Allow this client to use my bot” on the Hub confirmation page.',
+      `Configure a direct member Bearer token (format: Bearer <token>) for Hub headers.Authorization in ${settingsPath}, then retry. Disconnecting removes manual headers; add them again after reconnecting.`,
     ),
     enForbiddenText,
   );
@@ -768,7 +768,7 @@ try {
   assert.match(zhForbiddenText, /未授予机器人访问权限/);
   assert.ok(
     zhForbiddenText.includes(
-      '重新登录，并在 Hub 的确认页勾选「允许这个客户端使用我的机器人」。',
+      `请先在 ${settingsPath} 的 Hub 配置 headers.Authorization 中填入直接用户 Bearer 令牌（格式：Bearer <令牌>），然后再重试。断开连接会移除手工添加的请求头，重新连接后需要再次添加。`,
     ),
     zhForbiddenText,
   );

@@ -7,7 +7,7 @@ export async function* discoverWorkspace(
   root: string,
   state: { truncated: boolean },
   check: () => void,
-  limits = { files: 100_000, entries: 250_000, depth: 128 },
+  limits = { files: Infinity, entries: Infinity, depth: Infinity },
 ): AsyncGenerator<string> {
   let files = 0,
     visited = 0;

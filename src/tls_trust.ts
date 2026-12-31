@@ -138,15 +138,12 @@ export function trustCertificate(
 export function untrustedCertificateOf(
   error: unknown,
 ): UntrustedCertificateChallenge | undefined {
+  const seen = new WeakSet<object>();
   let current: unknown = error;
-  for (let depth = 0; current && depth < 10; depth++) {
+  while (current && typeof current === 'object' && !seen.has(current)) {
+    seen.add(current);
     if (current instanceof UntrustedCertificateError) return current.challenge;
-    if (typeof current === 'object' && current !== null) {
-      const record = current as { cause?: unknown };
-      current = record.cause;
-    } else {
-      break;
-    }
+    current = (current as { cause?: unknown }).cause;
   }
   return undefined;
 }

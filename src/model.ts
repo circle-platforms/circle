@@ -219,6 +219,12 @@ const MODEL_STUDIO_KEEPS = new Set([
  * reasoning while the parameter is on, as it says of the others.
  */
 const MODEL_STUDIO_WANTS_REASONING = 'qwen3.8-omni-flash';
+/**
+ * Hybrid thinking models on Alibaba Cloud Model Studio whose `enable_thinking` parameter defaults
+ * to `false`. As its Kimi API page had it on 2026-12-31:
+ * https://www.alibabacloud.com/help/en/model-studio/kimi-api
+ */
+const MODEL_STUDIO_ENABLE_THINKING = new Set(['kimi-k2.5', 'kimi-k2.6']);
 const INTERNAL_REMINDERS = new Set([
   'loop-guard',
   'plan-reminder',
@@ -380,6 +386,14 @@ export class GatewayModel implements ChatModel {
   private readonly turnRouting = new Map<
     string,
     { turn: string; state: string }
+  >();
+  /** Where each conversation's previous Anthropic request ended, to keep a second message cache breakpoint there. */
+  private readonly lastCacheEnd = new Map<
+    string,
+    {
+      previous?: { at: number; index: number; hash: string };
+      latest: { at: number; index: number; hash: string };
+    }
   >();
   private readonly guard: ModelGuard;
   readonly catalog: ModelCatalog;
@@ -806,7 +820,7 @@ export class GatewayModel implements ChatModel {
       ) {
         this.catalog.reportUnknownImage(this.model);
         throw new Error(
-          `the endpoint refused the request's pictures (${reason.slice(0, 300)}): ${this.model} does not read images. Until Circle quits, this conversation gives it the pictures' paths instead; send the message again. Set "models": {"${this.model}": {"images": false}} in settings.json to keep it so, or /models lists what this endpoint offers.`,
+          `the endpoint refused the request's pictures (${reason}): ${this.model} does not read images. Until Circle quits, this conversation gives it the pictures' paths instead; send the message again. Set "models": {"${this.model}": {"images": false}} in settings.json to keep it so, or /models lists what this endpoint offers.`,
           { cause: error },
         );
       }
@@ -1315,6 +1329,11 @@ export class GatewayModel implements ChatModel {
       const reasoned = answers.filter(
         (message) => 'reasoning_content' in message,
       );
+      // On OpenAI-compatible connections, `this.effort === ''` is the default ("no explicit depth
+      // override"; see `defaultEffort('openai', '') === ''`). Only `request.effort === ''` disables
+      // thinking for a call (e.g. title generation), matching lines 1107, 1343, and 2343.
+      if (MODEL_STUDIO_ENABLE_THINKING.has(model))
+        Object.assign(body, { enable_thinking: request.effort !== '' });
       // A model that Model Studio does not give earlier reasoning by default would be sent it
       // back for nothing: a request that has some asks for it to be read.
       if (reasoned.length && !MODEL_STUDIO_KEEPS.has(model))
@@ -1366,15 +1385,14 @@ export class GatewayModel implements ChatModel {
    * A Claude model behind an OpenAI-format endpoint (OpenRouter, a relay) caches only where
    * the request says, as on Anthropic's own endpoint; every other model there caches by
    * itself. The breakpoints go where such endpoints read them: on the text of the system
-   * prompt and of the last user message, and one at the top of the request, which the
-   * endpoint moves to the end of the conversation.
+   * prompt, the last user message, and the last message whatever its role, plus one at the
+   * top of the request, which the endpoint moves to the end of the conversation.
    */
   private markChatCache(body: ChatCompletionCreateParamsStreaming): void {
     const cache = this.cacheBreakpoint();
     if (!cache || !/claude/i.test(this.model)) return;
     const mark = (message: ChatCompletionMessageParam | undefined): void => {
-      if (!message || (message.role !== 'system' && message.role !== 'user'))
-        return;
+      if (!message || !message.content) return;
       const parts =
         typeof message.content === 'string'
           ? message.content.trim()
@@ -1386,8 +1404,14 @@ export class GatewayModel implements ChatModel {
       parts[last] = { ...parts[last]!, cache_control: cache } as never;
       message.content = parts as never;
     };
-    mark(body.messages[0]);
-    mark(body.messages.findLast((message) => message.role === 'user'));
+    const first = body.messages[0];
+    mark(first);
+    const lastUser = body.messages.findLast(
+      (message) => message.role === 'user',
+    );
+    if (lastUser !== first) mark(lastUser);
+    const last = body.messages.at(-1);
+    if (last !== first && last !== lastUser) mark(last);
     (body as unknown as Record<string, unknown>).cache_control = cache;
   }
   /**
@@ -1694,7 +1718,24 @@ export class GatewayModel implements ChatModel {
       !this.rejectedThinking.has(thinkingIdentity(message))
     );
   }
-  private responsesBody(request: ModelRequest): ResponseCreateParamsStreaming {
+  /** Plain reasoning text goes back as `reasoning_text` only to the connection that wrote it. */
+  private replaysPlainReasoning(
+    message: Message,
+    { omitted } = this.reasoningRules(),
+  ): boolean {
+    return (
+      this.settings.models[this.model]?.replay_reasoning !== false &&
+      !omitted.has('reasoning_text') &&
+      Boolean(message.thinking?.trim()) &&
+      Boolean(message.content?.trim() || message.tool_calls?.length) &&
+      message.thinking_scope === this.thinkingScope &&
+      !this.rejectedThinking.has(thinkingIdentity(message))
+    );
+  }
+  private responsesBody(
+    request: ModelRequest,
+    rules = this.reasoningRules(),
+  ): ResponseCreateParamsStreaming {
     const input: ResponseInputItem[] = [];
     const text = (role: 'user' | 'developer', content: string) =>
       input.push({
@@ -1734,8 +1775,14 @@ export class GatewayModel implements ChatModel {
               typeof item.encrypted_content === 'string'
             )
               input.push(item as unknown as ResponseReasoningItem);
+        if (input.length === sent && this.replaysPlainReasoning(message, rules))
+          input.push({
+            type: 'reasoning',
+            summary: [],
+            content: [{ type: 'reasoning_text', text: message.thinking! }],
+          } as unknown as ResponseReasoningItem);
         if (
-          this.fillReasoning &&
+          rules.filled &&
           input.length === sent &&
           (message.content?.trim() || message.tool_calls?.length)
         )
@@ -1842,9 +1889,22 @@ export class GatewayModel implements ChatModel {
     request: ModelRequest,
     retrySend: (failure: unknown) => void,
   ): Promise<ModelResponse> {
-    const { filled } = this.reasoningRules();
+    const rules = this.reasoningRules();
+    const sentPlain = request.messages.some(
+      (message) =>
+        message.role === 'assistant' &&
+        !message.reasoning_items?.some(
+          (item) =>
+            isRecord(item) &&
+            item.type === 'reasoning' &&
+            typeof item.encrypted_content === 'string',
+        ) &&
+        this.replaysPlainReasoning(message, rules),
+    );
     try {
-      return await this.sendResponses(request);
+      const response = await this.sendResponses(request, rules);
+      if (sentPlain) this.takesReasoning = true;
+      return response;
     } catch (error) {
       request.signal.throwIfAborted();
       const replayed = isEncryptedReasoningError(error)
@@ -1853,20 +1913,63 @@ export class GatewayModel implements ChatModel {
               message.role === 'assistant' && this.replaysReasoning(message),
           )
         : [];
-      if (!replayed.length && !this.asksForReasoning(error, filled))
-        throw error;
-      retrySend(error);
-      // The endpoint cannot read this history's reasoning (another account, or an
-      // expired key). Send those turns once more without it, as Anthropic's signed
-      // thinking is dropped after the same kind of rejection.
-      for (const message of replayed)
-        this.rejectedThinking.add(thinkingIdentity(message));
-      try {
-        request.notice?.({ event: 'thinking_signature_retry' });
-      } catch {
-        /* Display subscribers cannot stop recovery. */
+      if (replayed.length) {
+        retrySend(error);
+        // The endpoint cannot read this history's reasoning (another account, or an
+        // expired key). Send those turns once more without it, as Anthropic's signed
+        // thinking is dropped after the same kind of rejection.
+        for (const message of replayed)
+          this.rejectedThinking.add(thinkingIdentity(message));
+        try {
+          request.notice?.({ event: 'thinking_signature_retry' });
+        } catch {
+          /* Display subscribers cannot stop recovery. */
+        }
+        return this.completeResponses(request, retrySend);
       }
-      return this.sendResponses(request);
+      if (this.asksForReasoning(error, rules.filled)) {
+        retrySend(error);
+        try {
+          request.notice?.({ event: 'thinking_signature_retry' });
+        } catch {
+          /* Display subscribers cannot stop recovery. */
+        }
+        return this.completeResponses(request, retrySend);
+      }
+      const status = httpStatus(error);
+      const refusesPlain =
+        sentPlain &&
+        (status === 400 || status === 422) &&
+        !isMissingReasoningError(error) &&
+        (/\breasoning_text\b/i.test(String(error)) ||
+          isReasoningContentError(error, new Set(['reasoning'])));
+      if (refusesPlain) {
+        retrySend(error);
+        this.omitReasoning.add('reasoning_text');
+        try {
+          request.notice?.({ event: 'thinking_signature_retry' });
+        } catch {
+          /* Display subscribers cannot stop recovery. */
+        }
+        return this.completeResponses(request, retrySend);
+      }
+      if (sentPlain && !this.takesReasoning && isUnexplainedRefusal(error)) {
+        retrySend(error);
+        this.omitReasoning.add('reasoning_text');
+        try {
+          request.notice?.({ event: 'thinking_signature_retry' });
+        } catch {
+          /* Display subscribers cannot stop recovery. */
+        }
+        try {
+          return await this.completeResponses(request, retrySend);
+        } catch {
+          request.signal.throwIfAborted();
+          this.omitReasoning.delete('reasoning_text');
+          throw error;
+        }
+      }
+      throw error;
     }
   }
   /**
@@ -1901,8 +2004,11 @@ export class GatewayModel implements ChatModel {
     while (this.turnRouting.size > TURN_ROUTING_KEPT)
       this.turnRouting.delete(this.turnRouting.keys().next().value!);
   }
-  private async sendResponses(request: ModelRequest): Promise<ModelResponse> {
-    const body = this.responsesBody(request);
+  private async sendResponses(
+    request: ModelRequest,
+    rules = this.reasoningRules(),
+  ): Promise<ModelResponse> {
+    const body = this.responsesBody(request, rules);
     this.configureBody(body as unknown as Record<string, unknown>);
     const observe = this.observeRequest(request, {
       system: body.instructions,
@@ -2370,46 +2476,115 @@ export class GatewayModel implements ChatModel {
     return body;
   }
   /**
-   * Marks the two places an Anthropic endpoint may cache up to. It caches nothing unasked,
+   * Marks the places an Anthropic endpoint may cache up to. It caches nothing unasked,
    * so without them every step pays for the whole conversation again. The end of the system
    * prompt holds the tools too, which are rendered before it, and stays readable when the
-   * conversation is compacted or a new one starts in the same folder. The end of the
-   * conversation moves with every request: the next one reads this one back and writes only
-   * what was added. The request's own blocks are marked, never the stored message's.
+   * conversation is compacted or a new one starts in the same folder. One message breakpoint
+   * stays where the previous request ended (when its prefix still matches), and one moves to
+   * the end of the current conversation. The request's own blocks are marked, never the stored
+   * message's.
    */
-  private markCache(body: MessageCreateParamsNonStreaming): boolean {
+  private markCache(
+    body: MessageCreateParamsNonStreaming,
+    cacheKey = '',
+  ): boolean {
     const cache = this.cacheBreakpoint();
     if (!cache) return false;
+    const isMarkable = (block: ContentBlockParam): boolean =>
+      ['text', 'image', 'document', 'tool_use', 'tool_result'].includes(
+        block.type,
+      ) &&
+      (block.type !== 'text' || Boolean(block.text.trim()));
+    const findLast = (): { at: number; index: number } | undefined => {
+      for (let at = body.messages.length - 1; at >= 0; at--) {
+        const content = body.messages[at]!.content;
+        if (!Array.isArray(content)) continue;
+        for (let index = content.length - 1; index >= 0; index--) {
+          if (isMarkable(content[index]!)) return { at, index };
+        }
+      }
+      return undefined;
+    };
+    const hashAt = (at: number, index: number): string => {
+      const content = body.messages[at]!.content as ContentBlockParam[];
+      return createHash('sha256')
+        .update(
+          JSON.stringify(
+            {
+              tools: body.tools,
+              system: body.system,
+              messages: [
+                ...body.messages.slice(0, at),
+                { ...body.messages[at]!, content: content.slice(0, index + 1) },
+              ],
+            },
+            (key, value) => (key === 'cache_control' ? undefined : value),
+          ),
+        )
+        .digest('hex');
+    };
+    // Hash before mutating body.system or any message block with cache_control.
+    const current = findLast();
+    const currentHash = current ? hashAt(current.at, current.index) : undefined;
+    const entry = this.lastCacheEnd.get(cacheKey);
+    const sameAsLatest =
+      current !== undefined &&
+      currentHash !== undefined &&
+      entry !== undefined &&
+      entry.latest.at === current.at &&
+      entry.latest.index === current.index &&
+      entry.latest.hash === currentHash;
+    const candidate = sameAsLatest ? entry.previous : entry?.latest;
+    let previous: { at: number; index: number; hash: string } | undefined;
+    if (
+      current &&
+      candidate &&
+      candidate.at < body.messages.length &&
+      !(candidate.at === current.at && candidate.index === current.index)
+    ) {
+      const content = body.messages[candidate.at]!.content;
+      if (
+        Array.isArray(content) &&
+        candidate.index < content.length &&
+        isMarkable(content[candidate.index]!) &&
+        hashAt(candidate.at, candidate.index) === candidate.hash
+      )
+        previous = candidate;
+    }
     let marked = false;
     if (typeof body.system === 'string' && body.system.trim()) {
       body.system = [{ type: 'text', text: body.system, cache_control: cache }];
       marked = true;
     }
-    for (let at = body.messages.length - 1; at >= 0; at--) {
-      const content = body.messages[at]!.content;
-      if (!Array.isArray(content)) continue;
-      for (let index = content.length - 1; index >= 0; index--) {
-        const block = content[index]!;
-        // Thinking takes no breakpoint, and Anthropic refuses an empty text block.
-        if (
-          !['text', 'image', 'document', 'tool_use', 'tool_result'].includes(
-            block.type,
-          ) ||
-          (block.type === 'text' && !block.text.trim())
-        )
-          continue;
-        content[index] = {
-          ...block,
-          cache_control: cache,
-        } as ContentBlockParam;
-        return true;
-      }
+    if (!current || currentHash === undefined) return marked;
+    if (previous) {
+      const content = body.messages[previous.at]!
+        .content as ContentBlockParam[];
+      content[previous.index] = {
+        ...content[previous.index]!,
+        cache_control: cache,
+      } as ContentBlockParam;
     }
-    return marked;
+    const content = body.messages[current.at]!.content as ContentBlockParam[];
+    content[current.index] = {
+      ...content[current.index]!,
+      cache_control: cache,
+    } as ContentBlockParam;
+    this.lastCacheEnd.delete(cacheKey);
+    this.lastCacheEnd.set(cacheKey, {
+      ...(previous ? { previous } : {}),
+      latest: { at: current.at, index: current.index, hash: currentHash },
+    });
+    while (this.lastCacheEnd.size > TURN_ROUTING_KEPT)
+      this.lastCacheEnd.delete(this.lastCacheEnd.keys().next().value!);
+    return true;
   }
   private async sendAnthropic(request: ModelRequest): Promise<ModelResponse> {
     const body = this.anthropicBody(request);
-    const cached = this.markCache(body);
+    const cached = this.markCache(
+      body,
+      request.cacheKey ?? request.conversation,
+    );
     this.configureBody(body as unknown as Record<string, unknown>);
     // Breakpoints sit on blocks, not at the top of the body where the sent fields are read.
     if (cached) this.sentParameters.getStore()?.add('cache_control');

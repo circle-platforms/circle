@@ -73,6 +73,10 @@ export interface ComposerHost {
   files(partial: string, limit: number, walk: FileWalk): string[];
   /** The folders a path after `/cd` can become. */
   folders?(partial: string, limit: number): string[];
+  /** Called after `ctrl+y` restores killed text and its paste mappings. */
+  onRestorePastes?(pastes: ReadonlyMap<string, string>): void;
+  /** Called after a cut replaces the kill ring and its paste mappings. */
+  onStashChanged?(killedPastes: ReadonlyMap<string, string>): void;
 }
 
 function cellWidth(char: string): number {
@@ -281,6 +285,7 @@ export class Composer {
   private submitted = new Map<number, string>();
   private nextPaste = 1;
   private killed = '';
+  private killedPastes = new Map<string, string>();
   private dismissed?: string;
   // The @ word that was looked up last, and the walk that is kept for it
   private lookup?: { start: number; word: string; walk: FileWalk };
@@ -310,6 +315,9 @@ export class Composer {
   /** Clear the draft and keep it for ctrl+y. */
   stashClear(): void {
     this.killed = this.state.draft;
+    this.killedPastes = new Map(
+      Object.entries(this.pastesOf(this.state.draft) ?? {}),
+    );
     this.clear();
   }
   insert(text: string): void {
@@ -330,8 +338,11 @@ export class Composer {
   /** Delete `start..end`; ctrl+y puts it back. */
   private cut(start: number, end: number): void {
     if (start >= end) return;
-    this.killed = this.chars.slice(start, end).join('');
+    const cutText = this.chars.slice(start, end).join('');
+    this.killed = cutText;
+    this.killedPastes = new Map(Object.entries(this.pastesOf(cutText) ?? {}));
     this.remove(start, end);
+    this.host.onStashChanged?.(this.killedPastes);
   }
   private wordStart(at: number): number {
     const chars = this.chars;
@@ -500,8 +511,16 @@ export class Composer {
     else if (key === 'ctrl+k') this.cut(cursor, length);
     else if (key === 'ctrl+y') {
       if (this.killed) {
+        for (const [token, value] of this.killedPastes) {
+          const id = Number(token);
+          if (!this.pastes.has(id)) {
+            this.pastes.set(id, value);
+            this.nextPaste = Math.max(this.nextPaste, id + 1);
+          }
+        }
         this.insert(this.killed);
         this.host.flash('');
+        this.host.onRestorePastes?.(this.killedPastes);
       }
     } else if (
       char &&

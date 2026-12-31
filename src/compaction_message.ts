@@ -1,12 +1,27 @@
 // The message that stands in a request for what a compaction replaced: the user's messages word
 // for word, the summary of the rest, where the whole of it can be read, and how to go on.
+import { SKILL_ARGUMENTS } from './conversation_files.js';
 import { tokenLen } from './middleware/tool_result_prune.js';
 import type { MediaAttachment, Message } from './types.js';
 
-/** What the user's messages take at most beside a summary, however large the window is. */
-export const QUOTE_TOKENS = 20_000;
 /** The least a message is quoted in: fewer tokens would say nothing of it. */
 const LEAST_QUOTE = 100;
+const QUESTION_PANEL_HEADER =
+  'The user answered in the question panel (an empty answer means the user left it unanswered):\n';
+const SECRET_QUESTIONS_HEADER = '\n\nSECRET_QUESTIONS — ';
+const REFUSAL_REASON =
+  /The user rejected this tool call\.[\s\S]*? The user said: ([\s\S]+)$/;
+
+type QuoteKind =
+  | 'user message'
+  | 'goal text'
+  | '/skill arguments'
+  | 'question-panel answer'
+  | 'refusal reason';
+interface QuoteItem {
+  kind: QuoteKind;
+  text: string;
+}
 
 /** What a session keeps of its last summary for that message, beside where the summary ends. */
 export interface SummaryText {
@@ -34,18 +49,23 @@ const endsTurn = (message: Message): boolean =>
   message.role === 'assistant' && !message.tool_calls?.length;
 
 /** The start and the end of a text, so that it costs `tokens` at most, with what is missing. */
-function withoutMiddle(text: string, tokens: number): string {
+function withoutMiddle(
+  text: string,
+  tokens: number,
+  historyPath?: string,
+): string {
   // A token holds eight units of a text at most: what is further from both ends is not kept
   const reach = tokens * 8;
   const characters = Array.from(
     text.length > reach * 2 ? text.slice(0, reach) + text.slice(-reach) : text,
   );
+  const where = historyPath ? `; full history: ${historyPath}` : '';
   let keep = Math.min(characters.length - 1, tokens * 4);
   for (;;) {
     const ahead = Math.ceil(keep * 0.6);
     const start = characters.slice(0, ahead).join('');
     const end = characters.slice(characters.length - (keep - ahead)).join('');
-    const cut = `${start}\n[… ${text.length - start.length - end.length} characters left out …]\n${end}`;
+    const cut = `${start}\n[… ${text.length - start.length - end.length} characters left out${where} …]\n${end}`;
     const cost = tokenLen(cut);
     if (keep < 1 || cost <= tokens) return cut;
     keep = Math.floor(Math.min(keep * 0.98, (keep * tokens) / cost));
@@ -94,41 +114,90 @@ function written(message: Message, media: readonly MediaAttachment[]): string {
       : []),
   ].join('\n');
 }
+function quoteItem(
+  message: Message,
+  at: number,
+  turn: number,
+  media: readonly MediaAttachment[],
+): QuoteItem | undefined {
+  if (
+    isPrompt(message) &&
+    !message.shell &&
+    (!message.internal || message.internal === 'goal' || at >= turn)
+  ) {
+    const text = written(message, media);
+    return text.trim()
+      ? {
+          kind: message.internal === 'goal' ? 'goal text' : 'user message',
+          text,
+        }
+      : undefined;
+  }
+  if (message.role === 'user' && message.internal === 'skill') {
+    const args = SKILL_ARGUMENTS.exec(message.content)?.[1];
+    return args?.trim()
+      ? { kind: '/skill arguments', text: `User arguments: ${args}` }
+      : undefined;
+  }
+  if (message.role === 'tool' && message.name === 'question') {
+    const start = message.content.indexOf(QUESTION_PANEL_HEADER);
+    if (start < 0) return undefined;
+    const stop = message.content.indexOf(SECRET_QUESTIONS_HEADER, start);
+    const text = message.content
+      .slice(start, stop < 0 ? undefined : stop)
+      .trim();
+    return text ? { kind: 'question-panel answer', text } : undefined;
+  }
+  if (message.role === 'tool' && message.status === 'error') {
+    const reason = REFUSAL_REASON.exec(message.content)?.[1];
+    return reason?.trim()
+      ? {
+          kind: 'refusal reason',
+          text: `The user rejected ${message.name ?? 'tool call'}. The user said: ${reason}`,
+        }
+      : undefined;
+  }
+  return undefined;
+}
+function describeKinds(items: readonly QuoteItem[]): string {
+  const counts = new Map<QuoteKind, number>();
+  for (const item of items)
+    counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+  return [...counts.entries()].map(([kind, n]) => `${n} ${kind}`).join(', ');
+}
 const row = (text: string): string =>
   `<user_message>\n${text}\n</user_message>`;
 
 /**
- * The user's messages among those a summary replaced, word for word, so that no summary, and no
- * summary of a summary, changes what was asked for. When they come to more than `tokens`, the
- * last one, which the work under way answers, and the first, which often says what all of it is
- * for, go before the others, and of these the latest; none takes more than half of what is left
- * while others wait for it, and one that is given in part gives its start and its end. The
- * prompt of a goal or a loop counts while its turn goes on: it is sent again with the next.
+ * The user's words among those a summary replaced, word for word, including `/skill` arguments,
+ * question-panel answers, refusal reasons and goal text, so that no summary, and no summary of a
+ * summary, changes what was asked for. When they come to more than `tokens`, the last one,
+ * which the work under way answers, and the first, which often says what all of it is for, go
+ * before the others, and of these the latest; none takes more than half of what is left while
+ * others wait for it, and one that is given in part gives its start and its end. Whatever does
+ * not fit is listed explicitly with `historyPath`, also when nothing fits.
  */
 export function quotedMessages(
   replaced: readonly Message[],
   tokens: number,
   media: readonly MediaAttachment[] = [],
+  historyPath?: string,
 ): string {
+  const budget = Math.max(0, tokens);
   const turn = turnStart(replaced);
-  const texts = replaced
-    .filter(
-      (message, at) =>
-        isPrompt(message) &&
-        !message.shell &&
-        (!message.internal || at >= turn),
-    )
-    .map((message) => written(message, media))
-    .filter((text) => text.trim());
-  if (!texts.length) return '';
-  const last = texts.length - 1;
-  const order = [...new Set([last, 0, ...[...texts.keys()].reverse()])];
+  const items = replaced.flatMap((message, at) => {
+    const item = quoteItem(message, at, turn, media);
+    return item ? [item] : [];
+  });
+  if (!items.length) return '';
+  const last = items.length - 1;
+  const order = [...new Set([last, 0, ...[...items.keys()].reverse()])];
   // No more than is asked for has to be counted of a text that is longer
-  const cost = texts.map((text) =>
-    text.length > tokens * 8 ? tokens + 1 : tokenLen(row(text)),
+  const cost = items.map((item) =>
+    item.text.length > budget * 8 ? budget + 1 : tokenLen(row(item.text)),
   );
-  const share = texts.map(() => 0);
-  let left = tokens;
+  const share = items.map(() => 0);
+  let left = budget;
   for (const half of [2, 1])
     for (const at of order) {
       const more = Math.min(cost[at]! - share[at]!, Math.floor(left / half));
@@ -136,26 +205,33 @@ export function quotedMessages(
       left -= more;
     }
   const rows: string[] = [];
-  let missing = 0;
+  let missing: QuoteItem[] = [];
   const sayMissing = () => {
-    if (missing)
+    if (missing.length)
       rows.push(
-        `[${missing} ${missing === 1 ? 'message' : 'messages'} left out here]`,
+        `[${missing.length} user ${missing.length === 1 ? 'item' : 'items'} left out (${describeKinds(missing)}) because there is no room in the request${historyPath ? `; full history: ${historyPath}` : ''}]`,
       );
-    missing = 0;
+    missing = [];
   };
-  for (const [at, text] of texts.entries()) {
+  for (const [at, item] of items.entries()) {
     const whole = share[at]! >= cost[at]!;
     if (!whole && share[at]! < LEAST_QUOTE) {
-      missing++;
+      missing.push(item);
       continue;
     }
     sayMissing();
     rows.push(
-      row(whole ? text : withoutMiddle(text, share[at]! - tokenLen(row('')))),
+      row(
+        whole
+          ? item.text
+          : withoutMiddle(
+              item.text,
+              share[at]! - tokenLen(row('')),
+              historyPath,
+            ),
+      ),
     );
   }
-  if (!rows.length) return '';
   sayMissing();
   return rows.join('\n');
 }
@@ -191,10 +267,19 @@ export function summaryMessage(
     return message;
   }
   const media = summary.media ? mediaUnderWay(replaced) : [];
-  const quotes = quotedMessages(replaced, summary.quoteTokens ?? 0, media);
+  const quotes = quotedMessages(
+    replaced,
+    summary.quoteTokens ?? 0,
+    media,
+    summary.historyPath,
+  );
   message.content = [
     ...(quotes
-      ? [`The user's messages so far, word for word:\n${quotes}`]
+      ? [
+          quotes.includes('<user_message>')
+            ? `The user's messages so far, word for word:\n${quotes}`
+            : quotes,
+        ]
       : []),
     message.content,
     ...(summary.historyPath

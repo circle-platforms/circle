@@ -14,7 +14,7 @@ export function sessionSearchText(
         (message.role === 'user' || message.role === 'assistant') &&
         !message.internal,
     )
-    .map((message) => (message.display || message.content || '').slice(0, 8000))
+    .map((message) => message.display || message.content || '')
     .join('\n');
   return `${session.title}\n${session.id}\n${session.workspace}\n${body}`;
 }

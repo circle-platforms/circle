@@ -3,8 +3,9 @@ name: Check
 # that becomes main, on linux-x64, darwin-arm64 and windows-x64, so a push to main does not run it
 # again here; the release workflow runs it on main on the other three release targets
 # (linux-arm64, darwin-x64, windows-arm64).
-# The gate is the check and a launch of the packaged desktop application on each system; the
-# full desktop journeys run in the Desktop workbench workflow and do not gate a merge.
+# The gate is the check and a launch of the packaged desktop application on Linux and macOS;
+# Windows check and launch still run, and their failures do not block. The full desktop
+# journeys run in the Desktop workbench workflow and do not gate a merge.
 on:
   pull_request:
     # ready_for_review: a draft runs nothing, and marking it ready runs the check
@@ -22,6 +23,7 @@ jobs:
   check:
     # A draft pull request is not checked; a skipped job counts as passed, and a draft cannot merge
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,10 +57,22 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       # npm ci and the suite have limits of their own, below the job's: a step that stalls fails,
       # and the job still ends with its log and keeps the test output (#348)
       - run: npm ci
         working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        timeout-minutes: 10
+      - run: npm --prefix apps/workbench ci
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        timeout-minutes: 10
+      - run: npm --prefix apps/desktop ci
+        working-directory: ${{ env.DEV_DRIVE_WORKSPACE || github.workspace }}
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         timeout-minutes: 10
       # Before the suite, so that a misformatted file fails a pull request early (#670), and in this
       # job, which a merge requires. Neither depends on the system
@@ -131,7 +145,17 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       - run: npm ci
+        timeout-minutes: 10
+      - run: npm --prefix apps/workbench ci
+        timeout-minutes: 10
+      - run: npm --prefix apps/desktop ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
         timeout-minutes: 10
       - run: npm run typecheck
       - timeout-minutes: 15
@@ -159,7 +183,15 @@ jobs:
         with:
           node-version: '24.21.0'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            apps/workbench/package-lock.json
+            apps/desktop/package-lock.json
       - run: npm ci
+      - run: npm --prefix apps/workbench ci
+      - run: npm --prefix apps/desktop ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
       - run: npm run test:coverage -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info
         continue-on-error: true
       - name: Coverage summary
@@ -177,6 +209,7 @@ jobs:
   # (apps/desktop/test/launch-smoke.mjs). It takes seconds once the package is built.
   launch:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:

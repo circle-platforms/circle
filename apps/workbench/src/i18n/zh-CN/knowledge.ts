@@ -15,8 +15,8 @@ export const knowledge = {
   'written to my knowledge': '已写入我的知识',
   'open (action)': '打开',
   'memory in this session': '本会话的记忆',
-  '{n} team document': '团队 {n} 篇',
-  '{n} team documents': '团队 {n} 篇',
+  '{n} team document': '公共空间 {n} 篇',
+  '{n} team documents': '公共空间 {n} 篇',
   '{n} document of mine': '我的 {n} 篇',
   '{n} documents of mine': '我的 {n} 篇',
   '{n} partly loaded': '{n} 篇部分加载',
@@ -33,18 +33,21 @@ export const knowledge = {
   'Keep only on this device?': '改为仅保存在本机？',
   'Keep only on this device': '改为仅保存在本机',
   'local-only content cannot be shared to the team':
-    '仅保存在本机时不能分享到团队',
+    '仅保存在本机时不能分享到公共空间',
 
   'files unavailable': '文件不可用',
-  'import workflow or skill…': '导入工作流或技能…',
+  'import workflow or skill…': '导入工作流或 skill…',
   'import a workflow or skill folder, then choose whether to install it':
-    '导入工作流或技能文件夹，再选择是否安装',
+    '导入工作流或 skill 文件夹，再选择是否安装',
   'only the manifest syncs; files require a separate installation on each device':
     '仅同步清单，每台设备仍需分别安装文件',
   'sync settings': '同步设置',
+  'synced content': '同步内容',
+  'none (sync not offered by this server)': '无（该服务器未提供同步）',
+  'personal workflows and skills': '本人工作流与 skill',
   'new folder…': '新建文件夹…',
   'import file…': '导入文件…',
-  'this replaces the matching team memory': '此操作将替换匹配的团队记忆',
+  'this replaces the matching team memory': '此操作将替换匹配的公共空间记忆',
   'partially loaded in this session': '本会话已部分加载',
   'earlier content is loaded in this session': '本会话已加载先前内容',
   'not loaded in this session': '本会话未加载',
@@ -57,7 +60,7 @@ export const knowledge = {
   'kept only on this device': '已改为仅保存在本机',
   'confirm sync to server': '确认同步到服务器',
   'confirm connection': '确认使用此连接',
-  'confirm share to team': '确认分享到团队',
+  'confirm share to team': '确认分享到公共空间',
   'confirm delete': '确认删除',
   'confirm replace': '确认替换',
   'confirm create': '确认新建',
@@ -68,7 +71,7 @@ export const knowledge = {
   'confirm add': '确认添加',
   'confirm import': '确认导入',
   'confirm save': '确认保存',
-  'shared to team': '已分享到团队',
+  'shared to team': '已分享到公共空间',
   'conflict resolved': '已处理冲突',
   created: '已新建',
   moved: '已移动',
@@ -107,8 +110,8 @@ export const knowledge = {
   'finish the turn in an editable conversation first':
     '先等待当前处理完成，再使用可编辑的会话',
   'folder shares that become unavailable': '将失效的文件夹分享',
-  'generic skill': '通用技能',
-  'generic skills': '通用技能',
+  'generic skill': '通用 skill',
+  'generic skills': '通用 skill',
   'install files': '安装文件',
   'install files…': '安装文件…',
   knowledge: '知识库',
@@ -139,13 +142,13 @@ export const knowledge = {
   'only on this device…': '仅保存在本机…',
   'open original': '打开原文',
   'partial results': '部分结果',
-  'pending team shares': '等待完成的团队分享',
+  'pending team shares': '等待完成的公共空间分享',
   'pending verification': '待验证',
   'personal copies on the sync server and folder shares are removed; local copies and independent team copies remain':
-    '将清除同步服务器上的本人副本并使文件夹分享失效；本机副本和独立的团队副本保留',
+    '将清除同步服务器上的本人副本并使文件夹分享失效；本机副本和独立的公共空间副本保留',
   'personal content': '本人内容',
   'personal copies are being removed; local copies and team copies remain':
-    '正在清除本人副本，本机副本和团队副本保留',
+    '正在清除本人副本，本机副本和公共空间副本保留',
   'refresh session memory': '刷新会话记忆',
   'expand quotation': '展开摘录',
   'collapse quotation': '收起摘录',
@@ -154,8 +157,8 @@ export const knowledge = {
   'resolve conflict…': '处理冲突…',
   'resolve the conflict before changing this item':
     '先处理此内容的冲突，再进行修改',
-  'retained local content is used for this account’s personal sync':
-    '保留的本机内容将用于此账户的本人空间同步',
+  'only content types accepted by this server will sync with this account; other content stays on this device':
+    '只同步这台服务器声明接收的类型，其余内容留在本机',
   scope: '范围',
   'search memory': '搜索记忆',
   'search workflows': '搜索工作流',
@@ -171,37 +174,37 @@ export const knowledge = {
   'select a connection': '选择连接',
   'select a folder': '选择文件夹',
   'select an item to view its sources and actions': '选择内容以查看来源和操作',
-  'share to team': '分享到团队',
-  'share to team…': '分享到团队…',
+  'share to team': '分享到公共空间',
+  'share to team…': '分享到公共空间…',
   'shared with me': '与我共享',
   'sign in again': '重新登录',
   'sign in required': '需要重新登录',
   'sources {n}': '来源 {n}',
   'sources · {n}': '来源 · {n}',
   'switch to sync to server before sharing to the team':
-    '需要先切换为“同步到服务器”，再分享到团队',
+    '需要先切换为“同步到服务器”，再分享到公共空间',
   sync: '同步',
   'sync incomplete': '同步未完成',
   'sync mode': '同步方式',
   'sync now': '立即同步',
   'sync this version before sharing to the team':
-    '先完成此内容的同步，再分享到团队',
+    '先完成此内容的同步，再分享到公共空间',
   synced: '已同步',
-  team: '团队',
-  'team copies preserved': '保留的团队副本',
-  'team folder': '团队文件夹',
-  'team memory': '团队记忆',
+  team: '公共空间',
+  'team copies preserved': '保留的公共空间副本',
+  'team folder': '公共空间文件夹',
+  'team memory': '公共空间记忆',
   'the checked content is saved locally after confirmation':
     '确认后将保存已检查的本机内容',
   'the current item is removed; earlier content remains in version history':
     '将移除此内容，先前内容保留在版本记录中',
   'the source must be verified before sharing to the team':
-    '来源验证通过后才能分享到团队',
+    '来源验证通过后才能分享到公共空间',
   'this content contains credentials or could not be inspected':
     '内容含凭据或未能完整检查，请移除敏感信息后重试',
   'this content exceeds the knowledge or memory limit':
     '内容超出知识或记忆限制，请缩减后重试',
-  'this creates an independent team copy': '此操作将创建独立的团队副本',
+  'this creates an independent team copy': '此操作将创建独立的公共空间副本',
   'this folder has no knowledge': '这个文件夹还没有知识',
   'this preview expired; check again before confirming':
     '预检已失效，请重新检查后确认',
@@ -234,8 +237,8 @@ export const knowledge = {
   'confirm removing the personal copies on the server’s page by {time}; Circle finishes the change then':
     '请在 {time} 前到服务器的页面上确认删除本人副本，确认后 Circle 会完成这次更改',
   'open the page': '打开页面',
-  'personal content will sync to this server; you can switch to only on this device at any time':
-    '本人空间的内容会同步到这台服务器，随时可以改成“仅保存在本机”',
+  'only content types accepted by this server will sync to this server; everything else stays on this device. You can switch to only on this device at any time':
+    '只同步这台服务器声明接收的类型，其余留在本机；随时可以改成“仅保存在本机”',
   'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available':
-    '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到团队，也不读取团队记忆',
+    '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到公共空间，也不读取公共空间记忆',
 };

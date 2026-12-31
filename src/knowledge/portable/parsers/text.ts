@@ -98,15 +98,6 @@ function parse(
       if (to > lines.length) return null;
       return fragment(from, to);
     },
-    listSelectors(prefix = '', options = {}) {
-      const out: string[] = [];
-      const limit = options.limit ?? Number.POSITIVE_INFINITY;
-      for (let n = 1; n <= lines.length && out.length < limit; n++) {
-        const selector = `l/${n}`;
-        if (selector.startsWith(prefix)) out.push(selector);
-      }
-      return out;
-    },
     summary() {
       return {
         parser: KEY,

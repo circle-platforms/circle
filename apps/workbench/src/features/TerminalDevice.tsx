@@ -34,6 +34,7 @@ import {
   onCodeFontLoaded,
   TYPE_ATTRIBUTES,
 } from '../code-font';
+import { useTerminalScreenReader } from '../terminal-accessibility';
 
 // The emulator's colours come from Circle's own palette, so the screen sits on the
 // window: background, text and the sixteen ANSI slots alike, refreshed on a theme switch.
@@ -174,6 +175,7 @@ export function DeviceSurface({
 }) {
   const host = desktopHost();
   const activeId = row?.id ?? '';
+  const screenReaderMode = useTerminalScreenReader();
   const screenRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | undefined>(undefined);
   const fitRef = useRef<FitAddon | undefined>(undefined);
@@ -181,10 +183,16 @@ export function DeviceSurface({
   holder.current = { activeId, held: row?.held ?? '', sessionId };
 
   useEffect(() => {
+    const term = termRef.current;
+    if (term) term.options.screenReaderMode = screenReaderMode;
+  }, [screenReaderMode]);
+
+  useEffect(() => {
     const el = screenRef.current;
     if (!el || termRef.current) return;
     const term = new Terminal({
       ...codeType(),
+      screenReaderMode,
       scrollback: 2000,
       disableStdin: true,
       theme: xtermTheme(),

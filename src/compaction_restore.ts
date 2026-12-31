@@ -8,13 +8,6 @@ import { tokenLen } from './middleware/tool_result_prune.js';
 import { escapeReminder } from './reminder_tag.js';
 import type { Message } from './types.js';
 
-/** What a skill's text may take, each and all of them together, and which skills go first. */
-export const SKILL_TOKENS = 5_000;
-export const SKILLS_TOKENS = 25_000;
-/** How many of the files worked on come back, and how long one may be to come back whole. */
-export const FILES = 5;
-export const FILE_TOKENS = 5_000;
-
 /** A skill as the conversation loaded it last: its name, and its text from the record. */
 export interface LoadedSkill {
   name: string;
@@ -35,10 +28,14 @@ export interface RestoredFile {
 export interface Restored {
   /** Oldest loaded first. */
   skills: RestoredSkill[];
+  /** Skills loaded earlier that did not fit inline, by name. */
+  omittedSkills?: string[];
   /** The conversation has no tool to load a skill again with: a subagent that was given it. */
   cannotLoad?: boolean;
   /** Most recently changed first. */
   files: RestoredFile[];
+  /** Files worked on that did not fit in this reminder, by path. */
+  omittedFiles?: string[];
   /** The files are only named, whatever their length: a subagent reads again what it needs. */
   byName?: boolean;
   plan?: { path: string; text: string };
@@ -120,12 +117,9 @@ export function workedFiles(messages: readonly Message[]): string[] {
   return [...found];
 }
 
-/** The files to name to a subagent after a summary: the last ones it used, the latest first. */
+/** The files to name to a subagent after a summary: all files it used, the latest first. */
 export function namedFiles(paths: readonly string[]): RestoredFile[] {
-  return paths
-    .slice(-FILES)
-    .reverse()
-    .map((path) => ({ path }));
+  return [...paths].reverse().map((path) => ({ path }));
 }
 
 /** A text cut to its start, at a line end where one is near, so that it costs `tokens` at most. */
@@ -145,20 +139,11 @@ export function startOf(text: string, tokens: number): string {
 }
 
 /**
- * The skills to give back: each cut to its first SKILL_TOKENS, and of all of them the ones
- * loaded last, as many as SKILLS_TOKENS hold. Oldest loaded first.
+ * All loaded skills returned whole (oldest loaded first); if the model's context window
+ * cannot fit all of them, `withLess` drops oldest skills and lists them in `omittedSkills`.
  */
 export function skillsWithin(skills: readonly LoadedSkill[]): RestoredSkill[] {
-  const kept: RestoredSkill[] = [];
-  let total = 0;
-  for (const skill of [...skills].reverse()) {
-    const text = startOf(skill.text, SKILL_TOKENS);
-    const cost = tokenLen(text);
-    if (total + cost > SKILLS_TOKENS) break;
-    total += cost;
-    kept.unshift({ ...skill, text, cut: text !== skill.text });
-  }
-  return kept;
+  return skills.map((skill) => ({ ...skill, cut: false }));
 }
 
 /**
@@ -187,7 +172,15 @@ export function restoredMessage(
 ): Message | undefined {
   const whole = restored.files.filter((file) => file.text !== undefined);
   const named = restored.files.filter((file) => file.text === undefined);
-  if (!restored.skills.length && !restored.files.length && !restored.plan)
+  const omittedSkills = restored.omittedSkills ?? [];
+  const omittedFiles = restored.omittedFiles ?? [];
+  if (
+    !restored.skills.length &&
+    !restored.files.length &&
+    !restored.plan &&
+    !omittedSkills.length &&
+    !omittedFiles.length
+  )
     return undefined;
   const parts: string[] = [
     'The conversation before this point was summarized. These were part of it and are given again as they are now: they hold as they did before the summary.',
@@ -202,10 +195,17 @@ export function restoredMessage(
               (!skill.cut
                 ? ''
                 : restored.cannotLoad
-                  ? '\n[the skill goes on, left out here]'
+                  ? `\n[the skill ${attribute(skill.name)} exceeded the model context window; see the conversation history or skill file on disk for the full text]`
                   : `\n[the skill goes on: load ${attribute(skill.name)} again for the rest]`),
           )
           .join('\n\n'),
+    );
+  if (omittedSkills.length)
+    parts.push(
+      (restored.cannotLoad
+        ? 'Earlier skills not inlined here due to model context window budget (see the conversation history or skill files on disk):\n'
+        : 'Earlier skills not inlined here due to model context window budget; load one again with the skill tool if needed:\n') +
+        omittedSkills.map((name) => `- ${attribute(name)}`).join('\n'),
     );
   if (whole.length)
     parts.push(
@@ -223,6 +223,11 @@ export function restoredMessage(
         ? 'The files you worked on last, by name; read one with read_file when you need its text, and before you change it:\n'
         : 'Also worked on, too long to give again; read one with read_file before you change it:\n') +
         named.map((file) => `- ${attribute(file.path)}`).join('\n'),
+    );
+  if (omittedFiles.length)
+    parts.push(
+      'Other files worked on, not inlined here due to budget; read one with read_file when needed:\n' +
+        omittedFiles.map((path) => `- ${attribute(path)}`).join('\n'),
     );
   if (restored.plan)
     parts.push(
@@ -280,9 +285,21 @@ export function laterRestoredOnly(messages: readonly Message[]): Message[] {
  * nothing is left.
  */
 export function withLess(restored: Restored): Restored | undefined {
-  if (restored.files.length)
-    return { ...restored, files: restored.files.slice(0, -1) };
-  if (restored.skills.length)
-    return { ...restored, skills: restored.skills.slice(1) };
+  if (restored.files.length) {
+    const dropped = restored.files.at(-1)!;
+    return {
+      ...restored,
+      files: restored.files.slice(0, -1),
+      omittedFiles: [...(restored.omittedFiles ?? []), dropped.path],
+    };
+  }
+  if (restored.skills.length) {
+    const dropped = restored.skills[0]!;
+    return {
+      ...restored,
+      skills: restored.skills.slice(1),
+      omittedSkills: [...(restored.omittedSkills ?? []), dropped.name],
+    };
+  }
   return undefined;
 }

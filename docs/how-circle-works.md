@@ -43,17 +43,17 @@ The model sees the conversation history and a system prompt that Circle assemble
 
 The full text of a skill is read only when it is needed. The tools themselves are sent with each request, not in the prompt.
 
-When the conversation passes 85% of the model's context window (from models.dev or `models` in settings, else 128,000), or sooner when the room kept for the answer needs it (see [Models](models.md#cost-and-context-in-the-footer)), Circle summarizes older messages automatically. It keeps what you wrote, word for word as far as there is room, and the most recent tenth as it is. Shortly before, the model is told once how full the context is and where summarizing starts ([Compaction](sessions.md#compaction)). The full text of what was summarized is saved in the data folder (`projects/<folder>-<id>/conversation_history/`), not in your project. `/compact` does it on request. If the model's endpoint refuses a request as too long anyway, the conversation is compacted and the request sent again ([Models](models.md#cost-and-context-in-the-footer)). Older tool output outside a recent window is also replaced by a short stub in requests, so long sessions stay within budget. The stored conversation keeps the full output. See [Compaction](sessions.md#compaction).
+When the conversation passes 85% of the model's context window (from models.dev or `models` in settings, else 128,000), or sooner when the room kept for the answer needs it (see [Models](models.md#cost-and-context-in-the-footer)), Circle summarizes older messages automatically. It keeps your messages (plus `/skill` arguments, question-panel answers, refusal reasons, and goal text) word for word as far as room in the request allows, and the most recent tenth as it is. Shortly before, the model is told once how full the context is and where summarizing starts ([Compaction](sessions.md#compaction)). The full text of what was summarized is saved in the data folder (`projects/<folder>-<id>/conversation_history/`), not in your project. `/compact` does it on request. If the model's endpoint refuses a request as too long anyway, the conversation is compacted and the request sent again ([Models](models.md#cost-and-context-in-the-footer)). Older tool output outside a recent window is also replaced by a short stub in requests, so long sessions stay within budget. The stored conversation keeps the full output. See [Compaction](sessions.md#compaction).
 
 ## Subagents
 
 `task` starts a subagent with its own fresh context and returns its answer. It starts with the conversation's instruction files, but for `explore` and `plan`, and a definition can give it a memory of its own. Circle has three, extensions can add more, and a folder of markdown files can define them — see [Subagents](agents.md).
 
-| Subagent | What it can do |
-|---|---|
+| Subagent          | What it can do                                                                                                                                                                                                                                                                          |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `general-purpose` | The same tools as the main agent, without `question`, `goal`, `compact_conversation` and the plan-mode tools, plus `wait_jobs`. It has `task` too, so it can start subagents of its own, up to three layers below the conversation. Approvals apply to it exactly as to the main agent. |
-| `explore` | Read-only: list, read and search files, the web and language servers, and load skills. It never asks for approval. |
-| `plan` | The same read-only tools as `explore`, with a prompt for research before a plan: how the code works now, and what a change would touch. |
+| `explore`         | Read-only: list, read and search files, the web and language servers, and load skills. It never asks for approval.                                                                                                                                                                      |
+| `plan`            | The same read-only tools as `explore`, with a prompt for research before a plan: how the code works now, and what a change would touch.                                                                                                                                                 |
 
 `task` calls next to each other in one reply run at the same time. While they run, a strip below the input box shows it; `↓` selects it and `enter` opens its full record.
 
@@ -81,7 +81,6 @@ Circle protects a turn from the things that go wrong around a model:
 - A parameter your endpoint rejects is dropped for the rest of the session.
 - A model stuck repeating itself while thinking is cut and sent again with a reminder; one repeating itself in its answer is stopped, and the turn goes on once more with a note. Later requests read that response without its repeats.
 - A response that ends without a complete finish signal, at its output limit, filtered or empty is kept in history and reported as incomplete, not sent again. Its tool calls are not run. A subagent cut off at the output limit goes on by itself, up to three times in a row: nobody is there to send it on.
-- A model that keeps repeating the same tool call, or keeps finding nothing, is reminded to change course.
 - A tool that crashes returns an error to the model instead of ending the turn.
 - A tool call with the wrong name case, argument names or argument shape is repaired when the meaning is clear, and checked against the tool's schema before it runs.
 

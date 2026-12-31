@@ -762,11 +762,14 @@ export function CopyButton({
   text,
   label = t('copy'),
   code = false,
+  xs = false,
 }: {
   text: string | (() => string);
   label?: string;
   /** In a code block's tools: the code block's own copy button. */
   code?: boolean;
+  /** The 24-pixel compact size, for a message's footer row. */
+  xs?: boolean;
 }) {
   const notify = useNotify();
   const [done, setDone] = useState(false);
@@ -798,7 +801,7 @@ export function CopyButton({
   ) : (
     <IconButton
       type="button"
-      look={copyClass()}
+      look={copyClass(xs ? { xs: true } : undefined)}
       label={label}
       data-state={done ? 'copied' : undefined}
       onClick={copy}

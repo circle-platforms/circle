@@ -49,9 +49,6 @@ export interface MemberSecretView {
   reveal(name: string): string;
 }
 
-/** Keys of one member held at a time: his computers each have one, and a call that brings another one past this forgets the oldest. */
-const MAX_KEYS = 8;
-
 interface Held {
   copies: Map<string, SealedSecret>;
   /** What the copies are, so that a call that brings the same ones changes nothing. */
@@ -115,11 +112,6 @@ export class MemberSecrets {
       const id = memberSecretKeyId(news.key);
       if (!held.keys.has(id)) {
         held.keys.set(id, Buffer.from(news.key));
-        for (const [oldest, old] of held.keys)
-          if (held.keys.size > MAX_KEYS) {
-            old.fill(0);
-            held.keys.delete(oldest);
-          }
         held.version++;
       }
     }

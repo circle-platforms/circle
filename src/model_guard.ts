@@ -19,13 +19,12 @@ export interface RetryBudget {
   jitter: number;
 }
 const DEFAULT_RETRIES = 10;
-const MAX_RETRIES = 15;
 
 /** One limit on additional sends, including changes of protocol or failure kind. */
 export function modelRetryLimit(env: NodeJS.ProcessEnv = process.env): number {
   const raw = (env.CIRCLE_MAX_RETRIES ?? env.CLAUDE_CODE_MAX_RETRIES)?.trim();
   if (!raw || !/^\d+$/.test(raw)) return DEFAULT_RETRIES;
-  return Math.min(MAX_RETRIES, Number(raw));
+  return Number(raw);
 }
 
 export const BUDGETS: Record<RetryKind, RetryBudget> = {
@@ -594,7 +593,7 @@ export class ModelGuard {
     const configured = this.options.retryLimit ?? modelRetryLimit();
     const limit =
       Number.isSafeInteger(configured) && configured >= 0
-        ? Math.min(MAX_RETRIES, configured)
+        ? configured
         : DEFAULT_RETRIES;
     let retries = 0;
     // Of them, those since the limits began to count: an outage that is waited out starts them again.

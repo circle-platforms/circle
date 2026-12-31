@@ -623,7 +623,7 @@ export async function fakeHub(
       // What a tool of the Hub answers: a layout for a person (not JSON) and a note on how to quote, then the
       // structure, and isError when call_result says error
       const toolResult = (
-        structured: { call_result: 'ok' | 'error' } & Record<string, unknown>,
+        structured: Record<string, unknown>,
         layout: string,
         note: string,
       ) => ({
@@ -632,7 +632,8 @@ export async function fakeHub(
           { type: 'text', text: note },
         ],
         structuredContent: structured,
-        isError: structured.call_result === 'error',
+        isError:
+          structured.state === 'error' || structured.call_result === 'error',
       });
       let result: unknown = {};
       if (rpc.method === 'initialize')
@@ -644,8 +645,8 @@ export async function fakeHub(
       else if (rpc.method === 'tools/list')
         result = {
           tools: (botSurface
-            ? ['list_task_packs', 'get_nodes', 'start_run']
-            : ['list_task_packs', 'get_nodes']
+            ? ['list_packs', 'get_nodes', 'start_run']
+            : ['list_packs', 'get_nodes']
           ).map((name) => ({
             name,
             description: `Synthetic ${name}.`,
@@ -674,15 +675,21 @@ export async function fakeHub(
             '无权限：这个账号没有被分配使用这个工具。请联系 Hub 管理员分配。',
             'Nothing to quote.',
           );
-        } else if (tool === 'list_task_packs') {
+        } else if (tool === 'list_packs') {
           const rows = [...listed.values()];
+          const traceId = randomUUID();
           result = toolResult(
             {
-              call_result: 'ok',
-              errors: [],
-              trace: randomUUID(),
-              packs: rows.map((pack) => pack.summary),
-              index: rows.map((pack) => pack.row),
+              state: 'complete',
+              trace_id: traceId,
+              value: {
+                call_result: 'ok',
+                errors: [],
+                trace: traceId,
+                packs: rows.map((pack) => pack.summary),
+                index: rows.map((pack) => pack.row),
+              },
+              page: { next_cursor: null, has_more: false },
             },
             [
               `Task packs: ${rows.length}`,
@@ -1080,11 +1087,11 @@ function parseChatOperation(
       return shape(['action'], ['action']) ? input : undefined;
     case 'list_conversations':
       return shape(
-        ['action', 'query', 'mindmap', 'cursor', 'limit'],
+        ['action', 'query', 'file', 'cursor', 'limit'],
         ['action'],
       ) &&
         optional('query', (v) => text(v, 256)) &&
-        optional('mindmap', (v) => text(v, 256)) &&
+        optional('file', (v) => text(v, 256)) &&
         optional('cursor', (v) => text(v, 512)) &&
         optional('limit', (v) => integer(v, 1, 100))
         ? input

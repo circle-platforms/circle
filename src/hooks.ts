@@ -311,22 +311,13 @@ function defaultTimeoutMs(event: HookEvent): number {
   return 600_000;
 }
 
-const MAX_OUTPUT = 100_000;
-/** A hook's text for the model or the person, each string on its own. */
-const MAX_TEXT = 10_000;
-
-function clip(text: string, limit = MAX_OUTPUT): string {
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit)}\n… hook output truncated`;
-}
-
 function firstLine(text: string): string {
   return (
     text
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find(Boolean) ?? ''
-  ).slice(0, 500);
+  );
 }
 
 /** A file a hook gets beside its JSON, named in the JSON's `files`. */
@@ -415,8 +406,6 @@ export interface HookOutcome {
   answer?: HookAnswer;
   /** Exit 0 with text that is not a JSON object. */
   plain: string;
-  /** It answered with fields of the format before this one. */
-  legacy: boolean;
   /** Stopped with the turn (esc), before it answered. */
   stopped: boolean;
 }
@@ -457,13 +446,9 @@ const PLAIN_FOR_MODEL = new Set<HookEvent>([
   'SessionStart',
   'PreCompact',
 ]);
-/** Whether a hook's plain output reaches the model: the format before this one fed it back after a tool too. */
-function plainForModel(event: HookEvent, hook: HookDefinition): boolean {
-  return (
-    PLAIN_FOR_MODEL.has(event) ||
-    (hook.legacy === true &&
-      (event === 'PostToolUse' || event === 'SubagentStart'))
-  );
+/** Whether a hook's plain output reaches the model. */
+function plainForModel(event: HookEvent, _hook: HookDefinition): boolean {
+  return PLAIN_FOR_MODEL.has(event);
 }
 /** Events whose `systemMessage` and `continue` are not used. */
 const QUIET = new Set<HookEvent>([
@@ -496,8 +481,7 @@ const BLOCK_FIELD = new Set<HookEvent>([
 ]);
 
 type Reading =
-  | { answer?: HookAnswer; plain: string; legacy: boolean; invalid?: never }
-  | { invalid: string };
+  { answer?: HookAnswer; plain: string; invalid?: never } | { invalid: string };
 
 function readText(
   value: Record<string, unknown>,
@@ -512,9 +496,8 @@ function readText(
 export function readHookAnswer(
   event: HookEvent,
   value: Record<string, unknown>,
-): { answer: HookAnswer; legacy: boolean } | { invalid: string } {
+): { answer: HookAnswer } | { invalid: string } {
   const answer: HookAnswer = {};
-  let legacy = false;
   const text = (
     from: Record<string, unknown>,
     key: string,
@@ -644,58 +627,15 @@ export function readHookAnswer(
     if (decision != null) {
       if (typeof decision !== 'string')
         throw new Error('decision must be text');
-      if (event === 'PreToolUse' || event === 'PermissionRequest') {
-        // The top-level form these events used before `hookSpecificOutput`
-        const mapped =
-          decision === 'allow' || decision === 'approve'
-            ? 'allow'
-            : decision === 'deny' || decision === 'block'
-              ? 'deny'
-              : decision === 'ask'
-                ? 'ask'
-                : undefined;
-        if (!mapped)
-          throw new Error('decision must be "allow", "deny" or "ask"');
-        legacy = true;
-        if (event === 'PreToolUse') {
-          answer.permissionDecision ??= mapped;
-          answer.permissionDecisionReason ??= answer.reason;
-        } else if (!answer.permission && mapped !== 'ask')
-          answer.permission = {
-            behavior: mapped,
-            ...(answer.reason ? { message: answer.reason } : {}),
-          };
-      } else if (decision === 'block') answer.block = true;
-      else if (decision === 'deny' || decision === 'ask') {
-        legacy = true;
-        if (event === 'Stop' || event === 'SubagentStop') answer.block = true;
-      } else if (decision === 'allow') legacy = true;
+      if (decision === 'block') answer.block = true;
       else throw new Error('decision must be "block"');
-    }
-    // Fields of the format before this one, read so a hook not yet rewritten does not lose its effect
-    if (value.updated_input !== undefined) {
-      legacy = true;
-      if (!isRecord(value.updated_input))
-        throw new Error('updated_input must be an object');
-      if (event === 'PreToolUse') answer.updatedInput ??= value.updated_input;
-    }
-    for (const key of ['context', 'additional_context']) {
-      const old = text(value, key);
-      if (old === undefined) continue;
-      legacy = true;
-      answer.additionalContext ??= old;
-    }
-    const message = text(value, 'user_message');
-    if (message !== undefined) {
-      legacy = true;
-      answer.systemMessage ??= message;
     }
   } catch (error) {
     return { invalid: error instanceof Error ? error.message : String(error) };
   }
   for (const key of Object.keys(answer) as (keyof HookAnswer)[])
     if (answer[key] === undefined) delete answer[key];
-  return { answer, legacy };
+  return { answer };
 }
 
 /** Why a text is not JSON, as V8 says it. */
@@ -713,8 +653,8 @@ function readOutput(
   shown: (text: string) => string,
 ): Reading {
   const text = stdout.trim();
-  if (!text) return { plain: '', legacy: false };
-  if (!text.startsWith('{')) return { plain: text, legacy: false };
+  if (!text) return { plain: '' };
+  if (!text.startsWith('{')) return { plain: text };
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -726,7 +666,7 @@ function readOutput(
   if (!isRecord(value)) return { invalid: 'output is not a JSON object' };
   const read = readHookAnswer(event, value);
   if ('invalid' in read) return { invalid: read.invalid };
-  return { answer: read.answer, plain: '', legacy: read.legacy };
+  return { answer: read.answer, plain: '' };
 }
 
 interface CommandResult {
@@ -791,7 +731,7 @@ function powershell(env: NodeJS.ProcessEnv): string {
  * `${env:NAME}`; the other shells read `${NAME}` from the environment as it is.
  */
 export function hookLaunch(
-  hook: Pick<HookDefinition, 'command' | 'args' | 'shell' | 'legacy'>,
+  hook: Pick<HookDefinition, 'command' | 'args' | 'shell'>,
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): HookLaunch {
@@ -805,18 +745,6 @@ export function hookLaunch(
   }
   if (platform !== 'win32')
     return { file: '/bin/sh', args: ['-c', hook.command] };
-  // A hook moved from the format before this one keeps the shell it was written for: cmd.exe
-  if (hook.legacy && !hook.shell) {
-    const line = PLACEHOLDERS.reduce(
-      (result, name) => result.replaceAll(`\${${name}}`, `%${name}%`),
-      hook.command,
-    );
-    return {
-      file: env.ComSpec ?? env.COMSPEC ?? 'cmd.exe',
-      args: ['/d', '/s', '/c', `"${line}"`],
-      verbatim: true,
-    };
-  }
   const bash = hook.shell === 'powershell' ? undefined : gitBash(env);
   if (bash) return { file: bash, args: ['-c', hook.command] };
   // A program's exit code is the hook's: PowerShell would otherwise give 1 for any failure
@@ -886,8 +814,8 @@ function runHookCommand(
     };
     const take = (into: 'out' | 'err') => (chunk: Buffer) => {
       const next = decoders[into].write(chunk);
-      if (into === 'out') stdout = clip(stdout + next);
-      else stderr = clip(stderr + next);
+      if (into === 'out') stdout += next;
+      else stderr += next;
     };
     child.stdout?.on('data', take('out'));
     child.stderr?.on('data', take('err'));
@@ -935,8 +863,8 @@ function runHookCommand(
         child.stdout?.destroy();
         child.stderr?.destroy();
         finish({
-          stdout: clip(stdout + decoders.out.end()),
-          stderr: clip(stderr + decoders.err.end()),
+          stdout: stdout + decoders.out.end(),
+          stderr: stderr + decoders.err.end(),
           exitCode: code,
           timedOut,
           suspect: true,
@@ -958,8 +886,8 @@ function runHookCommand(
     });
     child.once('close', (code) => {
       done();
-      stdout = clip(stdout + decoders.out.end());
-      stderr = clip(stderr + decoders.err.end());
+      stdout += decoders.out.end();
+      stderr += decoders.err.end();
       void Promise.resolve(windowsKill).finally(() =>
         finish({
           stdout,
@@ -972,13 +900,6 @@ function runHookCommand(
     });
   });
 }
-
-/** Events that judged a call, or the end of a turn, in the format before this one: a failure there stopped it. */
-const LEGACY_GATING = new Set<HookEvent>([
-  'PreToolUse',
-  'PermissionRequest',
-  'Stop',
-]);
 
 /** What one run of a hook comes to. Exported for tests of the rules no other system here can show. */
 export function interpretHookRun(
@@ -1000,7 +921,6 @@ export function interpretHookRun(
     blocking: false,
     blockText: '',
     plain: '',
-    legacy: false,
     stopped: false,
   };
   if (aborted && !result.timedOut) return { ...none, stopped: true };
@@ -1008,7 +928,6 @@ export function interpretHookRun(
   // Without Git Bash, a guard written for a shell runs in PowerShell: only 0 and 2 are its verdicts, and anything
   // else blocks unless the hook says the call goes on
   const strict = fallback && gate && hook.onFailure !== 'continue';
-  const legacy = hook.legacy === true && LEGACY_GATING.has(event);
   // A failure lets the action go ahead, unless the hook says it blocks on failure. Stop hooks and background hooks
   // cannot: Circle would only send the model back to work on a hook it cannot repair.
   const failure = (cause: string, suspect = false) => {
@@ -1017,16 +936,13 @@ export function interpretHookRun(
         ? 'onFailure is "block"'
         : strict
           ? "Git Bash wasn't found, so only exit code 0 or 2 counts as this hook's verdict"
-          : legacy
-            ? 'it was a gating hook in the format before this one'
-            : 'its output cannot be trusted';
+          : 'its output cannot be trusted';
     const blocks =
       !hook.async &&
       ((hook.onFailure === 'block' &&
         event !== 'Stop' &&
         event !== 'SubagentStop') ||
         strict ||
-        legacy ||
         (suspect && gate));
     return {
       ...none,
@@ -1051,23 +967,15 @@ export function interpretHookRun(
       blocking: true,
       blockText: result.stderr.trim() || 'hook exited 2',
       ...(reading.invalid === undefined && reading.answer
-        ? { answer: reading.answer, legacy: reading.legacy }
+        ? { answer: reading.answer }
         : {}),
     };
   if (result.exitCode === 0) {
     if (reading.invalid !== undefined) return failure(reading.invalid);
-    // A gating hook of the format before this one that printed text and no JSON refused
-    if (legacy && reading.plain)
-      return {
-        ...none,
-        blocking: true,
-        blockText: 'hook output is not JSON',
-      };
     return {
       ...none,
       ...(reading.answer ? { answer: reading.answer } : {}),
       plain: reading.plain,
-      legacy: reading.legacy,
     };
   }
   // Another exit with a JSON answer: the answer decides, unless the hook blocks on failure
@@ -1075,10 +983,9 @@ export function interpretHookRun(
     reading.invalid === undefined &&
     reading.answer &&
     hook.onFailure !== 'block' &&
-    !strict &&
-    !legacy
+    !strict
   )
-    return { ...none, answer: reading.answer, legacy: reading.legacy };
+    return { ...none, answer: reading.answer };
   const why = firstLine(shown(result.stderr));
   return failure(
     `exited ${result.exitCode ?? 'unknown'}${why ? `: ${why}` : ''}`,
@@ -1086,10 +993,7 @@ export function interpretHookRun(
 }
 
 function capText(text: string | undefined): string {
-  if (!text) return '';
-  return text.length > MAX_TEXT
-    ? `${text.slice(0, MAX_TEXT)}\n… hook output truncated`
-    : text;
+  return text ?? '';
 }
 
 /** What the hooks of one event come to together. */
@@ -1163,7 +1067,7 @@ export function combineOutcomes(
       else if (answer?.elicitation) answered.push(answer.elicitation);
     } else if (event === 'PermissionRequest') {
       // A blocking exit does not answer a permission request; a failure of a hook that blocks on failure denies it
-      if (outcome.blocking && (outcome.failed || outcome.hook.legacy))
+      if (outcome.blocking && outcome.failed)
         decided.push({
           decision: 'deny',
           reason: outcome.blockText,
@@ -1311,7 +1215,7 @@ export function combineOutcomes(
       notices.push({
         kind: 'output',
         name: outcome.hook.name,
-        reason: context.split('\n')[0]?.slice(0, 200),
+        reason: context.split('\n')[0],
       });
   }
   if (stop) notices.push({ kind: 'stopped', reason: stop.reason });
@@ -1444,17 +1348,6 @@ function withWords(
   };
 }
 
-/** The names the format before this one gave the events. */
-const OLD_NAMES: Partial<Record<HookEvent, string>> = {
-  PreToolUse: 'before_tool',
-  PostToolUse: 'after_tool',
-  Stop: 'before_stop',
-  SessionStart: 'session_start',
-  PermissionRequest: 'permission_request',
-  UserPromptSubmit: 'user_prompt',
-  SubagentStart: 'subagent_start',
-};
-
 export class HookRunner {
   /** Skills loaded in this session. Their hooks stay off until then. */
   private armed = new Set<string>();
@@ -1462,11 +1355,6 @@ export class HookRunner {
   private spent = new Set<string>();
   /** Each pack's check, run once. */
   private packChecks = new Map<string, Promise<string | undefined>>();
-  /** Hooks already told of for answering in the old format. */
-  private toldLegacy = new Set<string>();
-  /** How many times each Stop hook of the format before this one has blocked, and those past their limit. */
-  private stopBlocks = new Map<string, number>();
-  private limited = new Set<string>();
   /** Background hooks still running, ended with the session. */
   private background = new Set<ChildProcess>();
   /** What background hooks said, for the next request of the conversation or subagent that started them. */
@@ -1589,9 +1477,6 @@ export class HookRunner {
         continue;
       }
       this.spent.delete(hook.id);
-      this.toldLegacy.delete(hook.id);
-      this.stopBlocks.delete(hook.id);
-      this.limited.delete(hook.id);
     }
     this.packChecks.delete(directory);
     this.packChecks.delete(actual);
@@ -1728,7 +1613,6 @@ export class HookRunner {
             blocking: true,
             blockText: `hook ${hook.name} failed; blocking because onFailure is "block": pack ${pack}: ${problem}`,
             plain: '',
-            legacy: false,
             stopped: false,
           });
       chosen = chosen.filter((hook) => hook.pack !== pack);
@@ -1741,18 +1625,6 @@ export class HookRunner {
       [...checks].some(([dir, check]) => this.packChecks.get(dir) !== check)
     )
       return this.run(request);
-    // A Stop hook of the format before this one stops blocking after its limit for the session
-    if (request.event === 'Stop' || request.event === 'SubagentStop')
-      chosen = chosen.filter((hook) => {
-        if (!hook.legacy) return true;
-        const limit = hook.loopLimit ?? 5;
-        if ((this.stopBlocks.get(hook.id) ?? 0) < limit) return true;
-        if (!this.limited.has(hook.id)) {
-          this.limited.add(hook.id);
-          notices.push({ kind: 'limit', name: hook.name });
-        }
-        return false;
-      });
     if (!chosen.length) {
       const batch = combineOutcomes(
         request.event,
@@ -1795,17 +1667,6 @@ export class HookRunner {
         ...unchecked,
         ...(await this.runChosen(request, chosen, screenshot, pathOptions)),
       ];
-      for (const outcome of outcomes)
-        if (
-          outcome.hook.legacy &&
-          this.currentDefinition(outcome.hook) &&
-          (request.event === 'Stop' || request.event === 'SubagentStop') &&
-          (outcome.blocking || outcome.answer?.block)
-        )
-          this.stopBlocks.set(
-            outcome.hook.id,
-            (this.stopBlocks.get(outcome.hook.id) ?? 0) + 1,
-          );
       const batch = combineOutcomes(
         request.event,
         outcomes,
@@ -1814,20 +1675,6 @@ export class HookRunner {
         request.toolName,
       );
       batch.notices.unshift(...notices);
-      for (const outcome of outcomes)
-        if (
-          outcome.legacy &&
-          this.currentDefinition(outcome.hook) &&
-          !this.toldLegacy.has(outcome.hook.id)
-        ) {
-          this.toldLegacy.add(outcome.hook.id);
-          batch.notices.push({
-            kind: 'message',
-            name: outcome.hook.name,
-            reason:
-              'answers in the hook format before this one; it still counts, and the hooks docs show the current fields',
-          });
-        }
       return batch;
     } finally {
       if (folder) rmSync(folder, { recursive: true, force: true });
@@ -1926,7 +1773,6 @@ export class HookRunner {
         ...eventFields,
         ...(hook.skillDir ? { skill_dir: hook.skillDir } : {}),
         ...(file ? { files: [file] } : {}),
-        ...(hook.legacy ? this.legacyFields(hook, request, eventFields) : {}),
       });
       const env = this.environment(hook, request, secrets);
       const timeoutMs = hook.async
@@ -2044,26 +1890,6 @@ export class HookRunner {
     }
   }
 
-  /** The input fields a hook moved from the format before this one was written for. */
-  private legacyFields(
-    hook: HookDefinition,
-    request: HookRunRequest,
-    fields: Record<string, unknown>,
-  ): Record<string, unknown> {
-    return {
-      event: OLD_NAMES[request.event] ?? request.event,
-      hook: hook.name,
-      source: hook.source === 'local' ? 'project' : hook.source,
-      source_label: hook.source === 'local' ? 'project' : hook.sourceLabel,
-      ...(request.event === 'PostToolUse'
-        ? { tool_output: fields.tool_response, tool_status: 'success' }
-        : {}),
-      ...(request.event === 'Stop' || request.event === 'SubagentStop'
-        ? { stop_attempt: (this.stopBlocks.get(hook.id) ?? 0) + 1 }
-        : {}),
-    };
-  }
-
   private environment(
     hook: HookDefinition,
     request: HookRunRequest,
@@ -2126,15 +1952,10 @@ export class HookRunner {
       timed_out: outcome.timedOut,
       failed: outcome.failed,
       duration_ms: outcome.durationMs,
-      reason: (
-        outcome.cause ||
-        outcome.blockText ||
-        answer?.reason ||
-        ''
-      ).slice(0, 500),
+      reason: outcome.cause || outcome.blockText || answer?.reason || '',
       // Plain output that no one else reads is kept here
       ...(outcome.plain && !PLAIN_FOR_MODEL.has(request.event)
-        ? { output: outcome.plain.slice(0, 2000) }
+        ? { output: outcome.plain }
         : {}),
     };
     try {

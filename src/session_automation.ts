@@ -4,7 +4,6 @@
 import { randomUUID } from 'node:crypto';
 import { formatEvery, parseEvery } from './schedule.js';
 import { fallbackTitle, GOAL_TURN } from './session_title.js';
-import { redact } from './redact.js';
 import { escapeReminder } from './reminder_tag.js';
 import { ModelCompletionFailure } from './model_completion.js';
 import { passesAt } from './passing_failure.js';
@@ -45,6 +44,7 @@ import {
   MOST_UNREAD_REVIEWS,
   UNREAD_REASON,
   unreadGoal,
+  UnreadableGoalError,
 } from './session_goal.js';
 import type { CheckpointStore } from './checkpoint_store.js';
 import type { Message, ModelResponse, Usage } from './types.js';
@@ -97,6 +97,8 @@ export interface AutomationView {
     /** How long it has been active, up to now. */
     ms: number;
   };
+  /** Set when a saved `session_goals` row exists for this session but cannot be parsed. */
+  unreadableGoal?: string;
   loops: {
     id: string;
     prompt: string;
@@ -219,6 +221,8 @@ const PAUSED_FOR_MODEL: Partial<Record<PauseCause, string>> = {
 /** How the notes on a goal start that no longer hold once it goes on again. */
 const IS_PAUSED = 'This conversation has a goal, and it is paused: ';
 const IS_OVER = 'The goal that this conversation worked toward ';
+const IS_UNREADABLE =
+  'This conversation has a saved goal row in session_goals that could not be read. ';
 const LAST_WORDS =
   'The token budget of this goal is spent, and this is the last request made for it. Do not call a tool: no call is run. Say what is done, what is left, and the next step.';
 
@@ -257,7 +261,9 @@ function gives(message: Message, objective: string): boolean {
 /** Whether a message says that the goal rests, or that there is none any more. */
 const rests = ({ internal, content }: Message): boolean =>
   (internal === GOAL_NOTE &&
-    (content.includes(IS_PAUSED) || content.includes(IS_OVER))) ||
+    (content.includes(IS_PAUSED) ||
+      content.includes(IS_OVER) ||
+      content.includes(IS_UNREADABLE))) ||
   (internal === 'goal' && content === LAST_WORDS);
 /** Whether a message sets the model to work toward some goal, or says that it is paused. */
 const speaksOfGoal = ({ internal, content, tool_calls }: Message): boolean =>
@@ -282,7 +288,7 @@ function causeOf(error: unknown, hide: (text: string) => string): string {
   const said =
     error instanceof ModelCompletionFailure && error.providerError?.message;
   if (said && !text.includes(said)) text += ` · ${said}`;
-  return redact(hide(text)).replace(/\s+/g, ' ').trim() || 'unknown error';
+  return hide(text).replace(/\s+/g, ' ').trim() || 'unknown error';
 }
 
 /** Drives one owned, open conversation. Timers never survive its runtime. */
@@ -346,8 +352,18 @@ export class SessionAutomation {
   /** Subagents and workflow jobs at work, each with what the turn that started it had. */
   private readonly workers = new Map<string, Pick<Turn, 'owner' | 'payer'>>();
 
+  /** Reason a saved session_goals row could not be read on open, if any. */
+  private unreadableGoal?: string;
+
   constructor(private readonly host: AutomationHost) {
-    const saved = host.store.goal(host.sessionId);
+    let saved: SessionGoal | undefined;
+    try {
+      saved = host.store.goal(host.sessionId);
+    } catch (error) {
+      if (!(error instanceof UnreadableGoalError)) throw error;
+      this.unreadableGoal = error.message;
+      return;
+    }
     this.goal = saved && openedGoal(saved);
     if (!this.goal || this.goal === saved) return;
     try {
@@ -377,6 +393,7 @@ export class SessionAutomation {
   get view(): AutomationView {
     return {
       ...(this.goalView ? { goal: this.goalView } : {}),
+      ...(this.unreadableGoal ? { unreadableGoal: this.unreadableGoal } : {}),
       loops: Array.from(this.loops.values(), (loop) => ({
         id: loop.id,
         prompt: loop.prompt,
@@ -490,6 +507,7 @@ export class SessionAutomation {
       next && next.id === this.goal?.id ? { ...next, ms: this.elapsed } : next;
     this.host.store.setGoal(this.host.sessionId, kept);
     this.goal = kept;
+    this.unreadableGoal = undefined;
     if (kept) this.spoken = undefined;
     this.since = kept?.status === 'active' ? Date.now() : undefined;
     clearTimeout(this.saver);
@@ -554,6 +572,11 @@ export class SessionAutomation {
   /** `/goal` with what was typed after it. */
   goalCommand(args: string): AutomationNotice {
     const command = parseGoalCommand(args);
+    if (this.unreadableGoal && !this.goal && command.do !== 'clear')
+      throw new AutomationRefused(
+        `${this.unreadableGoal} · run /goal clear first`,
+        command.do === 'set' || command.do === 'edit',
+      );
     switch (command.do) {
       case 'status':
         return this.notice('status');
@@ -569,8 +592,13 @@ export class SessionAutomation {
         return this.clear();
     }
   }
-  /** A new goal, by the person. It takes the place of a paused one, never of an active one. */
+  /** A new goal, by the person. It takes the place of a paused one, never of an active or unreadable one. */
   set(objective: string, budget?: number): AutomationNotice {
+    if (this.unreadableGoal && !this.goal)
+      throw new AutomationRefused(
+        `${this.unreadableGoal} · run /goal clear first`,
+        true,
+      );
     const before = this.goal;
     if (before?.status === 'active')
       throw new AutomationRefused(
@@ -594,6 +622,12 @@ export class SessionAutomation {
   }
   /** At a request of the person. Its turn stops at once; the model finishes the answer it is at. */
   pause(by: Actor): AutomationNotice {
+    if (this.unreadableGoal && !this.goal)
+      throw new AutomationRefused(
+        by === 'model'
+          ? `the saved goal could not be read (${this.unreadableGoal}); only the user can clear it with /goal clear`
+          : `${this.unreadableGoal} · run /goal clear first`,
+      );
     const goal = this.goal;
     if (by === 'model') {
       this.requirePerson();
@@ -618,8 +652,11 @@ export class SessionAutomation {
     this.held = this.waiting;
     this.saidMeanwhile = false;
     this.rest();
-    if (by === 'user') this.halt(goal.id);
-    else {
+    if (by === 'user') {
+      // A turn that goes on is told of it before its next request
+      if (turn) turn.told = undefined;
+      this.halt(goal.id);
+    } else {
       turn!.pausedAt = next.pause!.at;
       if (theirs) turn!.owner = undefined;
     }
@@ -703,7 +740,14 @@ export class SessionAutomation {
   /** By the person. */
   clear(): AutomationNotice {
     const goal = this.goal;
-    if (!goal) return this.notice('status');
+    if (!goal) {
+      if (this.unreadableGoal) {
+        const reason = this.unreadableGoal;
+        this.commit(undefined);
+        return { kind: 'goal', event: 'cleared', unreadable: reason };
+      }
+      return this.notice('status');
+    }
     this.commit(undefined);
     this.rest();
     this.held = undefined;
@@ -735,15 +779,23 @@ export class SessionAutomation {
     this.lastWords = false;
     this.halt(goal.id);
   }
-  /** `/new`: the goal and the loops go, and what they started stops. What is said of it, here and in the new one. */
+  /** `/new`: the goal and the loops go, and what they started stops. An unreadable saved goal is kept intact and disclosed. */
   discard(): AutomationNotice[] {
     const gone: AutomationNotice[] = [...this.loops.keys()]
       .filter((id) => this.dropLoop(id))
       .map((id) => ({ kind: 'stopped', id }));
-    // One that had ended already was over before
-    const held = goalView(this.goal) !== undefined;
-    const cleared = this.clear();
-    if (held) gone.push(cleared);
+    if (this.unreadableGoal && !this.goal) {
+      gone.push({
+        kind: 'goal',
+        event: 'unread',
+        unreadable: this.unreadableGoal,
+      });
+    } else {
+      // One that had ended already was over before
+      const held = goalView(this.goal) !== undefined;
+      const cleared = this.clear();
+      if (held) gone.push(cleared);
+    }
     for (const notice of gone) this.host.notice(notice);
     this.wake();
     return gone;
@@ -753,6 +805,10 @@ export class SessionAutomation {
    * an action leaves in the conversation tells the person.
    */
   modelAction({ action, objective }: Record<string, unknown>): string {
+    if (this.unreadableGoal && !this.goal)
+      throw new AutomationRefused(
+        `the saved goal could not be read (${this.unreadableGoal}); only the user can clear it with /goal clear`,
+      );
     if (action !== 'edit' && objective !== undefined)
       throw new AutomationRefused(
         'only edit takes an objective: call goal with pause, then edit, then resume',
@@ -782,6 +838,13 @@ export class SessionAutomation {
     return cutBy ? `\n${MEANWHILE[cutBy]} ${GONE_JOBS}` : '';
   }
   private paused(action: 'resume' | 'edit', by: Actor): SessionGoal {
+    if (this.unreadableGoal && !this.goal)
+      throw new AutomationRefused(
+        by === 'model'
+          ? `the saved goal could not be read (${this.unreadableGoal}); only the user can clear it with /goal clear`
+          : `${this.unreadableGoal} · run /goal clear first`,
+        action === 'edit',
+      );
     const goal = this.goal;
     if (goal?.status === 'paused') return goal;
     const typed = action === 'edit';
@@ -989,11 +1052,11 @@ export class SessionAutomation {
    * started, and after a message of the person, it is that the goal is paused.
    */
   note(): Message | undefined {
-    const { turn, goal } = this;
+    const { turn, goal, unreadableGoal } = this;
     const read = turn?.personAt ?? 0;
     if (!turn || turn.told === read) return undefined;
     turn.told = read;
-    if (!goal && this.spoken === false) return undefined;
+    if (!goal && !unreadableGoal && this.spoken === false) return undefined;
     const context = this.host.context();
     const note = (text: string): Message => ({
       id: randomUUID(),
@@ -1001,6 +1064,15 @@ export class SessionAutomation {
       internal: GOAL_NOTE,
       content: `<system-reminder data-source="circle-goal">\n${text}\n</system-reminder>`,
     });
+    if (!goal && unreadableGoal) {
+      const reminder = note(
+        `${IS_UNREADABLE}Do not treat it as cleared or absent, and do not guess its objective. Only the user can remove it with /goal clear. Details:\n${escapeReminder(unreadableGoal)}`,
+      );
+      const last = context.findLast(
+        (message) => message.internal === GOAL_NOTE,
+      );
+      return last?.content === reminder.content ? undefined : reminder;
+    }
     if (!goal || goal.status === 'complete' || goal.status === 'impossible') {
       const last = context.findLast(speaksOfGoal);
       this.spoken = last !== undefined;

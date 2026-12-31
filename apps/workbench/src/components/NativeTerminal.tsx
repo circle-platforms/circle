@@ -409,7 +409,7 @@ function readDismissed(): Set<string> {
 }
 function rememberDismissed(ids: Set<string>) {
   try {
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids].slice(-200)));
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...ids]));
   } catch {
     // The row only forgets them in the next window then.
   }
@@ -877,8 +877,7 @@ export function NativeTerminal({
             'create',
             {
               label:
-                serviceName.trim() ||
-                [serviceFile, ...serviceArgs].join(' ').slice(0, 200),
+                serviceName.trim() || [serviceFile, ...serviceArgs].join(' '),
               cwd: serviceCwd || '.',
               command: { file: serviceFile, args: serviceArgs },
               ...(readiness ? { readiness } : {}),
@@ -1995,7 +1994,6 @@ export function NativeTerminal({
                 value={serviceName}
                 onChange={(event) => setServiceName(event.target.value)}
                 placeholder={t('optional')}
-                maxLength={200}
               />
             </label>
             <label className={FIELD_PARTS.field}>
@@ -2067,7 +2065,6 @@ export function NativeTerminal({
               ))}
               <Button
                 type="button"
-                disabled={serviceArgs.length >= 256}
                 onClick={() => setServiceArgs((previous) => [...previous, ''])}
               >
                 {t('add service argument')}
@@ -2091,7 +2088,6 @@ export function NativeTerminal({
                 className={FIELD}
                 value={servicePattern}
                 onChange={(event) => setServicePattern(event.target.value)}
-                maxLength={512}
                 placeholder={t('optional')}
                 spellCheck={false}
                 autoCapitalize="off"
@@ -2142,7 +2138,6 @@ export function NativeTerminal({
                 placeholder={
                   tabs.find((tab) => tab.key === `local:${renameFor}`)?.label
                 }
-                maxLength={80}
                 required
                 autoFocus
                 spellCheck={false}

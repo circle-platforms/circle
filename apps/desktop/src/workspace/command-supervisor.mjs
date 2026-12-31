@@ -238,10 +238,6 @@ if (process.platform === 'win32') {
   socket.on('connect', () => send({ kind: 'hello', token }));
   socket.on('data', (part) => {
     buffer += part;
-    if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) {
-      fail('control message is too large');
-      return;
-    }
     for (let newline; (newline = buffer.indexOf('\n')) >= 0;) {
       const line = buffer.slice(0, newline);
       buffer = buffer.slice(newline + 1);
@@ -356,10 +352,6 @@ async function windowsSupervisor() {
   );
   socket.on('data', (part) => {
     buffer += part;
-    if (Buffer.byteLength(buffer) > 4 * 1024 * 1024) {
-      socket.destroy();
-      return;
-    }
     for (let index; (index = buffer.indexOf('\n')) >= 0;) {
       const line = buffer.slice(0, index);
       buffer = buffer.slice(index + 1);

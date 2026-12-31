@@ -9,8 +9,6 @@ import { dirname } from 'node:path';
 import { readJson, VARIABLE_NAME, writePrivateJson } from '../settings.js';
 
 export const SECRET_HOSTS_FILE = 'terminal-secret-hosts.json';
-/** The most agreements one member keeps: past it the oldest go, and the next use of one asks again. */
-const MAX_AGREEMENTS = 1000;
 
 interface Agreement {
   secret: string;
@@ -48,12 +46,12 @@ export class SecretHosts {
   /** Keeps his yes for this secret on this device. */
   agree(secret: string, host: string): void {
     if (!VARIABLE_NAME.test(secret) || !hostOf(host)) return;
-    // Moved to the end: the ones dropped at the limit are the ones used longest ago
+    // Moved to the end to keep the most recent agreement last.
     const kept = this.read().filter(
       (entry) => entry.secret !== secret || entry.host !== hostOf(host),
     );
     kept.push({ secret, host: hostOf(host) });
     mkdirSync(dirname(this.file), { recursive: true, mode: 0o700 });
-    writePrivateJson(this.file, { agreed: kept.slice(-MAX_AGREEMENTS) });
+    writePrivateJson(this.file, { agreed: kept });
   }
 }

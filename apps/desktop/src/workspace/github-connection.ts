@@ -80,7 +80,7 @@ export class NativeGitHubConnection {
           cwd,
           signal,
           timeout: 120000,
-          maxBuffer: 8 * 1024 * 1024,
+          maxBuffer: Infinity,
         });
         // execFile may reject on AbortError before the owned process and its
         // pipes close. Preserve that result, but do not release its resources
@@ -396,10 +396,9 @@ export class NativeGitHubConnection {
           .map((scope) => scope.trim())
           .filter(Boolean);
         if (
-          scopes.length <= 100 &&
           scopes.every(
             (scope) =>
-              /^[a-z][a-z0-9:_-]{0,63}$/.test(scope) && !scope.includes(token),
+              /^[a-z][a-z0-9:_-]*$/.test(scope) && !scope.includes(token),
           )
         )
           grantedScopes = [...new Set(scopes)];
@@ -408,7 +407,7 @@ export class NativeGitHubConnection {
       if (epoch !== this.state.epoch) return;
       if (
         typeof data.login !== 'string' ||
-        !/^[-\w]{1,100}$/.test(data.login) ||
+        !/^[-\w]+$/.test(data.login) ||
         !Number.isSafeInteger(data.id)
       )
         throw Error('invalid GitHub identity');

@@ -1,0 +1,614 @@
+[
+  {
+    "module": "src/watch.ts",
+    "export": "abortable",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "watch-abortable"
+    },
+    "output": {
+      "after": "stopped",
+      "before": "stopped before",
+      "unhandledCount": 0
+    },
+    "cell": "watch | aborted signal with late rejection | no unhandledRejection",
+    "why": "When a signal was already aborted or aborted before the work failed, the late rejection became an unhandledRejection."
+  },
+  {
+    "module": "src/workflow_command.ts",
+    "export": "workflowCommandPreview",
+    "input": [
+      "tool --session 3f2a9c1b7d8e4f60a1b2c3d4 --token abc --api-key=1234"
+    ],
+    "output": "tool --session 3f2a9c1b7d8e4f60a1b2c3d4 --token abc --api-key=1234",
+    "cell": "workflow-command | command preview | keeps raw tokens and IDs",
+    "why": "Heuristic masking replaced nearly every option value with ellipsis or ***."
+  },
+  {
+    "module": "src/workflow_command.ts",
+    "export": "workflowLabelText",
+    "input": ["inspect --token classified\u001b[0m"],
+    "output": "inspect --token classified",
+    "cell": "workflow-command | label text | strips ANSI, keeps raw token",
+    "why": "workflow labels must not heuristically mask token words."
+  },
+  {
+    "module": "src/workflow_command.ts",
+    "export": "workflowOutputPreview",
+    "input": ["authorization: abc\n{\"token\":\"xyz\"}\nprogress"],
+    "output": "authorization: abc\n{\"token\":\"xyz\"}\nprogress",
+    "cell": "workflow-command | output preview | keeps raw lines",
+    "why": "workflow output previews must not apply heuristic secret masking."
+  },
+  {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime (jobs.list)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-background-secrets"
+    },
+    "output": {
+      "withoutTransport": {
+        "fieldsMatch": true,
+        "reminderHasPlaceholders": true,
+        "leakedValue": false,
+        "leakedPassword": false
+      },
+      "withTransport": {
+        "fieldsMatch": true,
+        "reminderHasPlaceholders": true,
+        "leakedValue": false,
+        "leakedPassword": false
+      }
+    },
+    "cell": "jobs | background command secrets | keeps placeholders, leaks no value",
+    "why": "A background command without a description was titled with the expanded command and leaked secrets to the model and job list."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-background-title"
+    },
+    "output": {
+      "describedTitle": "Wait until the build is ready",
+      "plainTitle": "echo named by its command",
+      "plainMatchesCommand": true
+    },
+    "cell": "jobs | background job title | description or command, never bare 'command'",
+    "why": "Background jobs were listed under the bare word 'command' instead of their description or command."
+  },
+  {
+    "module": "src/job_wake.ts",
+    "export": "JobWake",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-wake-owed-retry"
+    },
+    "output": {
+      "starts": 2,
+      "owedArgs": [false, true]
+    },
+    "cell": "job-wake | failed turn after taking notice | retries as owed",
+    "why": "A wake turn broken off after consuming its notice was never retried."
+  },
+  {
+    "module": "src/job_wake.ts",
+    "export": "JobWake (holding)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-wake-holding"
+    },
+    "output": {
+      "limitHolds": [],
+      "stoppedHolds": [
+        {
+          "why": "stopped"
+        }
+      ],
+      "exhaustedHolds": [
+        {
+          "why": "stopped"
+        }
+      ]
+    },
+    "cell": "job-wake | held notices | no 20-wake limit; reports stop and exhausted retries",
+    "why": "JobWake must not impose a 20-wake cap; held notices still report snooze or three failed retries."
+  },
+  {
+    "module": "src/job_wake.ts",
+    "export": "answerJobsBeforeLeaving",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-wake-workflow-wait"
+    },
+    "output": [1, 1, 0, 0],
+    "cell": "job-wake | workflow wait past print limit | waits unless CIRCLE_JOB_WAIT set",
+    "why": "Print/RPC mode stopped workflows longer than 1800s together with their agents."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry (redact, takeNotices, wait_jobs)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "jobs-redact"
+    },
+    "output": {
+      "listing": {
+        "call": {
+          "title": "ask %one%",
+          "command": "ask %one%",
+          "detail": "sent %one%"
+        },
+        "agent": {
+          "title": "ask %one%",
+          "command": "ask %one%",
+          "detail": "sent %one%"
+        },
+        "watch": {
+          "title": "ask %one%",
+          "command": "ask %one%",
+          "detail": null
+        }
+      },
+      "nonShellNoticeLeaks": false,
+      "noticeCount": 5,
+      "shellNoticeRaw": true,
+      "nonShellWaitLeaks": false,
+      "waitCount": 5,
+      "shellWaitRaw": true
+    },
+    "cell": "jobs | redaction across list, notices, wait_jobs | replaces secret on call/agent/watch; shell raw",
+    "why": "call/agent/watch titles, details, notices, and wait_jobs replace saved secrets with %NAME%; shell job output stays raw without masking."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "jobNotice",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-notice-agent-report"
+    },
+    "output": {
+      "endsWithReport": true,
+      "hasEditFile": false
+    },
+    "cell": "jobs | finished subagent notice | report once, no tool tail",
+    "why": "Finished subagent notices carried the last 32 KB of tool calls and then repeated the report."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "outputTail",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-output-tail"
+    },
+    "output": {
+      "full": "first line\nsuite output",
+      "oneLine": "suite output"
+    },
+    "cell": "jobs | outputTail with ANSI erase codes | keeps printed text",
+    "why": "Windows console erase codes filled the notice tail and hid what the job printed."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "WorkflowRun",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "workflow-many-agents-logs"
+    },
+    "output": {
+      "count": 1005,
+      "last": "ans-1004",
+      "logsLength": 205,
+      "firstLog": "entry-0",
+      "lastLog": "entry-204",
+      "fileHasFirst": true,
+      "fileHasLast": true
+    },
+    "cell": "workflows | >200 logs and >1000 agents | keeps all logs, persists logs.txt, no cap",
+    "why": "A 1,000-agent cap and 200-log cap would drop logs and treat refused agents as missing answers."
+  },
+  {
+    "module": "src/process_alive.ts",
+    "export": "processExists",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "process-exists-errors"
+    },
+    "output": [false, true, true],
+    "cell": "process-alive | ESRCH, EPERM, EIO | only ESRCH treated as gone",
+    "why": "An unjudgable process was treated as gone and its output files could be cleared."
+  },
+  {
+    "module": "src/process_group.ts",
+    "export": "taskkillTree / killProcessTree / stopProcessTree",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "process-group-taskkill"
+    },
+    "output": {
+      "runningCalls": [["taskkill", "/PID", "4321", "/T", "/F"]],
+      "endedCalls": [0, 0, 0, 0],
+      "winForceCalls": [["taskkill", "/PID", "4321", "/T", "/F"]],
+      "linuxCalls": 0,
+      "stopOnce": 1,
+      "stopTwice": 2,
+      "stopCancelled": 1
+    },
+    "cell": "process-group | taskkill on running vs ended | avoids reused PID kill",
+    "why": "A second taskkill on an ended PID could terminate an unrelated program given that PID."
+  },
+  {
+    "module": "src/process_group.ts",
+    "export": "signalProcessGroup",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "signal-process-group-eperm"
+    },
+    "output": {
+      "exitedResult": false,
+      "liveError": {
+        "has": "EPERM"
+      }
+    },
+    "cell": "process-group | EPERM on exited vs live group | exited false, live throws",
+    "why": "macOS EPERM on a group of exited members caused false cleanup failures."
+  },
+  {
+    "module": "src/windows_stranded.ts",
+    "export": "strandedTree",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "windows-stranded-tree",
+      "shell": {
+        "pid": 100,
+        "started": 10000,
+        "ended": 20000
+      },
+      "firstTable": [
+        {
+          "pid": 200,
+          "parent": 100,
+          "started": 15000
+        },
+        {
+          "pid": 201,
+          "parent": 100,
+          "started": 9950
+        },
+        {
+          "pid": 202,
+          "parent": 100,
+          "started": 20500
+        },
+        {
+          "pid": 203,
+          "parent": 100,
+          "started": 5000
+        },
+        {
+          "pid": 204,
+          "parent": 100
+        },
+        {
+          "pid": 205,
+          "parent": 7,
+          "started": 15000
+        },
+        {
+          "pid": 100,
+          "parent": 100,
+          "started": 15000
+        },
+        {
+          "pid": 206,
+          "parent": 100,
+          "started": 10010,
+          "name": "conhost.exe"
+        },
+        {
+          "pid": 207,
+          "parent": 100,
+          "started": 10010,
+          "name": "CONHOST.EXE"
+        },
+        {
+          "pid": 208,
+          "parent": 100,
+          "started": 15000,
+          "name": "cmd.exe"
+        }
+      ],
+      "secondTable": [
+        {
+          "pid": 302,
+          "parent": 301,
+          "started": 11200
+        },
+        {
+          "pid": 300,
+          "parent": 150,
+          "started": 10060
+        },
+        {
+          "pid": 301,
+          "parent": 300,
+          "started": 10070
+        },
+        {
+          "pid": 303,
+          "parent": 300,
+          "started": 10065,
+          "name": "conhost.exe"
+        },
+        {
+          "pid": 210,
+          "parent": 100,
+          "started": 11000,
+          "name": "cmd.exe"
+        },
+        {
+          "pid": 211,
+          "parent": 210,
+          "started": 11500
+        },
+        {
+          "pid": 212,
+          "parent": 210,
+          "started": 10500
+        },
+        {
+          "pid": 160,
+          "parent": 4,
+          "started": 25000
+        },
+        {
+          "pid": 500,
+          "parent": 160,
+          "started": 26000
+        },
+        {
+          "pid": 501,
+          "parent": 160,
+          "started": 12000
+        },
+        {
+          "pid": 600,
+          "parent": 170,
+          "started": 12000
+        },
+        {
+          "pid": 400,
+          "parent": 999,
+          "started": 15000
+        },
+        {
+          "pid": 700,
+          "parent": 7,
+          "started": 15000
+        }
+      ],
+      "known": [
+        {
+          "pid": 150,
+          "started": 10050
+        },
+        {
+          "pid": 160,
+          "started": 10100
+        },
+        {
+          "pid": 170,
+          "started": 10200,
+          "ended": 11000
+        }
+      ]
+    },
+    "output": {
+      "first": {
+        "live": [200, 201, 208],
+        "roots": [200, 201, 208]
+      },
+      "second": {
+        "live": [210, 211, 300, 301, 302, 501],
+        "roots": [210, 300, 501]
+      },
+      "later": {
+        "live": [211, 301, 302, 501],
+        "roots": [211, 301, 501]
+      }
+    },
+    "cell": "windows-stranded | strandedTree walk | skips conhost and reused PIDs",
+    "why": "Stopping a Windows shell left spawned children running through ended parents while conhost must stay untouched."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "WorkflowRun (readJournal, readRunRecord)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "workflow-record-journal"
+    },
+    "output": {
+      "events": ["start 0", "end 0", "start 1", "end 1"],
+      "journalValid": true,
+      "replayStates": ["cached", "cached"],
+      "midStatus": "running",
+      "midHasEnded": false,
+      "midAgents": [
+        {
+          "label": "ends",
+          "state": "done",
+          "result": "what it found",
+          "error": null,
+          "hasTimes": true
+        },
+        {
+          "label": "goes on",
+          "state": "running",
+          "result": null,
+          "error": null,
+          "hasTimes": true
+        },
+        {
+          "label": "fails",
+          "state": "failed",
+          "result": null,
+          "error": "the endpoint failed",
+          "hasTimes": true
+        }
+      ]
+    },
+    "cell": "workflows | journal ts and live run.json | timed, replayable, updated mid-run",
+    "why": "Journal had no timestamps and run.json was written only at start and end, losing progress and errors if killed."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "workflowReturns",
+    "input": [
+      {
+        "agents": [
+          {
+            "state": "done"
+          },
+          {
+            "state": "cached"
+          },
+          {
+            "state": "cached"
+          },
+          {
+            "state": "failed"
+          },
+          {
+            "state": "stopped"
+          },
+          {
+            "state": "done",
+            "command": true
+          },
+          {
+            "state": "failed",
+            "command": true
+          }
+        ]
+      }
+    ],
+    "output": {
+      "returned": 3,
+      "without": 2
+    },
+    "cell": "workflows | workflowReturns | counts agents only, excludes commands",
+    "why": "workflow end did not report how many subagents ended without a result."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "jobNotice",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "job-notice-workflow-returns"
+    },
+    "output": {
+      "has": "Subagents: 1 handed back a result, 2 ended without one. /workflow_runs/run-1/run.json has each one's state and error.\nResult:\n{\"good\":\"found it\"}"
+    },
+    "cell": "jobs | workflow notice with missing agents | reports count before Result",
+    "why": "workflow end notices omitted how many subagents ended without handing back a result."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "cutOff",
+    "input": [
+      {
+        "status": "running",
+        "started": 1000,
+        "agents": [
+          {
+            "state": "done",
+            "ended": 2500
+          },
+          {
+            "state": "running"
+          }
+        ]
+      }
+    ],
+    "output": {
+      "status": "stopped",
+      "started": 1000,
+      "ended": 2500,
+      "agents": [
+        {
+          "state": "done",
+          "ended": 2500
+        },
+        {
+          "state": "stopped"
+        }
+      ]
+    },
+    "cell": "workflows | cutOff interrupted run | marks stopped with last agent ended",
+    "why": "A run cut off when Circle exited stayed listed as 'running'."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "maxWorkflowAgents",
+    "input": [
+      {
+        "CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS": "3"
+      },
+      5
+    ],
+    "output": 3,
+    "cell": "workflows | maxWorkflowAgents env override | env wins over setting",
+    "why": "Desktop was fixed at 6 subagents with no env/setting override."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "maxWorkflowAgents",
+    "input": [{}, 3],
+    "output": 3,
+    "cell": "workflows | maxWorkflowAgents setting | uses saved setting",
+    "why": "Saved workflow_agents setting configures concurrent subagents when env is unset."
+  },
+  {
+    "module": "src/workflows.ts",
+    "export": "maxWorkflowAgents (open conversation description)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "workflow-tool-description-live"
+    },
+    "output": ["6", "24"],
+    "cell": "workflows | open conversation tool description | reflects updated setting",
+    "why": "An open conversation kept reporting the old agent count after workflow_agents changed."
+  },
+  {
+    "module": "src/workflow_step.ts",
+    "export": "stepName",
+    "input": ["正在编写 06 号", true],
+    "output": "正在编写 06 号",
+    "cell": "workflow-step | stepName running | keeps 正在 prefix",
+    "why": "Running step shows 正在."
+  },
+  {
+    "module": "src/workflow_step.ts",
+    "export": "stepName",
+    "input": ["正在编写 06 号", false],
+    "output": "编写 06 号",
+    "cell": "workflow-step | stepName not running | drops 正在 prefix",
+    "why": "Finished, waiting, and failed steps still read 正在."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry.startShell / close",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "jobs-close-refused-start"
+    },
+    "output": {
+      "invalidCode": "ERR_INVALID_ARG_VALUE",
+      "anyRunning": false
+    },
+    "cell": "jobs | refused or vanished cwd start | rejects cleanly and close returns",
+    "why": "A background command refused by spawn kept the session from ever closing."
+  }
+]

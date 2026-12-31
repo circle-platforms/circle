@@ -6,6 +6,7 @@ import {
 import { connectionKey } from '../chatgpt_plan.js';
 import { QuestionCard } from '../ink/components/question_card.js';
 import { flushTerminalWrite, settleTerminalInput } from './terminal_write.js';
+import { circleNotice, expiredSignIn } from '../message_index.js';
 import { completionFailure } from '../model_completion.js';
 import { ApprovalCard } from '../ink/components/approval_card.js';
 import { SecretCard } from '../ink/components/secret_card.js';
@@ -31,7 +32,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   AgentRuntime,
@@ -41,7 +42,11 @@ import {
 import { SessionRuntimeManager } from '../session_manager.js';
 import { fromJsonl } from '../session_export.js';
 import { sessionOccupied, SessionOccupiedError } from '../session_lock.js';
-import { friendlyModelError, runErrorCodes } from '../model_error.js';
+import {
+  friendlyModelError,
+  modelErrorFolded,
+  runErrorCodes,
+} from '../model_error.js';
 import { isGoalPrompt } from '../session_goal.js';
 import { goalClock } from './automation_line.js';
 import { agentName, agentTitle } from './strip_rows.js';
@@ -62,7 +67,7 @@ import {
   modelRow,
   type ConnectionModels,
 } from '../connection_models.js';
-import { openCodeNote } from '../opencode.js';
+import { NotListedError, openCodeNote } from '../opencode.js';
 import {
   planUsageLine,
   PlanUsageReader,
@@ -153,7 +158,12 @@ import { UndoHistory, type ScreenSnapshot } from './undo_history.js';
 import { editorCommand } from './external_editor.js';
 import { GatewayModel } from '../model.js';
 import { discoverCustomCommands } from '../commands.js';
-import { complete, completeFolder, pastedFiles } from '../mentions.js';
+import {
+  complete,
+  completeFolder,
+  mentions,
+  pastedFiles,
+} from '../mentions.js';
 import { mediaType } from '../media.js';
 import { normalizeWorkspace, projectDataDir } from '../paths.js';
 import { CheckpointStore } from '../checkpoint_store.js';
@@ -206,9 +216,13 @@ import { loadProfiles, saveProfiles } from '../terminal/profiles.js';
 import { TrustedHostKeys } from '../terminal/hostkeys.js';
 import { terminalKeyBytes } from '../terminal/keys.js';
 import type { TerminalApproval } from '../terminal/protocol.js';
-import { loadSecrets, shownEach } from '../secrets.js';
+import { loadSecrets, maxSecretValueLength, shownEach } from '../secrets.js';
 import { KnowledgeService } from '../knowledge/service.js';
-import { knowledgeLamp, knowledgeSyncNotice } from './knowledge_view.js';
+import {
+  knowledgeLamp,
+  knowledgeSyncNotice,
+  showKnowledgeSyncLamp,
+} from './knowledge_view.js';
 import { isSignInRow, signInChanges } from './sign_in_notice.js';
 import { COMMAND_MARK, DONE_MARK, WAITING_MARK } from './notice_marks.js';
 import { commandEcho, commandHistory } from './command_echo.js';
@@ -263,6 +277,13 @@ interface SessionView {
   signInRows?: Map<string, string>;
   /** By server, the last line said of a sign-in that is done: its own, or that of the last server said under it. */
   signInTails?: Map<string, string>;
+  /** Unsent clipboard PNGs created for this conversation in `pasted_images/`. */
+  unsentImages?: Set<string>;
+  /** Unsent clipboard PNGs currently kept alive for the `ctrl+y` restore stash. */
+  stashedImages?: Set<string>;
+}
+function pastedDirOf(workspace: string, home: string): string {
+  return join(projectDataDir(workspace, home), 'pasted_images');
 }
 /** The command being run, as it was typed, until the conversation has shown it above the first line it leaves there. */
 const typedCommand = new AsyncLocalStorage<{
@@ -683,6 +704,7 @@ export class SessionApp {
       messages: [],
       notices: [],
       noticeAnchors: [],
+      noticeLines: [],
       welcome: [],
       draft: '',
       draftCursor: 0,
@@ -781,6 +803,38 @@ export class SessionApp {
         complete(partial, this.workspace, limit, walk),
       folders: (partial, limit) =>
         completeFolder(partial, this.workspace, limit),
+      onRestorePastes: (pastes) => {
+        if (!pastes.size || !this.view.stashedImages?.size) return;
+        const restored = this.pastedPathsIn(
+          Object.fromEntries(pastes),
+          this.state.draft,
+        );
+        for (const full of restored) {
+          if (this.view.stashedImages.has(full)) {
+            this.recordUnsentImage(this.view, full);
+          }
+        }
+      },
+      onStashChanged: (killedPastes) => {
+        if (!this.view.stashedImages?.size && !killedPastes.size) return;
+        const keptStashed = this.pastedPathsIn(
+          Object.fromEntries(killedPastes),
+        );
+        const nextStashed = new Set(
+          [...(this.view.unsentImages ?? [])].filter((path) =>
+            keptStashed.has(path),
+          ),
+        );
+        this.view.stashedImages = nextStashed.size ? nextStashed : undefined;
+        const kept = new Set([
+          ...this.pastedPathsIn(
+            this.composer.pastesOf(this.state.draft),
+            this.state.draft,
+          ),
+          ...nextStashed,
+        ]);
+        this.discardUnsentImages(this.view, kept);
+      },
     });
     return view;
   }
@@ -875,6 +929,7 @@ export class SessionApp {
     this.lastRenderAt = performance.now();
     if (this.runtime && !this.runtime.isClosing) {
       this.state.messages = this.undo.visible(this.runtime.harness.messages);
+      this.state.messageIndex = this.runtime.messages;
       this.projectCompletionNotices();
       const compaction = this.runtime.compaction;
       if (compaction?.status === 'running') {
@@ -1273,7 +1328,7 @@ export class SessionApp {
     this.state.thinkingDepth = this.runtime?.thinkingLevel;
     this.state.extensionStatus = this.runtime?.extensions.statuses() ?? [];
     const knowledge = this.runtime?.knowledge.status();
-    if (knowledge?.server)
+    if (knowledge && showKnowledgeSyncLamp(knowledge))
       this.state.extensionStatus.push(knowledgeLamp(knowledge));
     this.state.otherSessions = [...this.views.entries()].flatMap(
       ([runtime, view]) => {
@@ -1293,6 +1348,14 @@ export class SessionApp {
       },
     );
     this.turns.fill(this.state);
+    if (!pricedPerCall(this.settings.auth.protocol) && this.state.turnUsage) {
+      this.state.turnUsage = Object.fromEntries(
+        Object.entries(this.state.turnUsage).map(([id, usage]) => [
+          id,
+          { ...usage, cost: undefined },
+        ]),
+      );
+    }
     if (this.state.compaction?.snapshot?.trigger === 'tool') {
       this.state.busyVerb = 'compacting';
       this.state.busyTokens =
@@ -1337,18 +1400,20 @@ export class SessionApp {
     if (views.some((view) => view.runtime?.busy)) return 'working';
     return 'idle';
   }
-  private flash(text: string, ttl = 1800): void {
+  private flash(text: string, ttl = 1800, code?: string): void {
     const view = this.view;
     view.state.flash = text;
+    view.state.flashLine = code && this.runtime?.messages?.('circle.' + code);
     if (this.flashTimer) clearTimeout(this.flashTimer);
     this.flashTimer = setTimeout(() => {
       view.state.flash = '';
+      view.state.flashLine = undefined;
       this.repaint();
     }, ttl);
     this.repaint();
   }
-  private notice(text: string): void {
-    this.addNotice(text);
+  private notice(text: string, code?: string): void {
+    this.addNotice(text, true, code);
     this.repaint();
   }
   /** The resume line is written before a title repair returns. Replace it. */
@@ -1393,12 +1458,14 @@ export class SessionApp {
     return notices;
   }
   private projectCompletionNotices(): void {
+    const lookup = this.state.showTools ? undefined : this.runtime?.messages;
     const anchors = this.state.noticeAnchors ?? [];
+    const lines = this.state.noticeLines ?? [];
     const projected = new Map<string, number>();
     for (const key of this.persistedCompletionNotices)
       projected.set(key, (projected.get(key) ?? 0) + 1);
     const kept = this.state.notices
-      .map((text, index) => [text, anchors[index]] as const)
+      .map((text, index) => [text, anchors[index], lines[index]] as const)
       // Remove exactly the projected occurrence: a later, unsaved request may
       // fail with the same text at the same history position.
       .filter(([text, anchor]) => {
@@ -1410,6 +1477,7 @@ export class SessionApp {
       });
     this.state.notices = kept.map(([text]) => text);
     this.state.noticeAnchors = kept.map(([, anchor]) => anchor);
+    this.state.noticeLines = kept.map(([, , line]) => line);
     this.persistedCompletionNotices.length = 0;
     for (const [index, message] of this.state.messages.entries()) {
       if (
@@ -1427,9 +1495,10 @@ export class SessionApp {
         next++
       )
         anchor = this.state.messages[next]!.id;
-      const text = `✖ ${failure.message}`;
+      const text = lookup?.('circle.turn_failed') ?? `✖ ${failure.message}`;
       this.state.notices.push(text);
       this.state.noticeAnchors.push(anchor);
+      this.state.noticeLines.push(undefined);
       this.persistedCompletionNotices.push(`${anchor}\0${text}`);
     }
     for (const snapshot of this.runtime?.compactionHistory() ?? []) {
@@ -1447,15 +1516,22 @@ export class SessionApp {
       if (!anchor || !this.state.messages.some((m) => m.id === anchor))
         continue;
       const text =
+        circleNotice(lookup, { compaction: snapshot }) ??
         (snapshot.status === 'failed' ? '✖ ' : '') + compactionNotice(snapshot);
       this.state.notices.push(text);
       this.state.noticeAnchors.push(anchor);
+      this.state.noticeLines.push(undefined);
       this.persistedCompletionNotices.push(`${anchor}\0${text}`);
     }
   }
   // A notice goes after the message on screen when it came, not under everything that
   // arrives later: `''` before the first message, nothing when no session is open yet.
-  private addNotice(text: string, echo = true): void {
+  private addNotice(
+    text: string,
+    echo = true,
+    code?: string,
+    foldedLine?: string,
+  ): void {
     // A second Resumed line for the same switch is the same event drawn twice.
     if (
       /^(?:Resumed|Continued|Forked) /.test(text) &&
@@ -1463,7 +1539,9 @@ export class SessionApp {
     )
       return;
     const anchors = (this.state.noticeAnchors ??= []);
+    const lines = (this.state.noticeLines ??= []);
     while (anchors.length < this.state.notices.length) anchors.push(undefined);
+    while (lines.length < this.state.notices.length) lines.push(undefined);
     const trail =
       /^(?:Resumed|Continued|Forked|Open in another terminal) /.test(text) ||
       text === 'this session is writable again' ||
@@ -1474,9 +1552,13 @@ export class SessionApp {
       typed.shown = true;
       this.state.notices.push(COMMAND_MARK + typed.text);
       anchors.push(anchor);
+      lines.push(undefined);
     }
+    const line =
+      (code && this.runtime?.messages?.('circle.' + code)) || foldedLine;
     this.state.notices.push(text);
     anchors.push(anchor);
+    lines.push(line || undefined);
   }
   /** Runs a command a person typed: it stands above the first line it leaves, without what it keeps off the screen. */
   private async opened(): Promise<void> {
@@ -1509,7 +1591,7 @@ export class SessionApp {
           .at(-1)?.id ?? '')
       : undefined;
   }
-  private fail(error: unknown): void {
+  private fail(error: unknown, code?: string): void {
     if (
       error &&
       typeof error === 'object' &&
@@ -1520,6 +1602,7 @@ export class SessionApp {
     }
     this.notice(
       '✖ ' + (error instanceof Error ? error.message : String(error)),
+      code,
     );
   }
   private setDraft(text: string): void {
@@ -1609,14 +1692,24 @@ export class SessionApp {
   ): Promise<void> {
     if (this.ended) return;
     const runUpgrade = this.upgradeRunner ?? runCircleTerminalUpgrade;
+    const upgrade = async () => {
+      const outcome = await runUpgrade(requirement);
+      const code = outcome.cancelled
+        ? 'update_cancelled'
+        : outcome.status === 'failed'
+          ? 'update_failed'
+          : undefined;
+      if (!this.ended)
+        this.inView(view, () => this.notice(outcome.message, code));
+    };
     if (mode === 'auto') {
       this.inView(view, () =>
         this.notice(
           `Circle ${requirement.currentVersion} is older than minimum version ${requirement.requiredVersion} required by ${requirement.sourceName}. Running \`circle update\` automatically; restart Circle afterwards.`,
+          'update_started',
         ),
       );
-      const outcome = await runUpgrade(requirement);
-      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+      await upgrade();
       return;
     }
     const controller = new AbortController();
@@ -1649,12 +1742,12 @@ export class SessionApp {
     );
     if (this.ended) return;
     if (answer?.[0]?.includes('Update now')) {
-      const outcome = await runUpgrade(requirement);
-      if (!this.ended) this.inView(view, () => this.notice(outcome.message));
+      await upgrade();
     } else {
       this.inView(view, () =>
         this.notice(
           `Kept Circle ${requirement.currentVersion} (minimum required: ${requirement.requiredVersion} by ${requirement.sourceName}). Run \`circle update\` and restart when ready.`,
+          'update_required',
         ),
       );
     }
@@ -1794,6 +1887,7 @@ export class SessionApp {
       save: (list) => saveProfiles(profilesFile, list),
       hostkeys: new TrustedHostKeys(join(this.home, 'terminal-host-keys.json')),
       secret: (name) => loadSecrets(this.home)[name] ?? '',
+      maxSecretLength: () => maxSecretValueLength(loadSecrets(this.home)),
       keyFile: (path) => {
         const full = runtime.sandbox.resolvePath(path);
         runtime.sandbox.checkCredentialPath(full);
@@ -1836,6 +1930,7 @@ export class SessionApp {
         }),
         ...onboardingTools({
           home: () => this.home,
+          workspace: () => this.workspace,
           secrets: () => loadSecrets(this.home),
           profiles: () => loadProfiles(profilesFile),
           terminal: terminals,
@@ -2020,8 +2115,11 @@ export class SessionApp {
             const before = this.screenBefore(event.payload.message);
             this.undo.push(before);
             const anchors = this.state.noticeAnchors ?? [];
+            const lines = this.state.noticeLines ?? [];
             const kept = this.state.notices
-              .map((note, index) => [note, anchors[index]] as const)
+              .map(
+                (note, index) => [note, anchors[index], lines[index]] as const,
+              )
               .filter(([note]) => note !== '✖ Interrupted');
             this.state.notices = kept.map(([note]) => note);
             // Older snapshots may have no anchor, or name a message no longer in
@@ -2041,6 +2139,7 @@ export class SessionApp {
                 ? anchor
                 : previous,
             );
+            this.state.noticeLines = kept.map(([, , line]) => line);
             this.state.scroll = 0;
           } else if (event.kind === 'llm_start' || event.kind === 'steer') {
             // A step stopped to read a message drops the reply it was writing
@@ -2103,23 +2202,31 @@ export class SessionApp {
                 parsedStatus !== undefined && Number.isFinite(parsedStatus)
                   ? parsedStatus
                   : undefined;
-              const friendly = friendlyModelError(
-                String(event.payload.message),
-                status,
-                runErrorCodes(event.payload),
-              );
+              const codes = runErrorCodes(event.payload);
+              const rawError = String(event.payload.message);
+              const friendly = friendlyModelError(rawError, status, codes);
+              const authSuffix =
+                status !== undefined &&
+                [401, 403].includes(status) &&
+                !friendly.includes('/login') &&
+                // Another key would not help: it is a balance, a model or a region
+                !/^OpenCode (?:refused this|does not let this key use)\b/.test(
+                  friendly,
+                )
+                  ? ' · /login to change the key'
+                  : '';
+              const folded = modelErrorFolded(rawError, status, codes);
               this.addNotice(
-                '✖ ' +
-                  friendly +
-                  (status !== undefined &&
-                  [401, 403].includes(status) &&
-                  !friendly.includes('/login') &&
-                  // Another key would not help: it is a balance, a model or a region
-                  !/^OpenCode (?:refused this|does not let this key use)\b/.test(
-                    friendly,
-                  )
-                    ? ' · /login to change the key'
-                    : ''),
+                '✖ ' + friendly + authSuffix,
+                true,
+                expiredSignIn(codes) ? 'sign_in_expired' : undefined,
+                folded
+                  ? '✖ ' +
+                      folded +
+                      (authSuffix && !folded.includes('/login')
+                        ? authSuffix
+                        : '')
+                  : undefined,
               );
             }
           } else if (
@@ -2144,14 +2251,18 @@ export class SessionApp {
               this.state.thinking = '';
               this.flash(
                 `Retry ${notice.attempt}/${notice.max} in ${(Number(notice.wait_ms) / 1000).toFixed(1)}s`,
+                1800,
+                'model_request_retrying',
               );
             } else if (notice.event === 'param_dropped')
               this.notice(
                 `Endpoint does not support ${notice.param}; continuing without it`,
+                'model_options_adjusted',
               );
             else if (notice.event === 'images_left_out')
               this.notice(
                 `${notice.model} does not read images; sent their paths only`,
+                'model_options_adjusted',
               );
             else if (notice.event === 'files_left_out')
               this.notice(
@@ -2160,13 +2271,18 @@ export class SessionApp {
             else if (notice.event === 'model_api_changed')
               this.notice(
                 `OpenCode now serves ${notice.model} over ${notice.api} (${notice.was} before) · reasoning of earlier answers is not sent back`,
+                'model_options_adjusted',
               );
             else if (
               ['repeat_retry', 'missing_finish_retry'].includes(notice.event)
             ) {
               this.state.streaming = '';
               this.state.thinking = '';
-              this.flash('Retrying model request');
+              this.flash(
+                'Retrying model request',
+                1800,
+                'model_request_retrying',
+              );
             }
             // Completion failures are rendered from saved evidence and run_error once.
           } else if (
@@ -2186,7 +2302,12 @@ export class SessionApp {
             typeof event.payload.folder_notice === 'string'
           ) {
             // The workspace folder went away under the conversation, or is back
-            this.addNotice(event.payload.folder_notice);
+            const code = event.payload.folder_event;
+            this.addNotice(
+              event.payload.folder_notice,
+              true,
+              typeof code === 'string' ? code : undefined,
+            );
           } else if (
             event.kind === 'info' &&
             typeof event.payload.memory_notice === 'string'
@@ -2743,7 +2864,9 @@ export class SessionApp {
     const tails = (view.signInTails ??= new Map());
     const notices = this.state.notices;
     const anchors = (this.state.noticeAnchors ??= []);
+    const lines = (this.state.noticeLines ??= []);
     while (anchors.length < notices.length) anchors.push(undefined);
+    while (lines.length < notices.length) lines.push(undefined);
     let changed = false;
     /** Takes the row at `at` away, and gives back the command above it when the row was all that command left. */
     const take = (at: number): string | undefined => {
@@ -2756,9 +2879,11 @@ export class SessionApp {
           notices[at + 1]!.startsWith(COMMAND_MARK));
       notices.splice(at, 1);
       anchors.splice(at, 1);
+      lines.splice(at, 1);
       changed = true;
       if (!alone) return undefined;
       anchors.splice(at - 1, 1);
+      lines.splice(at - 1, 1);
       return notices.splice(at - 1, 1)[0];
     };
     for (const [name, text] of changes.rows) {
@@ -2808,6 +2933,7 @@ export class SessionApp {
       if (above >= 0 && anchors[above] === here) {
         notices.splice(above + 1, 0, line);
         anchors.splice(above + 1, 0, anchors[above]);
+        lines.splice(above + 1, 0, undefined);
       } else this.addNotice(line, false);
       if (!failed) tails.set(under, line);
     }
@@ -2878,6 +3004,7 @@ export class SessionApp {
       );
       return;
     }
+    let signedIn = false;
     try {
       // Through the certificates he trusted, as the sign-in at /hub is: a Hub that signs itself reached by its fingerprint
       const outcome = await loginToHub({
@@ -2887,13 +3014,14 @@ export class SessionApp {
         fetcher: tlsAwareFetch({ home: this.home }),
         signal,
       });
+      signedIn = true;
       const serverKey = new URL(outcome.endpoint).href;
       if (outcome.kind === 'must_change_password') {
         forgetAuthorization(this.home, serverKey);
-        await runtime.reloadMcpServer(HUB_SERVER);
         this.addNotice(
           `${outcome.message} Opening browser sign-in to change your password…`,
         );
+        await runtime.reloadMcpServer(HUB_SERVER);
         return;
       }
       savePluginLoginTokens(this.home, serverKey, outcome.session);
@@ -2919,6 +3047,8 @@ export class SessionApp {
     } catch (error) {
       this.addNotice(
         `Hub re-login failed: ${error instanceof Error ? error.message : String(error)}. Run /hub login to try again.`,
+        true,
+        signedIn || signal.aborted ? undefined : 'sign_in_failed',
       );
     }
   }
@@ -3871,6 +4001,7 @@ export class SessionApp {
         this.jobWake.snooze();
         this.remember(this.state.draft);
         this.composer.clear();
+        this.discardUnsentImages(this.view, this.view.stashedImages);
         this.lastCtrlC = 0;
       } else this.ctrlC();
     } else if (key === 'ctrl+z') {
@@ -3884,7 +4015,18 @@ export class SessionApp {
         // and ctrl+y puts that draft back.
         // The hint stays for the flash (1.8s). A second esc in that time clears.
         if (Date.now() - this.lastEscape < 1800) {
+          const draftImages = this.pastedPathsIn(
+            this.composer.pastesOf(this.state.draft),
+            this.state.draft,
+          );
+          const nextStashed = new Set(
+            [...(this.view.unsentImages ?? [])].filter((path) =>
+              draftImages.has(path),
+            ),
+          );
           this.composer.stashClear();
+          this.view.stashedImages = nextStashed.size ? nextStashed : undefined;
+          this.discardUnsentImages(this.view, nextStashed);
           this.flash('cleared · ctrl+y restores');
           this.lastEscape = 0;
         } else {
@@ -3918,7 +4060,8 @@ export class SessionApp {
       );
     } else if (key === 'ctrl+o') {
       this.state.showTools = !this.state.showTools;
-      this.flash(this.state.showTools ? 'Tools expanded' : 'Tools folded');
+      if (this.state.flashLine) this.repaint();
+      else this.flash(this.state.showTools ? 'Tools expanded' : 'Tools folded');
     } else if (key === 'ctrl+t') {
       this.state.thinkingExpanded = !this.state.thinkingExpanded;
       this.state.showThinking = true;
@@ -4024,14 +4167,72 @@ export class SessionApp {
     this.editPending = true;
     return true;
   }
+  private recordUnsentImage(view: SessionView, path: string): void {
+    const full = resolve(path);
+    (view.unsentImages ??= new Set()).add(full);
+    const runtime = view.runtime;
+    if (!runtime) return;
+    runtime.trackUnsentImage(full, runtime.session.id);
+  }
+  private forgetUnsentImage(
+    view: SessionView,
+    path: string,
+    removeFile: boolean,
+  ): void {
+    const full = resolve(path);
+    view.unsentImages?.delete(full);
+    if (view.stashedImages?.delete(full) && !view.stashedImages.size) {
+      view.stashedImages = undefined;
+    }
+    const runtime = view.runtime;
+    if (!runtime) return;
+    if (removeFile) runtime.discardUnsentImage(full, runtime.session.id);
+    else runtime.markUnsentImageSent(full);
+  }
+  private discardUnsentImages(
+    view: SessionView,
+    keepPaths: ReadonlySet<string> = new Set(),
+  ): void {
+    for (const full of [...(view.unsentImages ?? [])]) {
+      if (!keepPaths.has(full)) this.forgetUnsentImage(view, full, true);
+    }
+  }
+  private settleSentImages(
+    view: SessionView,
+    draftImages: ReadonlySet<string>,
+    keptImages: ReadonlySet<string>,
+  ): void {
+    for (const full of draftImages) {
+      if (
+        !keptImages.has(full) &&
+        !view.stashedImages?.has(full) &&
+        view.unsentImages?.has(full)
+      ) {
+        this.forgetUnsentImage(view, full, true);
+      }
+    }
+    for (const full of keptImages) {
+      this.forgetUnsentImage(view, full, false);
+    }
+  }
+  private pastedPathsIn(
+    pastes?: Record<string, string>,
+    text?: string,
+  ): Set<string> {
+    const paths = new Set<string>();
+    const parts = [
+      ...(pastes ? Object.values(pastes) : []),
+      ...(text ? [text] : []),
+    ];
+    if (!parts.length) return paths;
+    for (const found of mentions(parts.join('\n'))) paths.add(resolve(found));
+    return paths;
+  }
   // ctrl+v: a picture on the clipboard goes in the box as `[Image #N]`, kept as a PNG with the
   // project's data; image files copied in the file manager go in as they are.
   private async pasteImage(): Promise<void> {
     const view = this.view;
-    const folder = join(
-      projectDataDir(this.workspace, this.home),
-      'pasted_images',
-    );
+    const folder = pastedDirOf(this.workspace, this.home);
     mkdirSync(folder, { recursive: true, mode: 0o700 });
     const target = join(
       folder,
@@ -4044,10 +4245,18 @@ export class SessionApp {
     ).filter(
       (file) => mediaType(file) && existsSync(file) && statSync(file).size > 0,
     );
-    if (this.ended || view.runtime?.isClosing) return;
+    if (found && 'png' in found && !files.includes(found.png))
+      rmSync(found.png, { force: true });
+    if (this.ended || view.runtime?.isClosing) {
+      if (found && 'png' in found) rmSync(found.png, { force: true });
+      return;
+    }
     this.inView(view, () => {
-      if (files.length) this.attachFiles(files);
-      else this.flash('No image on the clipboard');
+      if (files.length) {
+        if (found && 'png' in found && files.includes(found.png))
+          this.recordUnsentImage(view, found.png);
+        this.attachFiles(files);
+      } else this.flash('No image on the clipboard');
     });
     this.repaint();
   }
@@ -4378,6 +4587,8 @@ export class SessionApp {
     this.composer.take();
     const message = this.composer.modelText(shown);
     const pastes = this.composer.pastesOf(shown);
+    const keptImages = this.pastedPathsIn(pastes, message);
+    const draftImages = new Set(view.unsentImages ?? []);
     this.remember(this.composer.historyText(shown));
     // A command for the goal or the loops is about what runs now: no key makes it a message
     const automation = ['goal', 'loop'].includes(
@@ -4391,20 +4602,24 @@ export class SessionApp {
       (this.runtime.busy || this.runtime.harness.pendingMessageCount)
     ) {
       if (this.queueMessage(this.runtime, message, 'followUp', raw, pastes)) {
+        this.settleSentImages(view, draftImages, keptImages);
         this.flash('Queued follow-up');
         void this.runtime
           .runPendingInputs()
           ?.catch((error) => this.inView(view, () => this.fail(error)));
       }
-    } else
-      void this.submit(
+    } else {
+      void this.runSubmit(
         message,
         raw,
         false,
         shown,
         pastes,
         kind === 'now',
+        undefined,
+        { view, draftImages, keptImages },
       ).catch((error) => this.inView(view, () => this.fail(error)));
+    }
   }
   /** Everything that can follow `/` for the completion list, read again each time a `/` is typed. */
   private completionCommands(): Map<string, string> {
@@ -4463,6 +4678,30 @@ export class SessionApp {
     pastes?: Record<string, string>,
     sendNow = false,
     automatic?: true,
+  ): Promise<void> {
+    return this.runSubmit(
+      message,
+      raw,
+      plain,
+      shown,
+      pastes,
+      sendNow,
+      automatic,
+    );
+  }
+  private async runSubmit(
+    message: string,
+    raw = message,
+    plain = false,
+    shown = message,
+    pastes?: Record<string, string>,
+    sendNow = false,
+    automatic?: true,
+    pendingImages?: {
+      view: SessionView;
+      draftImages: ReadonlySet<string>;
+      keptImages: ReadonlySet<string>;
+    },
   ): Promise<void> {
     if (!automatic && this.opening) await this.opened();
     if (!plain && message === '?') {
@@ -4552,6 +4791,13 @@ export class SessionApp {
         pastes,
         automatic,
       );
+      if (id && pendingImages) {
+        this.settleSentImages(
+          pendingImages.view,
+          pendingImages.draftImages,
+          pendingImages.keptImages,
+        );
+      }
       if (id && sendNow) await runtime.sendQueuedThrough(id);
       else if (id) {
         this.flash('Queued steering');
@@ -4567,6 +4813,13 @@ export class SessionApp {
           undefined,
           automatic && {},
         );
+        if (pendingImages) {
+          this.settleSentImages(
+            pendingImages.view,
+            pendingImages.draftImages,
+            pendingImages.keptImages,
+          );
+        }
       } catch {
         /* Run error is already displayed by the event bus. */
       }
@@ -4727,16 +4980,17 @@ export class SessionApp {
       set previousSession(value) {
         app.previousSession = value;
       },
-      notice: (text) => this.inView(owner, () => this.notice(text)),
+      notice: (text, code) => this.inView(owner, () => this.notice(text, code)),
       clearNotices: () => {
         owner.state.notices = [];
         owner.state.noticeAnchors = [];
+        owner.state.noticeLines = [];
         // The command stands above the first line it leaves on the screen that is drawn again
         const typed = typedCommand.getStore();
         if (typed) typed.shown = false;
       },
       flash: (text, ttl) => this.inView(owner, () => this.flash(text, ttl)),
-      fail: (error) => this.inView(owner, () => this.fail(error)),
+      fail: (error, code) => this.inView(owner, () => this.fail(error, code)),
       repaint: () => this.repaint(),
       picker: (title, items, choose, options) => {
         this.inView(owner, () => this.picker(title, items, choose, options));
@@ -4854,6 +5108,7 @@ export class SessionApp {
         : messages,
       this.state.notices,
       this.state.noticeAnchors,
+      this.state.noticeLines,
     );
   }
   private scopedModels(): string[] {
@@ -4991,6 +5246,7 @@ export class SessionApp {
     const view = this.view;
     if (view.state.flash) {
       view.state.flash = '';
+      view.state.flashLine = undefined;
       if (this.flashTimer) clearTimeout(this.flashTimer);
       this.flashTimer = undefined;
       this.repaint();
@@ -5013,6 +5269,9 @@ export class SessionApp {
         this.inView(view, () =>
           this.fail(
             `/${name} failed: ${error instanceof Error ? error.message : String(error)}`,
+            name === 'models' && error instanceof NotListedError
+              ? 'model_selection_unavailable'
+              : undefined,
           ),
         );
       }
@@ -5490,6 +5749,7 @@ export class SessionApp {
             this.settings.auth.protocol === 'chatgpt'
               ? `Signed in with ChatGPT · model ${this.settings.auth.model}`
               : `Signed in to ${endpointName(this.settings.auth.base_url)} · model ${this.settings.auth.model}${note ? ` · ${note}` : ''}`,
+            'signed_in',
           );
           this.maybeResumePausedTurn();
         } else if (flow.step === 'probing') {
@@ -5826,6 +6086,8 @@ export class SessionApp {
     if (key === 'escape') {
       if (page.query) this.setWorkflowPage({ query: '', listTop: undefined });
       else back();
+    } else if (key === 'ctrl+u') {
+      if (page.query) this.setWorkflowPage({ query: '', listTop: undefined });
     } else if (key === 'backspace') {
       if (page.query)
         this.setWorkflowPage({
@@ -6085,8 +6347,14 @@ export class SessionApp {
       });
       if (!(await this.editFile(path))) return false;
       // Back in the box like a paste: a long text folded again
+      const edited = readFileSync(path, 'utf8').replace(/\n+$/, '');
+      const keptPaths = new Set([
+        ...mentions(edited).map((one) => resolve(one)),
+        ...(this.view.stashedImages ?? []),
+      ]);
+      this.discardUnsentImages(this.view, keptPaths);
       this.composer.clear();
-      this.composer.paste(readFileSync(path, 'utf8').replace(/\n+$/, ''));
+      this.composer.paste(edited);
       return true;
     } catch (error) {
       this.fail(

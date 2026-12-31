@@ -19,7 +19,7 @@ import type { WorkflowCommandActivity } from '../workflow_command.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
 import { agentActivity, agentTitle, workflowBar } from './strip_rows.js';
 import type { SubagentView } from './subagents.js';
-import { tintedRow } from './tool_rows.js';
+import { messageColour, tintedRow } from './tool_rows.js';
 
 export type WorkflowFilter = 'all' | 'active' | 'failed';
 export const WORKFLOW_FILTERS: WorkflowFilter[] = ['all', 'active', 'failed'];
@@ -389,6 +389,7 @@ export function workflowPage(
     /** The key of the row or button under the mouse. */
     hover?: string;
     expanded?: boolean;
+    showTools?: boolean;
     thinkingSeconds?: Record<string, number>;
     now?: number;
   },
@@ -515,16 +516,16 @@ export function workflowPage(
   }
   hits.push(...band.hits);
   // The band's second row: what the run last logged, or why it failed, or what it is for.
-  const said = run.error
-    ? '✖ ' + run.error
-    : (run.logs.at(-1) ?? run.description);
+  const brief = !options.showTools && run.logLine;
+  const said =
+    brief ||
+    (run.error
+      ? '✖ ' + run.error
+      : (run.logText ?? run.logs.at(-1) ?? run.description));
+  const ink = brief ? messageColour(brief) : run.error ? p.red : p.faint;
   const bandRows = [
     band.row,
-    line(
-      [[run.error ? p.red : p.faint, '   ' + oneLine(said)]],
-      p.panel_bg,
-      width,
-    ),
+    line([[ink, '   ' + oneLine(said)]], p.panel_bg, width),
   ];
 
   // Two columns with two blank columns between them.

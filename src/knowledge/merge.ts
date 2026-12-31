@@ -1,14 +1,33 @@
-import { hasAncestor, itemKey } from './graph.js';
+import { hasAncestor, itemKey, type SnapshotGraph } from './graph.js';
 import { KnowledgeStore } from './store.js';
 import { SYNC_LIMITS } from './protocol.js';
 import type { SyncItem, SyncObject } from './types.js';
+
+export function requirePageItems(pageItems: number): number {
+  if (!Number.isSafeInteger(pageItems) || pageItems <= 0)
+    throw new RangeError(`invalid sync page_items limit (${pageItems})`);
+  return pageItems;
+}
+
+function pagesFit(graph: SnapshotGraph, pageItems: number): boolean {
+  const snapshot = graph.objects.get(graph.snapshot);
+  if (snapshot?.kind !== 'snapshot') return false;
+  return snapshot.body.pages.every((pageId) => {
+    const page = graph.objects.get(pageId);
+    return (
+      page?.kind === 'inventory_page' && page.body.items.length <= pageItems
+    );
+  });
+}
 
 export function mergeSnapshots(
   store: KnowledgeStore,
   local: string | null,
   remote: string | null,
   base: string | null,
+  pageItems = SYNC_LIMITS.pageItems,
 ): string {
+  const step = requirePageItems(pageItems);
   const left = local ? store.graph(local) : null;
   const right = remote ? store.graph(remote) : null;
   const previous = base ? store.graph(base) : null;
@@ -60,16 +79,17 @@ export function mergeSnapshots(
           itemKey(row) === itemKey(items[i]!) &&
           row.heads.join() === items[i]!.heads.join(),
       ) &&
-      parents.every((p) => hasAncestor(objects, graph.snapshot, p))
+      parents.every((p) => hasAncestor(objects, graph.snapshot, p)) &&
+      pagesFit(graph, step)
     )
       return graph.snapshot;
   const pages: string[] = [];
-  for (let i = 0; i < items.length; i += SYNC_LIMITS.pageItems)
+  for (let i = 0; i < items.length; i += step)
     pages.push(
       store.put({
         schema: 'personal-sync-object@1',
         kind: 'inventory_page',
-        body: { items: items.slice(i, i + SYNC_LIMITS.pageItems) },
+        body: { items: items.slice(i, i + step) },
       }),
     );
   return store.put({

@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 
-export function isSafePackPath(path: string, maxDepth = 16): boolean {
+export function isSafePackPath(path: string, maxDepth = Infinity): boolean {
   if (
     path.length === 0 ||
     isAbsolute(path) ||
@@ -36,7 +36,7 @@ export function assertNoCaseCollisions(
 export function readSafePackFileSync(
   root: string,
   relPath: string,
-  maxBytes: number,
+  maxBytes?: number,
 ): Buffer {
   if (lstatSync(root).isSymbolicLink())
     throw Error('pack root symlink refused');
@@ -52,7 +52,7 @@ export function readSafePackFileSync(
       throw Error('pack symlinks are not installed');
   }
   const stat = lstatSync(target);
-  if (!stat.isFile() || stat.size > maxBytes)
+  if (!stat.isFile() || (maxBytes !== undefined && stat.size > maxBytes))
     throw Error('pack file unavailable or oversized');
   return readFileSync(target);
 }

@@ -1,12 +1,7 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import {
-  boundFailedRunLog,
-  completedFailedJobLogs,
-  redactGitHubCredentials,
-} from './delivery.ts';
+import { boundFailedRunLog, completedFailedJobLogs } from './delivery.ts';
 import { isGitHubRepository } from '../../../../src/github_connection.js';
 import { GitWorkspaceService } from './git.ts';
 import type {
@@ -19,13 +14,9 @@ import type {
 
 export type * from './pulls-types.ts';
 
-const exec = promisify(execFile);
 const GH_TIMEOUT = 20_000;
-const RECENT_LIMIT = 6;
-const UNTRACKED_LINE_LIMIT = 1024 * 1024;
-const UNTRACKED_FILE_LIMIT = 200;
-/** The failed jobs whose logs one copy holds, each cut to its tail. */
-const FAILED_JOBS_COPIED = 10;
+// `gh pr list --limit` requires a positive signed 32-bit integer; GitHub stops at the last page.
+const GH_PR_LIST_MAX_LIMIT = 2_147_483_647;
 
 /**
  * Runs `gh` with these arguments and gives what it printed. `quiet` asks only whether it
@@ -77,15 +68,35 @@ function runGh(root: string, ghPath: string): GhRunner {
       });
       return '';
     }
-    return (
-      await exec(ghPath, args, {
+    return new Promise<string>((resolve, reject) => {
+      const child = spawn(ghPath, args, {
         cwd: root,
-        encoding: 'utf8',
-        maxBuffer: 8 * 1024 * 1024,
-        timeout: GH_TIMEOUT,
         env,
-      })
-    ).stdout;
+        stdio: ['ignore', 'pipe', 'pipe'],
+        timeout: GH_TIMEOUT,
+      });
+      const out: Buffer[] = [];
+      const err: Buffer[] = [];
+      child.stdout.on('data', (chunk: Buffer) => out.push(chunk));
+      child.stderr.on('data', (chunk: Buffer) => err.push(chunk));
+      child.once('error', reject);
+      child.once('close', (code, signal) => {
+        try {
+          if (code === 0) {
+            resolve(Buffer.concat(out).toString('utf8'));
+          } else {
+            const detail = Buffer.concat(err).toString('utf8').trim();
+            reject(
+              Error(
+                detail || `gh ${args.slice(0, 2).join(' ')}: ${signal ?? code}`,
+              ),
+            );
+          }
+        } catch (error) {
+          reject(error);
+        }
+      });
+    });
   };
 }
 
@@ -258,7 +269,7 @@ export class PullRequestReader {
         '--state',
         'all',
         '--limit',
-        String(RECENT_LIMIT),
+        String(GH_PR_LIST_MAX_LIMIT),
         '--json',
         'number,title,url,state,isDraft,headRefName',
       ]).then(
@@ -292,10 +303,9 @@ export class PullRequestReader {
   }
 
   /**
-   * The tail of what failed in one GitHub Actions run: each failed job's last 32 KB, of
-   * ten jobs at most, with credentials hidden. While other jobs of the run still run,
-   * `gh run view --log-failed` refuses, and the jobs that already failed are read one by
-   * one instead.
+   * What failed in one GitHub Actions run: each failed job's full log. While other jobs
+   * of the run still run, `gh run view --log-failed` refuses, and the jobs that already
+   * failed are read one by one instead.
    */
   async failedLog(
     runId: unknown,
@@ -304,12 +314,8 @@ export class PullRequestReader {
       throw Error('valid run id is required');
     let whole: unknown;
     try {
-      // Hidden before it is cut, so a credential cannot survive half cut.
       return boundFailedRunLog(
-        redactGitHubCredentials(
-          await this.gh(['run', 'view', String(runId), '--log-failed']),
-        ),
-        { maxJobs: FAILED_JOBS_COPIED },
+        await this.gh(['run', 'view', String(runId), '--log-failed']),
       );
     } catch (error) {
       whole = error;
@@ -318,15 +324,11 @@ export class PullRequestReader {
       const { text, truncated } = await completedFailedJobLogs(
         (args) => this.gh(args),
         runId,
-        (text) => redactGitHubCredentials(text),
-        { maxJobs: FAILED_JOBS_COPIED },
       );
       return { text, truncated };
     } catch (jobs) {
       throw Error(
-        redactGitHubCredentials(
-          `failed logs are unavailable: ${String(whole)}\ncompleted jobs: ${String(jobs)}`,
-        ),
+        `failed logs are unavailable: ${String(whole)}\ncompleted jobs: ${String(jobs)}`,
       );
     }
   }
@@ -428,11 +430,11 @@ export class PullRequestReader {
       if (match[2] !== '-') deletions += Number(match[2]);
     }
     const untracked = paths.filter((item) => item.untracked);
-    for (const item of untracked.slice(0, UNTRACKED_FILE_LIMIT)) {
+    for (const item of untracked) {
       const file = path.join(this.root, item.path);
       try {
         const info = await stat(file);
-        if (!info.isFile() || info.size > UNTRACKED_LINE_LIMIT) continue;
+        if (!info.isFile()) continue;
         const content = await readFile(file, 'utf8');
         if (content.includes('\0')) continue;
         additions +=

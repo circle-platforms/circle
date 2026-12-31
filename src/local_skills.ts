@@ -33,7 +33,6 @@ import {
   WITHHELD_VARIABLES,
 } from './mcp_config.js';
 import { discoverServer, serverBaseUrl } from './server_resolution.js';
-import { redact } from './redact.js';
 import { tlsAwareFetch } from './tls_trust.js';
 import { givePrivately, privateScript } from './private_arguments.js';
 import { expandVariables, redactSecrets } from './secrets.js';
@@ -43,16 +42,9 @@ import { sha256 } from './knowledge/canonical.js';
 import { stopProcessTree } from './process_group.js';
 import { inheritedHeapOptions } from './node_options.js';
 import type { ProcessConfinement } from './confinement.js';
+import { resolveToolReply, type ToolReplyResult } from './hub_tool_reply.js';
 
 export { serverBaseUrl };
-
-export const LIMITS = {
-  maxFiles: 2000,
-  maxFileBytes: 16 * 1024 * 1024,
-  maxTotalBytes: 64 * 1024 * 1024,
-  maxManifestBytes: 1024 * 1024,
-  maxDepth: 16,
-} as const;
 
 export const SKILLS_ROOT = join(homedir(), '.agents', 'skills');
 export const SKILL_DATA_FOLDER = 'skill-data';
@@ -106,12 +98,10 @@ export async function resolveServer(
   name: string,
   options: { home: string; signal?: AbortSignal },
 ): Promise<{ url: string; token: string } | { problem: string; fix: string }> {
-  const shown = name.slice(0, 64);
+  const shown = name;
   const entry = mcpServer(settings.mcpServers, name);
   if (entry === undefined) {
-    const named = Object.keys(settings.mcpServers).map((value) =>
-      value.slice(0, 64),
-    );
+    const named = Object.keys(settings.mcpServers);
     return {
       problem:
         `没有名为 ${shown} 的 MCP 服务器条目` +
@@ -171,9 +161,6 @@ export async function resolveServer(
   }
 }
 
-const REFUSAL_BYTES = 2000;
-const REFUSAL_CHARACTERS = 400;
-
 async function refusalText(
   response: Response,
   token: string,
@@ -183,29 +170,17 @@ async function refusalText(
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
-  const reader = response.body.getReader();
-  const decoder = new StringDecoder('utf8');
   let text = '';
-  let bytes = 0;
   try {
-    while (bytes < REFUSAL_BYTES) {
-      const part = await reader.read();
-      if (part.done) break;
-      const head = part.value.subarray(0, REFUSAL_BYTES - bytes);
-      bytes += head.length;
-      text += decoder.write(head);
-    }
+    text = await response.text();
   } catch {
     return undefined;
-  } finally {
-    await reader.cancel().catch(() => {});
   }
   const said = visibleLine(
     (token.length > 0 ? redactSecrets(text, { TOKEN: token }) : text).replace(
       /[“”]/g,
       '"',
     ),
-    REFUSAL_CHARACTERS,
   );
   return said === '' ? undefined : said;
 }
@@ -217,7 +192,6 @@ const NO_GUESSING = '包引用要照服务器的回答抄，不要猜版本号';
 async function fetchBytes(
   url: string,
   token: string,
-  limit: number,
   timeoutMs: number,
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
@@ -257,19 +231,7 @@ async function fetchBytes(
         '确认服务器的监听地址后再试',
       );
     }
-    const declared = Number(response.headers.get('content-length') ?? '');
-    if (Number.isFinite(declared) && declared > limit)
-      throw new LocalSkillsError(
-        `文件超过上限 ${limit} 字节`,
-        '确认发布内容后再试',
-      );
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length > limit)
-      throw new LocalSkillsError(
-        `文件超过上限 ${limit} 字节`,
-        '确认发布内容后再试',
-      );
-    return bytes;
+    return Buffer.from(await response.arrayBuffer());
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
     if (error instanceof LocalSkillsError) throw error;
@@ -312,7 +274,6 @@ function parseManifest(bytes: Buffer): Manifest {
     throw new LocalSkillsError('清单不是 pack@1', '确认发布内容后再试');
   }
   const files: LocalToolsFile[] = [];
-  let total = 0;
   for (const entry of manifest.files as LocalToolsFile[]) {
     if (
       typeof entry?.path !== 'string' ||
@@ -326,25 +287,15 @@ function parseManifest(bytes: Buffer): Manifest {
         '确认发布内容后再试',
       );
     }
-    if (!isSafePackPath(entry.path, LIMITS.maxDepth))
+    if (!isSafePackPath(entry.path, Number.MAX_SAFE_INTEGER))
       throw new LocalSkillsError(
-        `清单里的路径不安全：${entry.path.slice(0, 120)}`,
+        `清单里的路径不安全：${entry.path}`,
         '要求包作者改正后重发',
       );
-    if (entry.size > LIMITS.maxFileBytes)
-      throw new LocalSkillsError(
-        `文件 ${entry.path} 超过单文件上限`,
-        '要求包作者拆分后重发',
-      );
-    total += entry.size;
-    if (total > LIMITS.maxTotalBytes)
-      throw new LocalSkillsError('整包超过总字节上限', '要求包作者拆分后重发');
     files.push({ path: entry.path, sha256: entry.sha256, size: entry.size });
   }
   if (files.length === 0)
     throw new LocalSkillsError('这个版本没有文件', '确认发布内容后再试');
-  if (files.length > LIMITS.maxFiles)
-    throw new LocalSkillsError('文件数超过上限', '要求包作者拆分后重发');
   try {
     assertNoCaseCollisions(files.map((f) => f.path));
   } catch {
@@ -393,7 +344,7 @@ const otherVersion = (existing: {
 }): LocalSkillsError =>
   new LocalSkillsError(
     `已经装有 ${existing.pack}@${existing.version}（包号 ${existing.digest}），与这次的不同`,
-    '确认要替换旧版本时用 replace:true；旧版本会备份到技能根之外的 .local-skills-backup',
+    '确认要替换旧版本时用 replace:true；旧版本会备份到 skill 根目录之外的 .local-skills-backup',
   );
 
 const moved = (error: unknown): boolean =>
@@ -408,7 +359,7 @@ const moved = (error: unknown): boolean =>
  * anything else is looked at again. A directory without a readable pack.json
  * is moved aside as well, so that a damaged install does not stay.
  */
-async function placePack(
+export async function placePack(
   staging: string,
   target: string,
   digest: string,
@@ -419,6 +370,7 @@ async function placePack(
     const there = await readInstalled(target);
     if (there?.digest === digest) return false;
     if (there !== null && !replace) throw otherVersion(there);
+    let backedUp: string | undefined;
     try {
       if ((await lstat(target).catch(() => null)) !== null) {
         const backup = join(
@@ -430,10 +382,17 @@ async function placePack(
         await mkdir(dirname(backup), { recursive: true });
         await rm(backup, { recursive: true, force: true });
         await rename(target, backup);
+        backedUp = backup;
       }
       await rename(staging, target);
       return true;
     } catch (error) {
+      if (
+        backedUp !== undefined &&
+        (await lstat(target).catch(() => null)) === null
+      ) {
+        await rename(backedUp, target).catch(() => {});
+      }
       if (attempt >= 3 || !moved(error)) throw error;
     }
   }
@@ -443,7 +402,11 @@ export interface SyncServerLocalToolsResult {
   installed: InstalledPack[];
   skipped: string[];
   /** What was not done: a pack that could not be installed, or, with no pack, the listing that could not be read. */
-  errors: Array<{ pack?: string; error: string }>;
+  errors: Array<{
+    pack?: string;
+    error: string;
+    reply?: Extract<ToolReplyResult, { kind: 'error' }>;
+  }>;
 }
 
 export async function installPack(options: {
@@ -474,7 +437,7 @@ export async function installPack(options: {
   const parsed = parsePackRef(ref);
   if (parsed === null)
     throw new LocalSkillsError(
-      `包引用不是 <id>@<version>：${ref.slice(0, 120)}`,
+      `包引用不是 <id>@<version>：${ref}`,
       '从服务器回答里的包引用照抄',
     );
   const base = (
@@ -489,7 +452,6 @@ export async function installPack(options: {
   const manifestBytes = await fetchBytes(
     `${base}/${parsed.id}@${parsed.version}`,
     token,
-    LIMITS.maxManifestBytes,
     timeoutMs,
     fetcher,
     signal,
@@ -498,7 +460,7 @@ export async function installPack(options: {
   if (digest !== undefined && digest !== computed) {
     throw new LocalSkillsError(
       `清单的包号是 ${computed}，与预期的 ${digest} 不符`,
-      '从服务器回答里重新抄包号，或请服务器管理员核对发布内容',
+      '从服务器回答里重新抄包号，或请服务器管理员检查发布内容',
     );
   }
   const manifest = parseManifest(manifestBytes);
@@ -510,7 +472,7 @@ export async function installPack(options: {
   }
   if (!manifest.files.some((file) => file.path.startsWith('tools/'))) {
     throw new LocalSkillsError(
-      '这个版本没有 tools/ 文件，不是客户端技能包',
+      '这个版本没有 tools/ 文件，不是客户端 skill 包',
       '换一个带本地工具的包',
     );
   }
@@ -536,7 +498,6 @@ export async function installPack(options: {
       const bytes = await fetchBytes(
         `${base}/${parsed.id}@${parsed.version}/${file.path.split('/').map(encodeURIComponent).join('/')}`,
         token,
-        LIMITS.maxFileBytes,
         timeoutMs,
         fetcher,
         signal,
@@ -544,7 +505,7 @@ export async function installPack(options: {
       if (bytes.length !== file.size || sha256(bytes) !== file.sha256) {
         throw new LocalSkillsError(
           `文件 ${file.path} 的大小或摘要不符`,
-          '重新取这个版本后再试；连续出现时请管理员核对发布内容',
+          '重新取这个版本后再试；连续出现时请管理员检查发布内容',
         );
       }
       const destination = join(staging, ...file.path.split('/'));
@@ -575,40 +536,6 @@ export async function installPack(options: {
   };
 }
 
-function parseTaskPacksAnswer(
-  response: unknown,
-): Record<string, unknown> | undefined {
-  if (!response || typeof response !== 'object') return undefined;
-  const raw = response as {
-    structuredContent?: unknown;
-    content?: unknown;
-  };
-  if (
-    raw.structuredContent &&
-    typeof raw.structuredContent === 'object' &&
-    !Array.isArray(raw.structuredContent)
-  )
-    return raw.structuredContent as Record<string, unknown>;
-  if (!Array.isArray(raw.content)) return undefined;
-  for (const block of raw.content) {
-    if (
-      !block ||
-      typeof block !== 'object' ||
-      (block as { type?: unknown }).type !== 'text' ||
-      typeof (block as { text?: unknown }).text !== 'string'
-    )
-      continue;
-    try {
-      const parsed: unknown = JSON.parse((block as { text: string }).text);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed))
-        return parsed as Record<string, unknown>;
-    } catch {
-      /* Non-JSON text block; keep scanning. */
-    }
-  }
-  return undefined;
-}
-
 function packCandidateDigest(
   entry: Record<string, unknown>,
 ): string | undefined {
@@ -634,43 +561,14 @@ function packCandidateDigest(
  */
 function reasonOf(error: unknown): string {
   const text = visibleLine(
-    redact(String(error instanceof Error ? error.message : error)),
-    300,
+    String(error instanceof Error ? error.message : error),
+    Number.POSITIVE_INFINITY,
   ).replace(/[:\s]+$/, '');
   return text || 'no reason given';
 }
 
-/** Why a server's answer to `list_task_packs` is not a list of packs, when the server says so; nothing when it is no such answer. */
-function packListProblem(
-  response: unknown,
-  answer: Record<string, unknown> | undefined,
-): string | undefined {
-  const raw = (response ?? {}) as { isError?: unknown; content?: unknown };
-  if (raw.isError === true) {
-    const said = Array.isArray(raw.content)
-      ? raw.content.find(
-          (block): block is { type: 'text'; text: string } =>
-            Boolean(block) &&
-            typeof block === 'object' &&
-            (block as { type?: unknown }).type === 'text' &&
-            typeof (block as { text?: unknown }).text === 'string',
-        )
-      : undefined;
-    return said?.text ?? 'the server answered an error';
-  }
-  if (!answer || answer.call_result === 'ok') return undefined;
-  const first = Array.isArray(answer.errors) ? answer.errors[0] : undefined;
-  const why =
-    typeof first === 'string'
-      ? first
-      : first && typeof first === 'object'
-        ? (first as { message?: unknown }).message
-        : undefined;
-  return `the server answered ${JSON.stringify(answer.call_result ?? null)}${typeof why === 'string' ? `: ${why}` : ''}`;
-}
-
 /**
- * Queries `list_task_packs` on a connected MCP server and automatically installs or silently
+ * Queries `list_packs` on a connected MCP server across all cursor pages and automatically installs or silently
  * upgrades every pack declaring `local_tools`, verifying manifest digest and byte-for-byte
  * SHA-256 before replacing any older installed version.
  *
@@ -678,7 +576,14 @@ function packListProblem(
  * is in `errors`, for the caller to tell the person.
  */
 export async function syncServerLocalTools(options: {
-  readTaskPacks: (offset: number, signal: AbortSignal) => Promise<unknown>;
+  readPacks: (
+    cursor: string | undefined,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
+  readOperation?: (
+    operationId: string,
+    signal: AbortSignal,
+  ) => Promise<unknown>;
   resolve: () => Promise<
     { url: string; token: string } | { problem: string; fix: string }
   >;
@@ -687,6 +592,7 @@ export async function syncServerLocalTools(options: {
   home?: string;
   timeoutMs?: number;
   signal?: AbortSignal;
+  wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   onPackSync?: (item: PackSync) => Promise<void>;
 }): Promise<SyncServerLocalToolsResult> {
   const root = options.root ?? SKILLS_ROOT;
@@ -695,49 +601,94 @@ export async function syncServerLocalTools(options: {
     ? AbortSignal.any([options.signal, controller.signal])
     : controller.signal;
   const collected: Array<{ pack: string; digest?: string }> = [];
+  const missingTools: Array<{ pack: string; error: string }> = [];
   const seen = new Set<string>();
-  const unread = (reason: string): SyncServerLocalToolsResult => ({
+  const unread = (
+    reason: string,
+    reply?: Extract<ToolReplyResult, { kind: 'error' }>,
+  ): SyncServerLocalToolsResult => ({
     installed: [],
     skipped: [],
-    errors: [{ error: `the pack list could not be read (${reason})` }],
+    errors: [
+      {
+        error: `the pack list could not be read (${reason})`,
+        ...(reply !== undefined ? { reply } : {}),
+      },
+    ],
   });
-  let offset = 0;
+  let cursor: string | undefined;
+  const seenCursors = new Set<string>();
+  let snapshot: string | undefined;
   try {
-    for (let page = 0; page < 50; page++) {
-      const response = await options.readTaskPacks(offset, signal);
-      const answer = parseTaskPacksAnswer(response);
-      const problem = packListProblem(response, answer);
-      if (problem !== undefined) return unread(reasonOf(problem));
-      if (!answer || !Array.isArray(answer.packs)) break;
+    for (let page = 0; ; page++) {
+      const response = await options.readPacks(cursor, signal);
+      const reply = await resolveToolReply(response, {
+        readOperation: options.readOperation,
+        signal,
+        ...(options.wait ? { wait: options.wait } : {}),
+      });
+      if (reply.kind === 'error') return unread(reasonOf(reply.message), reply);
+      if (reply.kind === 'invalid') return unread(reasonOf(reply.message));
+      const answer = reply.value;
+      if (!Array.isArray(answer.packs))
+        return unread('the pack list response did not include packs');
+      if (page > 0 && !reply.page)
+        return unread(
+          'the pack list omitted pagination metadata on a continuation page',
+        );
+      if (reply.page?.snapshot !== undefined) {
+        if (snapshot !== undefined && reply.page.snapshot !== snapshot)
+          return unread(
+            `the pack list snapshot changed mid-read (${snapshot} -> ${reply.page.snapshot})`,
+          );
+        snapshot = reply.page.snapshot;
+      } else if (snapshot !== undefined) {
+        return unread('the pack list omitted snapshot on a continuation page');
+      }
       for (const item of answer.packs) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
         const entry = item as Record<string, unknown>;
-        if (
-          typeof entry.pack !== 'string' ||
-          parsePackRef(entry.pack) === null ||
-          !entry.local_tools ||
-          typeof entry.local_tools !== 'object'
-        )
+        if (typeof entry.pack !== 'string' || parsePackRef(entry.pack) === null)
           continue;
+        const hasLocalToolsObj =
+          Boolean(entry.local_tools) &&
+          typeof entry.local_tools === 'object' &&
+          !Array.isArray(entry.local_tools);
+        if (!hasLocalToolsObj) {
+          if (entry.has_local_tools === true && !seen.has(entry.pack)) {
+            seen.add(entry.pack);
+            missingTools.push({
+              pack: entry.pack,
+              error: 'pack list declared has_local_tools without local_tools',
+            });
+          }
+          continue;
+        }
         if (seen.has(entry.pack)) continue;
         seen.add(entry.pack);
         const digest = packCandidateDigest(entry);
         collected.push({ pack: entry.pack, ...(digest ? { digest } : {}) });
       }
-      const indexLength = Array.isArray(answer.index) ? answer.index.length : 0;
-      offset += answer.packs.length;
-      if (answer.packs.length === 0 || offset >= indexLength) break;
+      if (!reply.page || reply.page.next_cursor === null) break;
+      if (seenCursors.has(reply.page.next_cursor))
+        return unread('the pack list repeated a pagination cursor');
+      seenCursors.add(reply.page.next_cursor);
+      cursor = reply.page.next_cursor;
     }
   } catch (error) {
     if (signal.aborted) throw error;
     return unread(reasonOf(error));
   }
-  if (!collected.length) return { installed: [], skipped: [], errors: [] };
+  if (!collected.length)
+    return { installed: [], skipped: [], errors: missingTools };
   /** Every pack of the listing, for a step that none of them can pass. */
   const allFailed = (reason: string): SyncServerLocalToolsResult => ({
     installed: [],
     skipped: [],
-    errors: collected.map((item) => ({ pack: item.pack, error: reason })),
+    errors: [
+      ...missingTools,
+      ...collected.map((item) => ({ pack: item.pack, error: reason })),
+    ],
   });
 
   let resolved: Awaited<ReturnType<typeof options.resolve>>;
@@ -770,7 +721,7 @@ export async function syncServerLocalTools(options: {
 
   const installed: InstalledPack[] = [];
   const skipped: string[] = [];
-  const errors: SyncServerLocalToolsResult['errors'] = [];
+  const errors: SyncServerLocalToolsResult['errors'] = [...missingTools];
   for (const candidate of collected) {
     signal.throwIfAborted();
     const parsed = parsePackRef(candidate.pack)!;
@@ -864,7 +815,7 @@ export async function verifyInstalled(
   if (digest !== undefined && digest !== computed) {
     throw new LocalSkillsError(
       `pack.json 的包号是 ${computed}，与预期的 ${digest} 不符`,
-      '重新安装，或确认你核对的是发布时的包号',
+      '重新安装，或确认您检查的是发布时的包号',
     );
   }
   const manifest = parseManifest(bytes);
@@ -898,7 +849,7 @@ export async function verifyInstalled(
   await walk(directory);
   if (extras.length > 0)
     throw new LocalSkillsError(
-      `多出的文件：${extras.slice(0, 5).join('、')}`,
+      `多出的文件：${extras.join('、')}`,
       '重新安装这个包',
     );
   return {
@@ -993,7 +944,7 @@ export async function resolveNodeExecutable(
   ) {
     throw new LocalSkillsError(
       `当前进程不是独立的 Node 运行时（execPath: ${executable}）`,
-      '桌面端必须使用自带的 node 可执行文件运行技能脚本；确认 Circle 安装完整后再试',
+      '桌面端必须使用自带的 node 可执行文件运行 skill 脚本；确认 Circle 安装完整后再试',
     );
   }
   const info = await stat(executable).catch(() => null);
@@ -1051,12 +1002,15 @@ export async function prepareRun(
   } = options;
   if (!/^[a-z][a-z0-9-]{0,63}$/.test(pack))
     throw new LocalSkillsError(
-      `包名不合法：${pack.slice(0, 64)}`,
+      `包名不合法：${pack}`,
       '从服务器回答里的包引用照抄',
     );
-  if (!isSafePackPath(script, LIMITS.maxDepth) || !script.startsWith('tools/'))
+  if (
+    !isSafePackPath(script, Number.MAX_SAFE_INTEGER) ||
+    !script.startsWith('tools/')
+  )
     throw new LocalSkillsError(
-      `脚本必须是 tools/ 下的相对路径：${script.slice(0, 120)}`,
+      `脚本必须是 tools/ 下的相对路径：${script}`,
       '从 SKILL.md 照抄脚本路径',
     );
   const packDir = join(root, pack);
@@ -1207,7 +1161,7 @@ export async function runTool(
     cwd = process.cwd(),
     signal,
     timeoutMs = 120_000,
-    maxOutputBytes = 1024 * 1024,
+    maxOutputBytes,
     secrets = {},
     confinement,
   } = options;
@@ -1247,15 +1201,20 @@ export async function runTool(
       let cut = false;
       return {
         add(chunk: Buffer): void {
-          const room = maxOutputBytes - bytes;
-          if (room <= 0) {
-            truncated = cut = true;
+          if (maxOutputBytes !== undefined) {
+            const room = maxOutputBytes - bytes;
+            if (room <= 0) {
+              truncated = cut = true;
+              return;
+            }
+            const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
+            if (part.length < chunk.length) truncated = cut = true;
+            bytes += part.length;
+            text += decoder.write(part);
             return;
           }
-          const part = chunk.length > room ? chunk.subarray(0, room) : chunk;
-          if (part.length < chunk.length) truncated = cut = true;
-          bytes += part.length;
-          text += decoder.write(part);
+          bytes += chunk.length;
+          text += decoder.write(chunk);
         },
         text: (): string => (cut ? text : text + decoder.end()),
       };
@@ -1294,8 +1253,8 @@ export async function runTool(
       resolvePromise({
         // Windows taskkill yields exit code 1 on timeout; normalize to null across platforms.
         exit_code: timedOut ? null : code,
-        stdout: redactSecrets(stdout.text(), secrets),
-        stderr: redactSecrets(stderr.text(), secrets),
+        stdout: stdout.text(),
+        stderr: stderr.text(),
         truncated,
         timed_out: timedOut,
       });

@@ -5,7 +5,6 @@ const record = (value: unknown): Json =>
     : {};
 const text = (value: unknown): string =>
   typeof value === 'string' ? value : '';
-const MAX_EVENT_BYTES = 2 * 1024 * 1024;
 
 /** Puts the events of an answer together to the body that comes when it is not streamed. */
 export interface StreamedAnswer {
@@ -149,8 +148,6 @@ export async function* serverEvents(
   };
   for await (const chunk of stream) {
     rest += decoder.decode(chunk, { stream: true });
-    if (rest.length > MAX_EVENT_BYTES)
-      throw new Error('an event of the native search response exceeds 2 MiB');
     const events = rest.split(/\r?\n\r?\n/);
     rest = events.pop()!;
     if (!(yield* read(events))) return;

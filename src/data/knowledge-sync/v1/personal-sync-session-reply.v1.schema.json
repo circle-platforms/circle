@@ -111,6 +111,9 @@
             "session_seconds"
           ],
           "additionalProperties": false
+        },
+        "never_synced": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -127,14 +130,9 @@
       "additionalProperties": false
     },
     "inventory_cursor": {
-      "anyOf": [
-        {
-          "type": "string",
-          "maxLength": 4000
-        },
-        {
-          "type": "null"
-        }
+      "type": [
+        "string",
+        "null"
       ]
     }
   },

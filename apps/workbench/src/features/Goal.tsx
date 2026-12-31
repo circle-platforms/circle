@@ -83,6 +83,8 @@ const NOTHING: GoalMemory = { edits: [] };
 
 export interface GoalControls {
   goal?: GoalState;
+  goalUnreadable?: string;
+  writable: boolean;
   loops: LoopState[];
   /** What may be done here now; nothing in a conversation that is only read. */
   actions: GoalAction[];
@@ -91,6 +93,7 @@ export interface GoalControls {
   edit?: GoalEdit;
   left: GoalEdit[];
   run: (action: GoalAction) => void;
+  clearUnreadable: () => void;
   type: (edit: GoalEdit, change: Pick<GoalEdit, 'text' | 'budget'>) => void;
   save: (edit: GoalEdit) => void;
   close: (edit: GoalEdit) => void;
@@ -98,8 +101,13 @@ export interface GoalControls {
   focus: RefObject<GoalFocus | undefined>;
 }
 /** Whether there is anything for the card or the row. */
-export const showsGoal = ({ goal, loops, left }: GoalControls): boolean =>
-  !!goal || loops.length > 0 || left.length > 0;
+export const showsGoal = ({
+  goal,
+  goalUnreadable,
+  loops,
+  left,
+}: GoalControls): boolean =>
+  !!goal || !!goalUnreadable || loops.length > 0 || left.length > 0;
 
 /**
  * The goal of the conversation on screen, for the card and the row. `lost`: what had the keyboard
@@ -110,7 +118,7 @@ export function useGoal(session: Session, lost: () => void): GoalControls {
   const [memory, remember] = useOwnerState(session.id, NOTHING);
   const sending = useRef(new Set<string>());
   const focus = useRef<GoalFocus>(undefined);
-  const { goal, loops = [] } = session;
+  const { goal, goalUnreadable, loops = [] } = session;
   const writable =
     !session.archivedAt &&
     session.lifecycle !== 'deleting' &&
@@ -196,6 +204,8 @@ export function useGoal(session: Session, lost: () => void): GoalControls {
   });
   return {
     goal,
+    goalUnreadable,
+    writable,
     loops,
     actions: goal && writable ? goalActions(goal) : [],
     busy: memory.busy === true,
@@ -205,6 +215,26 @@ export function useGoal(session: Session, lost: () => void): GoalControls {
           left: edits.filter((edit) => edit.of.id !== goal?.id),
         }
       : { left: [] }),
+    clearUnreadable: () => {
+      if (!goalUnreadable || !writable || sending.current.has(session.id))
+        return;
+      sending.current.add(session.id);
+      remember((now) => ({ ...now, busy: true }));
+      perform(async () => {
+        try {
+          const { notice, automationNotice } = await runtime.command(
+            'goal',
+            'clear',
+            session.id,
+          );
+          if (notice)
+            runtime.appendNotice(session.id, notice, automationNotice);
+        } finally {
+          sending.current.delete(session.id);
+          remember((now) => ({ ...now, busy: false }));
+        }
+      });
+    },
     run: (action) => {
       if (!goal) return;
       if (action !== 'edit' && action !== 'raise') return send(action);
@@ -352,7 +382,7 @@ function LoopWords({ loops }: { loops: LoopState[] }) {
   return <>{loopWords(loops, now)}</>;
 }
 /** The state and the time of the goal, or the loops, at the right end of the card's head. */
-export function GoalSummary({ goal, loops }: GoalControls) {
+export function GoalSummary({ goal, goalUnreadable, loops }: GoalControls) {
   if (goal)
     return (
       <span>
@@ -363,6 +393,7 @@ export function GoalSummary({ goal, loops }: GoalControls) {
         <GoalClock goal={goal} />
       </span>
     );
+  if (goalUnreadable) return <span>{t('unreadable')}</span>;
   return loops.length ? (
     <span>
       <LoopWords loops={loops} />
@@ -610,10 +641,31 @@ function GoalForm({
 
 /** The body of the overview's card: the goal with its buttons or its form, then the loops. */
 export function GoalBody({ controls }: { controls: GoalControls }) {
-  const { goal, loops, edit, left, actions } = controls;
+  const { goal, goalUnreadable, writable, loops, edit, left, actions } =
+    controls;
   const place = useGoalPlace(controls, 'card');
   return (
     <div {...place}>
+      {!goal && goalUnreadable && (
+        <div className={GOAL_PARTS.about}>
+          <LongText
+            key={goalUnreadable}
+            part="note"
+            text={`${t('goal unreadable')} · ${goalUnreadable}`}
+          />
+          {writable && (
+            <div className={BASE.actions}>
+              <GoalButton
+                focus="main"
+                controls={controls}
+                onPress={controls.clearUnreadable}
+              >
+                {t('clear')}
+              </GoalButton>
+            </div>
+          )}
+        </div>
+      )}
       {goal &&
         (edit ? (
           <GoalForm key={goal.id} controls={controls} edit={edit} />
@@ -676,7 +728,8 @@ export function GoalBody({ controls }: { controls: GoalControls }) {
 
 /** The row above the message box, while the overview is not drawn. */
 export function GoalRow({ controls }: { controls: GoalControls }) {
-  const { goal, loops, edit, left, actions, busy } = controls;
+  const { goal, goalUnreadable, writable, loops, edit, left, actions, busy } =
+    controls;
   const place = useGoalPlace(controls, 'row');
   if (!showsGoal(controls)) return null;
   const [main, ...others] = actions;
@@ -773,6 +826,33 @@ export function GoalRow({ controls }: { controls: GoalControls }) {
                 />
               ))}
             </Menu>
+          )}
+        </section>
+      ) : goalUnreadable ? (
+        <section
+          key="unreadable"
+          className={GOAL_PARTS.line}
+          aria-label={t('goal')}
+          data-state="unreadable"
+          title={goalUnreadable}
+        >
+          <CircleAlert
+            size={14}
+            className={`${BASE.icon} ${GOAL_PARTS.mark}`}
+            aria-hidden
+          />
+          <strong className={GOAL_PARTS.state}>{t('goal unreadable')}</strong>
+          <span className={GOAL_PARTS.why} title={goalUnreadable}>
+            {goalUnreadable}
+          </span>
+          {writable && (
+            <GoalButton
+              controls={controls}
+              focus="main"
+              onPress={controls.clearUnreadable}
+            >
+              {t('clear')}
+            </GoalButton>
           )}
         </section>
       ) : (

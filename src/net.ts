@@ -344,7 +344,7 @@ function errorChain(
   }[] = [];
   const pending = [error];
   const seen = new Set<unknown>();
-  while (pending.length && found.length < 12) {
+  while (pending.length) {
     const current = pending.shift();
     if (!current || typeof current !== 'object' || seen.has(current)) continue;
     seen.add(current);
@@ -516,9 +516,6 @@ export function toolTrustBundle(
   status.authorities = pems.length;
   return toolTrust;
 }
-
-// The bundle this run passed to children, if any (the interface shows it; TLS errors quote it).
-export const currentToolTrust = (): ToolTrust | undefined => toolTrust;
 
 // The hint shown when a certificate check failed: with a managed bundle it says what is
 // in force, so a forgotten setting and a missing authority are told apart at a glance.

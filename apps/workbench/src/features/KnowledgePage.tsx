@@ -93,16 +93,20 @@ import {
   knowledgeSyncLine,
   knowledgeActionWords,
 } from '../model/knowledge';
-import type {
-  KnowledgeDetail,
-  KnowledgeList,
-  KnowledgePreview,
-  KnowledgeRow,
-  KnowledgeScope,
-  KnowledgeSection,
-  KnowledgeSource,
-  KnowledgeSyncView,
-  KnowledgeShareRefusal,
+import {
+  hasMcpCapability,
+  syncsKnowledge,
+  syncsMemory,
+  syncsPacks,
+  type KnowledgeDetail,
+  type KnowledgeList,
+  type KnowledgePreview,
+  type KnowledgeRow,
+  type KnowledgeScope,
+  type KnowledgeSection,
+  type KnowledgeSource,
+  type KnowledgeSyncView,
+  type KnowledgeShareRefusal,
 } from '../../../../src/knowledge/desktop-contract';
 import './knowledge.css';
 
@@ -220,7 +224,7 @@ function SourceQuotation({ source }: { source: KnowledgeSource }) {
         ref={ref}
         className={`${SOURCE_PARTS.quote} ${expanded ? 'is-expanded' : 'is-clamped'}`}
       >
-        「{source.quotation}」
+        “{source.quotation}”
       </blockquote>
       {(overflows || expanded) && (
         <button
@@ -343,9 +347,32 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     navigate = useNavigate(),
     serverBound = knowledgeServerBound(snapshot.knowledgeSync);
   const [params, setParams] = useSearchParams(),
-    scope = (
-      serverBound ? (params.get('scope') ?? 'personal') : 'personal'
-    ) as KnowledgeScope,
+    availableScopes: KnowledgeScope[] =
+      section === 'workflows' || !serverBound
+        ? ['personal']
+        : section === 'memory'
+          ? [
+              'personal',
+              ...(hasMcpCapability(snapshot.knowledgeSync, 'team-memory-read')
+                ? (['team'] as const)
+                : []),
+              ...(syncsMemory(snapshot.knowledgeSync) ||
+              hasMcpCapability(snapshot.knowledgeSync, 'team-memory-read')
+                ? (['shared'] as const)
+                : []),
+            ]
+          : [
+              'personal',
+              'team',
+              ...(syncsKnowledge(snapshot.knowledgeSync) ||
+              hasMcpCapability(snapshot.knowledgeSync, 'entry-share')
+                ? (['shared'] as const)
+                : []),
+            ],
+    requestedScope = (params.get('scope') ?? 'personal') as KnowledgeScope,
+    scope = availableScopes.includes(requestedScope)
+      ? requestedScope
+      : 'personal',
     selected = params.get('item') ?? '',
     query = params.get('q') ?? '',
     filter = params.get('filter') ?? 'all',
@@ -633,6 +660,20 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     }
   };
   const pageStatus = snapshot.knowledgeSync ?? list?.sync;
+  const showSync =
+    section === 'workflows'
+      ? syncsPacks(pageStatus)
+      : section === 'memory'
+        ? syncsMemory(pageStatus)
+        : syncsKnowledge(pageStatus);
+  const showShare =
+    section === 'memory'
+      ? pageStatus?.mcpCapabilities === undefined ||
+        hasMcpCapability(pageStatus, 'memory-share')
+      : section === 'knowledge'
+        ? pageStatus?.mcpCapabilities === undefined ||
+          hasMcpCapability(pageStatus, 'entry-share')
+        : false;
   // The memory page draws a memory's detail with the library's memory; the knowledge and workflows pages an entry's,
   // the same shape.
   const DETAIL =
@@ -702,9 +743,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 </p>
               </div>
               <div className={PAGE_HEAD_PARTS.actions}>
-                <Button onClick={() => navigate('/page/sync')}>
-                  {t('sync settings')}
-                </Button>
+                {showSync && (
+                  <Button onClick={() => navigate('/page/sync')}>
+                    {t('sync settings')}
+                  </Button>
+                )}
                 <IconButton
                   label={t('refresh')}
                   disabled={busy}
@@ -779,16 +822,13 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               </div>
             </div>
           </div>
-          {section !== 'workflows' && (
+          {section !== 'workflows' && availableScopes.length > 1 && (
             <div
               className={`${segClass()} segmented knowledge-scopes`}
               role="group"
               aria-label={t('scope')}
             >
-              {(serverBound
-                ? (['personal', 'team', 'shared'] as const)
-                : (['personal'] as const)
-              ).map((s) => (
+              {availableScopes.map((s) => (
                 <button
                   key={s}
                   aria-pressed={scope === s}
@@ -1170,12 +1210,14 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
             </Button>
           )}
         </div>
-        <footer className={`${WB_PARTS.pageFoot} knowledge-page-footer`}>
-          <KnowledgeSyncStatus
-            status={pageStatus}
-            onClick={() => navigate('/page/sync')}
-          />
-        </footer>
+        {showSync && (
+          <footer className={`${WB_PARTS.pageFoot} knowledge-page-footer`}>
+            <KnowledgeSyncStatus
+              status={pageStatus}
+              onClick={() => navigate('/page/sync')}
+            />
+          </footer>
+        )}
       </main>
       <aside
         className={`${WB_PARTS.detail} knowledge-inspector`}
@@ -1326,7 +1368,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               {detail.history.length > 0 && (
                 <section className={DETAIL.section}>
                   <h3 className={DETAIL.label}>{t('version history')}</h3>
-                  {detail.history.slice(0, 3).map((r, n) => (
+                  {detail.history.map((r, n) => (
                     <p key={r.token}>
                       {r.current ? t('current content') : t('earlier content')}{' '}
                       · {t('change {n}', { n: n + 1 })}
@@ -1336,7 +1378,8 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               )}
             </div>
             <footer className={`${DETAIL.foot} knowledge-inspector-footer`}>
-              {scope === 'personal' &&
+              {showShare &&
+                scope === 'personal' &&
                 detail.share === 'local' &&
                 ['entry', 'memory'].includes(detail.kind) && (
                   <p className={`${BASE.meta} knowledge-local-note`}>
@@ -1365,53 +1408,54 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       </Button>
                     ) : (
                       <>
-                        {['entry', 'memory'].includes(detail.kind) && (
-                          <>
-                            <Tooltip.Root>
-                              <Tooltip.Trigger asChild>
-                                <span
-                                  tabIndex={0}
-                                  title={
-                                    detail.share === 'local'
+                        {showShare &&
+                          ['entry', 'memory'].includes(detail.kind) && (
+                            <>
+                              <Tooltip.Root>
+                                <Tooltip.Trigger asChild>
+                                  <span
+                                    tabIndex={0}
+                                    title={
+                                      detail.share === 'local'
+                                        ? t(
+                                            'switch to sync to server before sharing to the team',
+                                          )
+                                        : detail.share === 'waiting'
+                                          ? t(
+                                              'sync this version before sharing to the team',
+                                            )
+                                          : undefined
+                                    }
+                                  >
+                                    <Button
+                                      disabled={
+                                        detail.share !== 'ready' ||
+                                        (detail.kind === 'entry' &&
+                                          detail.status !== 'verified')
+                                      }
+                                      onClick={() => void openDraft('share')}
+                                    >
+                                      {t('share to team…')}
+                                    </Button>
+                                  </span>
+                                </Tooltip.Trigger>
+                                <Tooltip.Portal>
+                                  <Tooltip.Content
+                                    className={tooltipClass()}
+                                    sideOffset={7}
+                                  >
+                                    {detail.share === 'local'
                                       ? t(
                                           'switch to sync to server before sharing to the team',
                                         )
-                                      : detail.share === 'waiting'
-                                        ? t(
-                                            'sync this version before sharing to the team',
-                                          )
-                                        : undefined
-                                  }
-                                >
-                                  <Button
-                                    disabled={
-                                      detail.share !== 'ready' ||
-                                      (detail.kind === 'entry' &&
-                                        detail.status !== 'verified')
-                                    }
-                                    onClick={() => void openDraft('share')}
-                                  >
-                                    {t('share to team…')}
-                                  </Button>
-                                </span>
-                              </Tooltip.Trigger>
-                              <Tooltip.Portal>
-                                <Tooltip.Content
-                                  className={tooltipClass()}
-                                  sideOffset={7}
-                                >
-                                  {detail.share === 'local'
-                                    ? t(
-                                        'switch to sync to server before sharing to the team',
-                                      )
-                                    : t(
-                                        'sync this version before sharing to the team',
-                                      )}
-                                </Tooltip.Content>
-                              </Tooltip.Portal>
-                            </Tooltip.Root>
-                          </>
-                        )}
+                                      : t(
+                                          'sync this version before sharing to the team',
+                                        )}
+                                  </Tooltip.Content>
+                                </Tooltip.Portal>
+                              </Tooltip.Root>
+                            </>
+                          )}
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger asChild>
                             <Button>{t('more')}</Button>

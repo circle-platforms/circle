@@ -611,7 +611,6 @@ export function terminalTools(
         lines: {
           type: 'number',
           minimum: 1,
-          maximum: 2000,
           description: 'How far back to read; 50 by default',
         },
       },
@@ -626,26 +625,22 @@ export function terminalTools(
         idle_ms: {
           type: 'number',
           minimum: 100,
-          maximum: 30000,
           description:
             'Quiet that counts as resting at the prompt; 600 by default',
         },
         pattern: {
           type: 'string',
-          maxLength: 200,
           description:
             'A regular expression the screen must show, for a device that answers',
         },
         absent: {
           type: 'string',
-          maxLength: 200,
           description:
             'A regular expression the device must not print once the wait begins: the wait ends at once, as a failed check, when it does',
         },
         retries: {
           type: 'number',
           minimum: 0,
-          maximum: 5,
           description:
             'How many times to wait again after a timeout; 0 by default',
         },
@@ -657,7 +652,6 @@ export function terminalTools(
         timeout_ms: {
           type: 'number',
           minimum: 1000,
-          maximum: 300000,
           description: 'How long to wait at most; 30000 by default',
         },
       },

@@ -40,6 +40,7 @@ import {
 } from './remote_bot_project_servers.js';
 import { referencesIn, type McpEntry } from './mcp_config.js';
 import type { MemberSecretView } from './remote_bot_member_secrets.js';
+import { maxSecretValueLength } from './secrets.js';
 import type {
   BotApprovalDecision,
   BotApprovalMode,
@@ -264,30 +265,6 @@ export async function collectMemberDeliverables(
   return found.sort((a, b) => a.path.localeCompare(b.path));
 }
 
-export async function resolveMemberDeliverableFile(
-  deliverablesDir: string,
-  targetSha256: string,
-): Promise<{
-  path: string;
-  name: string;
-  sha256: string;
-  size: number;
-} | null> {
-  if (!SHA256_RE.test(targetSha256)) return null;
-  const items = await collectMemberDeliverables(deliverablesDir);
-  const matched = items.find((item) => item.sha256 === targetSha256);
-  if (!matched) return null;
-  const full = resolve(deliverablesDir, matched.path);
-  const rootPrefix = resolve(deliverablesDir) + sep;
-  if (!full.startsWith(rootPrefix)) return null;
-  return {
-    path: full,
-    name: matched.name,
-    sha256: matched.sha256,
-    size: matched.size,
-  };
-}
-
 /** How long reading the Hub's list of its components may take before the turn goes on without them. */
 export const HUB_COMPONENTS_READ_MS = 10_000;
 
@@ -395,13 +372,8 @@ export function approvalSummary(call: ToolCall): string {
           ? ` (${args.description})`
           : '')
       : `${stepLabel(call.name)} ${JSON.stringify(args)}`;
-  // The sentence about the secrets is the part a person needs most: what is cut to fit is the call, never it
   const secrets = secretsSentence(call.secrets_used);
-  const room = 300 - secrets.length;
-  return (
-    (text.length > room ? text.slice(0, Math.max(0, room - 3)) + '...' : text) +
-    secrets
-  );
+  return text + secrets;
 }
 
 /**
@@ -545,15 +517,8 @@ export async function runBotWorkspaceTurn(
     paths.workspace,
     new Set(Object.keys(servers)),
   );
-  // A name is the model's to choose: what is told of it is cut, so that a long one cannot fill the prompt
   const quoted = (entries: readonly McpEntry[]) =>
-    entries
-      .map((entry) =>
-        JSON.stringify(
-          entry.name.length > 64 ? entry.name.slice(0, 63) + '…' : entry.name,
-        ),
-      )
-      .join(', ');
+    entries.map((entry) => JSON.stringify(entry.name)).join(', ');
   const unconnected = [
     ...(filed.waiting.length
       ? [
@@ -621,6 +586,7 @@ export async function runBotWorkspaceTurn(
       join(paths.memberHome, 'terminal-host-keys.json'),
     ),
     secret: (name) => held?.reveal(name) ?? '',
+    maxSecretLength: () => (held ? maxSecretValueLength(held.values()) : 0),
     keyFile: (path) => {
       const full = runtime.sandbox.resolvePath(path);
       runtime.sandbox.checkCredentialPath(full);

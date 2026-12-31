@@ -482,11 +482,7 @@ export class EditorBridge {
       return refuse(404, 'the bridge answers on ' + BRIDGE_PATH);
     let raw = '';
     request.setEncoding('utf8');
-    for await (const chunk of request) {
-      raw += chunk;
-      if (Buffer.byteLength(raw) > 4_000_000)
-        return refuse(413, 'a bridge message is at most 4 MB');
-    }
+    for await (const chunk of request) raw += chunk;
     let message: {
       id?: unknown;
       method?: string;

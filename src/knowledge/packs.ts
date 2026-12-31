@@ -14,7 +14,6 @@ import {
   formatJcs,
   sha256,
 } from './canonical.js';
-import { requireClean } from './verification.js';
 import type { PackManifest } from './types.js';
 import { privateDirectory } from './objects.js';
 import { parseStrictJson } from './strict-json.js';
@@ -36,21 +35,16 @@ export type PackApproval = (
   },
   signal: AbortSignal,
 ) => Promise<'approve' | 'reject'>;
-const MAX_PACK_BYTES = 32 * 1024 * 1024;
 function takeFiles(
   directory: string,
   manifest: PackManifest,
 ): Map<string, Buffer> {
-  let total = 0;
   const files = new Map<string, Buffer>();
   assertNoCaseCollisions(manifest.files.map((file) => file.path));
   for (const file of manifest.files) {
-    total += file.size;
-    if (total > MAX_PACK_BYTES) throw Error('personal pack byte limit');
-    const bytes = readSafePackFileSync(directory, file.path, MAX_PACK_BYTES);
+    const bytes = readSafePackFileSync(directory, file.path);
     if (bytes.length !== file.size || sha256(bytes) !== file.sha256)
       throw Error('personal pack size or digest mismatch');
-    requireClean(bytes);
     files.set(file.path, bytes);
   }
   return files;
@@ -78,9 +72,7 @@ export async function inspectPersonalPackFolder(
   directory: string,
 ): Promise<PackManifest> {
   const manifest = parseStrictJson(
-    readSafePackFileSync(directory, 'pack.json', MAX_PACK_BYTES).toString(
-      'utf8',
-    ),
+    readSafePackFileSync(directory, 'pack.json').toString('utf8'),
   ) as unknown as PackManifest;
   const bytes = encodeSyncObject({
     schema: 'personal-sync-object@1',
@@ -125,11 +117,7 @@ async function verifyPersonalPackCandidate(
       'a skill with this name already exists; choose explicitly before replacing it',
     );
   const supplied = parseStrictJson(
-    readSafePackFileSync(
-      options.directory,
-      'pack.json',
-      MAX_PACK_BYTES,
-    ).toString('utf8'),
+    readSafePackFileSync(options.directory, 'pack.json').toString('utf8'),
   );
   if (
     formatJcs(supplied, { normalizeText: true }) !==

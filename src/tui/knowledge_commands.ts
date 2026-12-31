@@ -16,12 +16,24 @@ import { forgetAuthorization } from '../mcp_auth.js';
 import { buildMcpConnections, connectionAddress } from '../mcp_loader.js';
 import { loadSecrets } from '../secrets.js';
 import { SyncHttpError } from '../knowledge/sync-http.js';
+import { syncsAny } from '../knowledge/desktop-contract.js';
+import type { KnowledgeConnectionStatus } from '../knowledge/connection.js';
 import {
   knowledgeStatusLines,
   modeArgument,
   modeWord,
   truncationLine,
 } from './knowledge_view.js';
+
+export function knowledgeUsage(
+  status: Pick<KnowledgeConnectionStatus, 'server' | 'syncedKinds'> | undefined,
+): string {
+  if (syncsAny(status))
+    return 'usage: /knowledge [status|list|search|read|import|conflicts|resolve|delete|rename|move|history|connect|disconnect|sync|mode synced|mode local|login]';
+  return status?.server
+    ? 'usage: /knowledge [status|list|search|read|import|conflicts|resolve|delete|rename|move|history|disconnect]'
+    : 'usage: /knowledge [status|list|search|read|import|conflicts|resolve|delete|rename|move|history]';
+}
 
 const afterAddress = (args: string): string =>
   /^\S+\s+\S+\s+([\s\S]*)$/.exec(args.trimStart())?.[1] ?? '';
@@ -67,13 +79,26 @@ export function refusalLines(error: unknown): string[] | null {
   if (error.detail) return [`refused: ${error.detail}`];
   return null;
 }
-async function explained(host: CommandHost, work: () => Promise<void>) {
+async function explained(
+  host: CommandHost,
+  work: () => Promise<void>,
+  sync = false,
+) {
   try {
     await work();
   } catch (error) {
     const lines = refusalLines(error);
     if (!lines) throw error;
-    notice(host, lines.join('\n'));
+    const refused =
+      sync &&
+      error instanceof SyncHttpError &&
+      !error.confirmation &&
+      error.status === 409 &&
+      error.code === 'SYNC_VERSION_CONFLICT';
+    host.notice(
+      terminalText(lines.join('\n')),
+      refused ? 'file_synchronization_failed' : undefined,
+    );
   }
 }
 export async function personKnowledgeAction(
@@ -97,39 +122,23 @@ export async function personKnowledgeAction(
 async function apply(
   host: CommandHost,
   prepared: PreparedKnowledgeChange,
-  memory = false,
-  intent: Record<string, unknown> = {},
 ): Promise<void> {
-  if (
-    !(await personKnowledgeAction(
-      host,
-      prepared.preview,
-      memory ? 'memory_write' : 'knowledge_write',
-      intent,
-    ))
-  )
+  if (!(await personKnowledgeAction(host, prepared.preview, 'knowledge_write')))
     return;
   prepared.commit(host.runtime.knowledgeSignal);
   host.runtime.knowledge.notify();
-  notice(
-    host,
-    'saved locally · session memory changes apply to a new session or /memory refresh',
-  );
+  notice(host, 'saved locally');
 }
 const rawLabel = (object: SyncObject): string =>
-  object.kind === 'entry_revision'
-    ? object.body.content.statement
-    : object.kind === 'memory_revision'
-      ? object.body.title
-      : object.kind === 'directory_revision'
-        ? object.body.name || '/'
-        : object.kind === 'source_revision'
-          ? (object.body.name ?? 'source')
-          : object.kind === 'pack_manifest'
-            ? object.body.manifest.title
-            : object.kind === 'deletion'
-              ? 'deleted'
-              : object.kind;
+  object.kind === 'directory_revision'
+    ? object.body.name || '/'
+    : object.kind === 'source_revision'
+      ? (object.body.name ?? 'source')
+      : object.kind === 'pack_manifest'
+        ? object.body.manifest.title
+        : object.kind === 'deletion'
+          ? 'deleted'
+          : object.kind;
 const label = (object: SyncObject) =>
   terminalText(rawLabel(object)).replace(/\s+/g, ' ');
 function rows(
@@ -175,46 +184,29 @@ function show(host: CommandHost, item: SyncItem, snapshot: string): void {
       let body: string;
       if (object.kind === 'source_revision') {
         try {
-          body = new TextDecoder('utf-8', { fatal: true })
-            .decode(store.sourceBytes(id))
-            .slice(0, 16000);
+          body = new TextDecoder('utf-8', { fatal: true }).decode(
+            store.sourceBytes(id),
+          );
         } catch {
           body = 'source bytes cannot be displayed as text';
         }
-      } else if (object.kind === 'entry_revision')
-        body =
-          object.body.content.statement +
-          '\n' +
-          JSON.stringify(
-            {
-              data: object.body.content.data,
-              applicability: object.body.content.applicability,
-              grounds: object.body.grounds,
-            },
-            null,
-            2,
-          );
-      else if (object.kind === 'memory_revision') body = object.body.markdown;
-      else body = JSON.stringify(object.body, null, 2);
+      } else body = JSON.stringify(object.body, null, 2);
       const observation = store
         .observations(snapshot)
         .find((v) => v.object === id);
-      return `${item.heads.length > 1 ? `candidate ${index + 1} · ` : ''}${label(object)}\n${observation ? observation.status + ' · ' + observation.reasons.map((r) => r.code).join(', ') + '\n' : ''}${body.slice(0, 16000)}${body.length > 16000 ? '\n[remaining content omitted]' : ''}`;
+      return `${item.heads.length > 1 ? `candidate ${index + 1} · ` : ''}${label(object)}\n${observation ? observation.status + ' · ' + observation.reasons.map((r) => r.code).join(', ') + '\n' : ''}${body}`;
     });
     notice(host, blocks.join('\n\n'));
   });
 }
-const LIST_LIMIT = 100;
 function list(host: CommandHost, onlyConflicts = false): void {
   const current = rows(host);
   const items = current.items
     .map((row, index) => ({ row, index }))
     .filter(({ row }) => !onlyConflicts || current.conflicts.has(row.item_id));
-  const held = truncationLine(Math.min(items.length, LIST_LIMIT), items.length);
-  if (held) notice(host, held);
   host.picker(
     onlyConflicts ? 'knowledge conflicts' : 'local knowledge',
-    items.slice(0, LIST_LIMIT).map(({ row, index }) => ({
+    items.map(({ row, index }) => ({
       key: String(index + 1),
       label: `${index + 1}. ${rowText(row, current.objects)}`,
       meta: current.conflicts.has(row.item_id)
@@ -294,7 +286,7 @@ export async function knowledgeCommand(
             origin: selected.origin,
             retained_local_items: count,
             consequence:
-              'use this account for retained personal knowledge; local files remain',
+              'use this account for sync; only types the server accepts sync, and local files remain',
             // The first time this account syncs on this device (#502)
             ...(selected.firstSync ? { first_sync: true } : {}),
           },
@@ -323,13 +315,25 @@ export async function knowledgeCommand(
     return;
   }
   if (verb === 'sync') {
-    await explained(host, async () => {
-      await connection.synchronize();
-      notice(host, `knowledge · ${connection.status().condition}`);
-    });
+    if (!syncsAny(connection.status())) {
+      notice(host, 'this server does not offer personal sync');
+      return;
+    }
+    await explained(
+      host,
+      async () => {
+        await connection.synchronize();
+        notice(host, `knowledge · ${connection.status().condition}`);
+      },
+      true,
+    );
     return;
   }
   if (verb === 'mode') {
+    if (!syncsAny(connection.status())) {
+      notice(host, 'this server does not offer personal sync');
+      return;
+    }
     const mode = modeArgument(rest);
     if (!mode) throw Error('usage: /knowledge mode synced|local');
     const preview = await connection.checkMode(
@@ -345,9 +349,7 @@ export async function knowledgeCommand(
           personal_bytes: preview.personal_bytes,
           directory_grants: preview.directory_grants,
           pending_shares: preview.pending_shares ?? 'unknown',
-          team_copies_preserved: preview.team_copies_preserved,
           local_copy: 'retained',
-          team_copies: 'preserved',
           ...(mode === 'local'
             ? {
                 purge:
@@ -543,11 +545,7 @@ export async function knowledgeCommand(
     );
     return;
   }
-  if (verb === 'edit') {
-    if (object.kind !== 'entry_revision' || !afterAddress(args))
-      throw Error('usage: /knowledge edit <item> <statement>');
-    object.body.content.statement = afterAddress(args);
-  } else if (verb === 'rename') {
+  if (verb === 'rename') {
     const name = afterAddress(args);
     if (
       !name ||
@@ -565,9 +563,7 @@ export async function knowledgeCommand(
       object.body.directory_id = directory.item_id;
     else throw Error('this item cannot be moved');
   } else if (verb !== 'resolve')
-    throw Error(
-      'usage: /knowledge [status|list|search|read|import|conflicts|resolve|edit|delete|rename|move|history|connect|disconnect|sync|mode synced|mode local|login]',
-    );
+    throw Error(knowledgeUsage(connection.status()));
   await apply(
     host,
     service(host).prepare({
@@ -580,7 +576,7 @@ export async function structuredMemoryCommand(
   host: CommandHost,
   args: string,
 ): Promise<boolean> {
-  const [verb = '', ...parts] = args.trim().split(/\s+/);
+  const [verb = ''] = args.trim().split(/\s+/);
   if (verb === 'refresh') {
     await host.runtime.refreshSessionMemory();
     // The instruction and memory files too: a file changed since the conversation read it counts from here on
@@ -588,95 +584,5 @@ export async function structuredMemoryCommand(
     notice(host, 'session memory refreshed');
     return true;
   }
-  if (verb === 'loaded') {
-    const state = host.runtime.sessionMemoryStatus;
-    notice(
-      host,
-      `session preferences · ${state.bytes} bytes${state.truncated ? ' · truncated' : ''}\n${host.runtime.sessionMemoryContext || 'no structured preferences loaded'}`,
-    );
-    return true;
-  }
-  if (verb === 'team') {
-    const loaded = host.runtime.loadedSessionMemory;
-    notice(
-      host,
-      !loaded
-        ? 'session memory has not loaded'
-        : 'team preferences available in this session · context may be truncated\n' +
-            loaded.documents
-              .filter((d) => d.scope === 'team')
-              .map((d) => `${d.title}\n${d.markdown}`)
-              .join('\n\n') +
-            '\n' +
-            loaded.warnings.join('\n'),
-    );
-    return true;
-  }
-  if (
-    !['personal', 'write', 'edit', 'enable', 'disable', 'delete'].includes(verb)
-  )
-    return false;
-  const current = rows(host),
-    memories = current.items.filter((i) => i.kind === 'memory_revision');
-  if (verb === 'personal') {
-    host.picker(
-      'personal memory',
-      memories.map((row, index) => ({
-        key: String(index),
-        label: `${index + 1}. ${rowText(row, current.objects)}`,
-        meta: current.conflicts.has(row.item_id)
-          ? 'conflicted'
-          : ((current.objects.get(row.heads[0]!) as any).body.state ??
-            'deleted'),
-      })),
-      (item) => {
-        host.closePicker();
-        show(host, memories[Number(item.key)]!, current.snapshot!);
-      },
-      { empty: 'no personal memory yet' },
-    );
-    return true;
-  }
-  if (verb === 'write') {
-    const raw = args.trim().slice(verb.length).trim(),
-      split = raw.indexOf('|');
-    if (split <= 0) throw Error('usage: /memory write <title> | <text>');
-    await apply(
-      host,
-      service(host).prepareMemory({
-        expected_head: current.snapshot,
-        title: raw.slice(0, split).trim(),
-        markdown: raw.slice(split + 1).trim(),
-      }),
-      true,
-    );
-    return true;
-  }
-  const item = memories[Number(parts[0]) - 1];
-  if (!item) throw Error('choose a number from /memory personal');
-  const changes =
-    verb === 'edit'
-      ? { markdown: afterAddress(args) }
-      : verb === 'delete'
-        ? { delete: true }
-        : {
-            state:
-              verb === 'enable' ? ('enabled' as const) : ('disabled' as const),
-          };
-  if (verb === 'edit' && !changes.markdown)
-    throw Error('usage: /memory edit <number> <text>');
-  await apply(
-    host,
-    service(host).prepareMemory({
-      expected_head: current.snapshot,
-      item_id: item.item_id,
-      ...changes,
-    }),
-    true,
-    {
-      ...changes,
-      title: (current.objects.get(item.heads[0]!) as any)?.body?.title,
-    },
-  );
-  return true;
+  return false;
 }

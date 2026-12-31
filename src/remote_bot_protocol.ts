@@ -84,5 +84,5 @@ export interface BotConversationSummary {
   messageCount: number;
   active: boolean;
   lastText?: string;
-  mindmapNames?: string[];
+  fileNames?: string[];
 }

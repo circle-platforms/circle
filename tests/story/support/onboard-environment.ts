@@ -221,22 +221,20 @@ export function acquireArgs(options: {
 }
 
 /**
- * The arguments of bed/onboarding_progress: reading how far an onboarding got (get), noting a step done (set) or starting the
- * record again (reset). The first note of a setup also says which steps are to come.
+ * The arguments of bed/get_onboarding, bed/save_onboarding, and bed/reset_onboarding.
+ * The first save of a setup also says which steps are to come.
  */
 export function progressArgs(options: {
   bedId: string;
-  action: 'get' | 'set' | 'reset';
   caller?: Caller;
-  /** The step that is done. */
+  /** The step that is done (for bed/save_onboarding). */
   completed?: string;
-  /** The steps still to come. */
+  /** The steps still to come (for bed/save_onboarding). */
   pending?: string[];
 }): Record<string, unknown> {
   return {
     ...(options.caller ? { caller: options.caller } : {}),
     bed_id: options.bedId,
-    action: options.action,
     ...(options.completed ? { completed_step: options.completed } : {}),
     ...(options.pending ? { pending_steps: options.pending } : {}),
   };

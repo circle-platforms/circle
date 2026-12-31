@@ -73,7 +73,7 @@ export type HubLoginOutcome =
     };
 
 export function defaultHubDeviceLabel(): string {
-  const host = (hostname().split('.')[0] ?? '').slice(0, 60);
+  const host = hostname().split('.')[0] ?? '';
   return host ? `Circle on ${host}` : 'Circle';
 }
 
@@ -173,7 +173,8 @@ export async function loginToHub(options: {
     throw new HubLoginError(
       'account_disabled',
       403,
-      message || '无权限：这个账号已停用。请联系管理员。',
+      message ||
+        'Permission denied: this account is disabled. Contact an administrator.',
     );
   }
   if (response.status === 401) {
@@ -203,8 +204,6 @@ export const HUB_SERVER = 'Hub';
 export const HUB_PORT = 7420;
 /** How long finding a Hub at an address may take. */
 const FIND_TIMEOUT_MS = 10_000;
-/** The most a document a Hub answers with at its address may be: its discovery document is a few kilobytes. */
-export const MAX_HUB_DOCUMENT_BYTES = 256 * 1024;
 
 export class HubAddressError extends Error {}
 
@@ -216,7 +215,7 @@ export class HubAddressError extends Error {}
  */
 export function hubCandidates(typed: string): URL[] {
   const value = typed.trim();
-  if (!value || value.length > 2048 || /\s/.test(value))
+  if (!value || /\s/.test(value))
     throw new HubAddressError('type the address of a Circle Hub');
   const schemed = /^[a-z][a-z0-9+.-]*:\/\//i.test(value);
   const raw = schemed ? [value] : [`https://${value}`, `http://${value}`];
@@ -255,8 +254,6 @@ export function hubCandidates(typed: string): URL[] {
 
 /** What a component's own name is: lowercase letters, digits and hyphens, at most 64 characters. */
 const COMPONENT_ID = /^[a-z0-9-]{1,64}$/;
-/** The longest title a component has. */
-const COMPONENT_TITLE_MAX = 120;
 /**
  * Control characters, which a title that a notice shows must not carry; nor may it carry a character that turns the
  * direction of the line it stands in or that cannot be seen.
@@ -266,11 +263,6 @@ const CONTROL_CHARACTERS = new RegExp(
     DIRECTION_OR_HIDDEN.source,
   'u',
 );
-/** The most components taken from one Hub: a Hub that lists more than this is not hosting what Circle can use. */
-export const MAX_HUB_COMPONENTS = 16;
-/** The most lines said of what was left out; the rest are counted. */
-const LEFT_OUT_LINES = 8;
-
 /**
  * The components a discovery document lists (`components`, absent when the Hub hosts none). Each is taken only when it
  * has a valid id and title and an address on the Hub's own origin (the rule of `mcp.endpoint`), is not the Hub's own
@@ -283,10 +275,8 @@ export function parseHubComponents(
 ): HubComponents {
   const components: HubComponent[] = [];
   const leftOut: string[] = [];
-  let more = 0;
   const left = (line: string): void => {
-    if (leftOut.length < LEFT_OUT_LINES) leftOut.push(line);
-    else more++;
+    leftOut.push(line);
   };
   if (raw !== undefined) {
     if (!Array.isArray(raw)) left('its list of components is not a list');
@@ -309,14 +299,8 @@ export function parseHubComponents(
             'its id is not 1 to 64 lowercase letters, digits and hyphens',
           );
         const title = typeof item.title === 'string' ? item.title.trim() : '';
-        if (
-          !title ||
-          title.length > COMPONENT_TITLE_MAX ||
-          CONTROL_CHARACTERS.test(title)
-        )
-          return refuse(
-            `its title is not a short text of ${COMPONENT_TITLE_MAX} characters at most`,
-          );
+        if (!title || CONTROL_CHARACTERS.test(title))
+          return refuse('its title is missing or contains control characters');
         let url: URL;
         try {
           if (typeof item.endpoint !== 'string') throw new TypeError('address');
@@ -339,17 +323,12 @@ export function parseHubComponents(
         const same = addresses.get(url.href);
         if (same !== undefined)
           return refuse(`its address is the one of ${same}`);
-        if (components.length >= MAX_HUB_COMPONENTS)
-          return refuse(
-            `more than ${MAX_HUB_COMPONENTS} components are listed`,
-          );
         ids.add(id);
         addresses.set(url.href, id);
         components.push({ id, title, endpoint: url.href });
       });
     }
   }
-  if (more) leftOut.push(`and ${more} more`);
   return { components, leftOut };
 }
 
@@ -368,28 +347,14 @@ function sameOrigin(raw: unknown, origin: URL): string | undefined {
  * The text of an answer, or undefined when it is longer than `max` bytes: what is read of a longer one is dropped, and the
  * connection is not read further.
  */
-async function boundedText(
-  response: Response,
-  max: number,
-): Promise<string | undefined> {
-  const declared = Number(response.headers.get('content-length'));
-  if (Number.isFinite(declared) && declared > max) {
-    await response.body?.cancel().catch(() => {});
-    return undefined;
-  }
+async function responseText(response: Response): Promise<string | undefined> {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
-  let size = 0;
   try {
     for (;;) {
       const part = await reader.read();
       if (part.done) break;
-      size += part.value.byteLength;
-      if (size > max) {
-        await reader.cancel().catch(() => {});
-        return undefined;
-      }
       chunks.push(part.value);
     }
   } catch {
@@ -419,7 +384,7 @@ async function json(
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
-  const text = await boundedText(response, MAX_HUB_DOCUMENT_BYTES);
+  const text = await responseText(response);
   if (text === undefined) return undefined;
   let body: unknown;
   try {
@@ -814,20 +779,4 @@ export function removeHub(settings: CircleSettings): void {
       ([name, entry]) => hubComponentId(name, entry) === undefined,
     ),
   );
-}
-
-/**
- * Gives a Hub entry written before the entry named its placeholders (by hand, or by Circle 1.16) the placeholders
- * addHub writes, while the Hub extension is on; a Hub entry that names its own is left as it is. True when it changed
- * `settings`.
- */
-export function keepHubPlaceholders(settings: CircleSettings): boolean {
-  if (settings.extensions.hub?.enabled !== true) return false;
-  const hub = mcpServer(settings.mcpServers, HUB_SERVER);
-  if (!hub || hub.placeholders !== undefined) return false;
-  settings.mcpServers = {
-    ...settings.mcpServers,
-    [HUB_SERVER]: { ...hub, placeholders: { ...HUB_PLACEHOLDERS } },
-  };
-  return true;
 }

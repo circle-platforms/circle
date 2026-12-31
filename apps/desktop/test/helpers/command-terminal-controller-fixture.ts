@@ -148,9 +148,30 @@ setInterval(() => {}, 1000);
   // The ordinary fixture intentionally makes Node the shell's root process.
   // A POSIX shell is otherwise free to fork it instead of optimizing to exec.
   // The continuation forces that distinct shell/child case on every POSIX host.
-  const command =
-    `printf '%s' "$$" > ${quote(files.shellPid)}; ${launch}` +
-    (options.commandRoot === 'shell-child' ? '; :' : '');
+  let command: string;
+  if (process.platform === 'win32') {
+    const launcher = join(root, 'launch-command.cjs');
+    await writeFile(
+      launcher,
+      `const fs = require('node:fs');
+const cp = require('node:child_process');
+fs.writeFileSync(${JSON.stringify(files.shellPid)}, String(process.ppid));
+const env = {
+  ...process.env,
+  HOME: ${JSON.stringify(home)},
+  CIRCLE_HOME: ${JSON.stringify(home)},
+  CIRCLE_WORKBENCH_DATA_DIR: ${JSON.stringify(data)},
+};
+const child = cp.spawn(process.execPath, ['command-input.cjs'], { stdio: 'inherit', env });
+child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+`,
+    );
+    command = `"${process.execPath}" "${launcher}"`;
+  } else {
+    command =
+      `printf '%s' "$$" > ${quote(files.shellPid)}; ${launch}` +
+      (options.commandRoot === 'shell-child' ? '; :' : '');
+  }
   const hold = (request: ModelRequest): Promise<ModelResponse> =>
     new Promise((_resolve, reject) => {
       const finish = (reason: unknown) => {

@@ -21,7 +21,6 @@ export {
 export {
   KnowledgeRagIndex,
   LocalDeterministicEmbeddingProvider,
-  OpenAICompatibleEmbeddingProvider,
   RagAccessError,
   assertDocumentReadable,
   authorizeSpaceDocument,
@@ -34,7 +33,6 @@ export {
   type EmbeddingProvider,
   type KnowledgeChunk,
   type KnowledgeSpaceKind,
-  type OpenAICompatibleEmbeddingOptions,
   type RagDocumentInput,
   type RagProvenanceGrade,
   type RagReferenceForm,
@@ -47,8 +45,6 @@ export {
 } from './rag.js';
 export {
   validateGraph,
-  findLowestCommonAncestor,
-  resolveEffectiveHead,
   type SnapshotGraph,
   type ValidateGraphOptions,
 } from './graph.js';
@@ -71,7 +67,6 @@ export {
   WORKSPACE_VERIFIER,
   matchTextQuote,
   refineSelectorWithQuote,
-  checkWorkspaceFreshness,
   type Verification,
 } from './verification.js';
 export {

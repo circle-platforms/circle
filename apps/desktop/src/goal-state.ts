@@ -2,7 +2,7 @@ import type { AutomationView } from '../../../src/session_automation.js';
 import { PAUSE_REASONS } from '../../../src/session_goal.js';
 import type { Session } from '../../workbench/src/model/types';
 
-type Shown = Pick<Session, 'goal' | 'loops'>;
+type Shown = Pick<Session, 'goal' | 'goalUnreadable' | 'loops'>;
 
 /**
  * What the window shows of a conversation's goal and loops. An active goal comes with the time its
@@ -14,7 +14,7 @@ export function goalAndLoops(
   savedMs = 0,
   now = Date.now(),
 ): Shown {
-  const { goal, loops } = view;
+  const { goal, unreadableGoal, loops } = view;
   return {
     ...(goal
       ? {
@@ -34,7 +34,9 @@ export function goalAndLoops(
               : { ms: goal.ms }),
           },
         }
-      : {}),
+      : unreadableGoal
+        ? { goalUnreadable: unreadableGoal }
+        : {}),
     ...(loops.length
       ? { loops: loops.map(({ id, prompt, next }) => ({ id, prompt, next })) }
       : {}),
@@ -42,8 +44,13 @@ export function goalAndLoops(
 }
 /** The same once the runtime that drove them has ended, as asked or not: the loops ended with it, and the goal waits as the next runtime finds it, with the time that was saved. */
 export function afterRuntime(shown: Shown, by: 'closed' | 'crashed'): Shown {
-  const { goal } = shown;
-  if (goal?.status !== 'active') return { goal, loops: undefined };
+  const { goal, goalUnreadable } = shown;
+  if (goal?.status !== 'active')
+    return {
+      goal,
+      ...(goalUnreadable ? { goalUnreadable } : {}),
+      loops: undefined,
+    };
   const { since: _since, waits: _waits, ...rest } = goal;
   return {
     goal: {
@@ -51,6 +58,7 @@ export function afterRuntime(shown: Shown, by: 'closed' | 'crashed'): Shown {
       status: 'paused',
       pause: { by, reason: PAUSE_REASONS[by] },
     },
+    ...(goalUnreadable ? { goalUnreadable } : {}),
     loops: undefined,
   };
 }

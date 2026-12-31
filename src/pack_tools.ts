@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { Ajv, type ValidateFunction } from 'ajv';
 import type { ProcessConfinement } from './confinement.js';
 import type { JobOwner, JobRegistry } from './jobs.js';
-import { LIMITS, verifyInstalled } from './local_skills.js';
+import { verifyInstalled } from './local_skills.js';
 import { prefixedToolName } from './mcp_config.js';
 import { isSafePackPath } from './pack_files.js';
 import { identityEnvironment } from './sandbox.js';
@@ -29,9 +29,8 @@ export interface PackToolDeclaration {
   env: Record<string, string>;
 }
 
-const MAX_TOOLS = 32;
-const NAME = '^[A-Za-z_][A-Za-z0-9_]{0,63}$';
-const PARAM = /^\{([A-Za-z_][A-Za-z0-9_]{0,63})\}$/;
+const NAME = '^[A-Za-z_][A-Za-z0-9_]*$';
+const PARAM = /^\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
 const RESERVED_ENV = new Set([
   'PATH',
   'HOME',
@@ -39,6 +38,8 @@ const RESERVED_ENV = new Set([
   'NODE_OPTIONS',
   'CIRCLE_SESSION_ID',
   'CIRCLE_AGENT_ID',
+  'CIRCLE_WORKFLOW_EXECUTION_ID',
+  'CIRCLE_STEP_ID',
   'CIRCLE_SKILL_DIR',
   'CIRCLE_SKILL_DATA',
 ]);
@@ -46,9 +47,9 @@ const RUN_OPTIONS = {
   timeout: {
     type: 'integer',
     minimum: 0,
-    maximum: 600,
+    maximum: 2_147_483,
     description:
-      'Seconds the script may run before it is ended, at most 600. Without it, a run still going after 120 seconds goes on as a background job.',
+      'Seconds the script may run before it is ended (up to the Node.js 32-bit timer ceiling, 2147483 seconds). Without it, a run still going after 120 seconds goes on as a background job.',
   },
   background: {
     type: 'boolean',
@@ -63,14 +64,14 @@ const PROPERTY = {
   additionalProperties: false,
   properties: {
     type: { enum: ['string', 'number', 'integer', 'boolean', 'array'] },
-    description: { type: 'string', maxLength: 1000 },
-    enum: { type: 'array', minItems: 1, maxItems: 100, items: SCALAR },
+    description: { type: 'string' },
+    enum: { type: 'array', minItems: 1, items: SCALAR },
     default: SCALAR,
     minimum: { type: 'number' },
     maximum: { type: 'number' },
     minLength: { type: 'integer', minimum: 0 },
     maxLength: { type: 'integer', minimum: 0 },
-    pattern: { type: 'string', maxLength: 500 },
+    pattern: { type: 'string' },
     minItems: { type: 'integer', minimum: 0 },
     maxItems: { type: 'integer', minimum: 0 },
     items: {
@@ -82,10 +83,9 @@ const PROPERTY = {
         enum: {
           type: 'array',
           minItems: 1,
-          maxItems: 100,
           items: { type: 'string' },
         },
-        description: { type: 'string', maxLength: 1000 },
+        description: { type: 'string' },
       },
     },
   },
@@ -100,15 +100,14 @@ const DECLARATION = {
     tools: {
       type: 'array',
       minItems: 1,
-      maxItems: MAX_TOOLS,
       items: {
         type: 'object',
         additionalProperties: false,
         required: ['name', 'description', 'script', 'input_schema'],
         properties: {
-          name: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,47}$' },
-          description: { type: 'string', minLength: 1, maxLength: 2000 },
-          script: { type: 'string', minLength: 1, maxLength: 300 },
+          name: { type: 'string', pattern: '^[a-z][a-z0-9_-]*$' },
+          description: { type: 'string', minLength: 1 },
+          script: { type: 'string', minLength: 1 },
           input_schema: {
             type: 'object',
             additionalProperties: false,
@@ -117,7 +116,6 @@ const DECLARATION = {
               type: { const: 'object' },
               properties: {
                 type: 'object',
-                maxProperties: 50,
                 propertyNames: { pattern: NAME },
                 additionalProperties: PROPERTY,
               },
@@ -131,16 +129,15 @@ const DECLARATION = {
           },
           args: {
             type: 'array',
-            maxItems: 100,
             items: {
               anyOf: [
-                { type: 'string', maxLength: 1000 },
+                { type: 'string' },
                 {
                   type: 'object',
                   additionalProperties: false,
                   required: ['flag', 'param'],
                   properties: {
-                    flag: { type: 'string', pattern: '^-', maxLength: 100 },
+                    flag: { type: 'string', pattern: '^-' },
                     param: { type: 'string', pattern: NAME },
                   },
                 },
@@ -150,9 +147,8 @@ const DECLARATION = {
           stdin: { const: 'json' },
           env: {
             type: 'object',
-            maxProperties: 50,
             propertyNames: { pattern: NAME },
-            additionalProperties: { type: 'string', maxLength: 4000 },
+            additionalProperties: { type: 'string' },
           },
         },
       },
@@ -189,7 +185,7 @@ export function parsePackTools(
     if (names.has(tool.name)) throw new Error(`${where} is declared twice`);
     names.add(tool.name);
     if (
-      !isSafePackPath(tool.script, LIMITS.maxDepth) ||
+      !isSafePackPath(tool.script) ||
       !tool.script.startsWith('tools/') ||
       !/\.(?:ts|mts|js|mjs)$/.test(tool.script) ||
       !listed.has(tool.script)
@@ -318,6 +314,7 @@ export function packTool(options: {
       },
     },
     effect: 'execute',
+    rawHostOutput: true,
     // Keep %NAME% literals unexpanded in the harness so secrets expand only in declared env slots.
     variables: false,
     // The secrets its call takes are those its declared environment names: the harness is told, for the host that asks about them
@@ -341,6 +338,9 @@ export function packTool(options: {
         startedBy: 'model' as const,
       };
       const argv = packToolArgv(declaration.args, input, variables);
+      const displayArgv = context.rawArgs
+        ? packToolArgv(declaration.args, context.rawArgs, variables)
+        : argv;
       return runScript(
         {
           root,
@@ -366,7 +366,12 @@ export function packTool(options: {
               executionSessionId: context.sessionId,
               toolCallId: context.callId,
               ...(context.identity ? { identity: context.identity } : {}),
-              displayCommand: [pack, declaration.script, ...argv].join(' '),
+              ...(context.secretNames
+                ? { secretNames: [...context.secretNames] }
+                : {}),
+              displayCommand: [pack, declaration.script, ...displayArgv].join(
+                ' ',
+              ),
               description: `${pack} ${declaration.name}`,
             },
           },

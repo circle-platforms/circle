@@ -33,7 +33,7 @@ export const workspace: Record<string, string> = {
   'open in a window': '在单独窗口打开',
   'reading the changes…': '正在读取改动…',
   'reading the difference…': '正在读取差异…',
-  'skills are not available here': '这里不能使用技能',
+  'skills are not available here': '这里不能使用 skill',
   'stop subagent': '停止子代理',
   address: '地址',
   'connect new device': '连接新设备',

@@ -139,7 +139,7 @@ export function isNumberFragment(title: string, source: string): boolean {
  * prompt ("I don't see any README.md… Could you paste") instead of naming it.
  */
 export function titleConversation(text: string): string {
-  return `<conversation>\n${text.slice(0, 2000)}\n</conversation>`;
+  return `<conversation>\n${text}\n</conversation>`;
 }
 
 /**
@@ -580,7 +580,5 @@ export function friendlyTitleFailure(message: string): string {
     )
   )
     return 'could not reach the endpoint';
-  // What Circle says of OpenCode ends with what helps: when a limit resets, or where a key is made
-  const most = /\bopencode\b/i.test(text) ? 400 : 80;
-  return text.length > most ? `${text.slice(0, most - 3)}…` : text;
+  return text;
 }

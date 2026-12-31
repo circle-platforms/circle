@@ -13,10 +13,13 @@ const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 // No credential is written into this helper. Git's protocol input is checked
 // before the owned gh process is allowed to retrieve the in-memory grant.
 const helper = `const {spawnSync}=require('node:child_process');
-let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{input+=chunk;if(input.length>65536)process.exit(1)});
+let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',chunk=>{input+=chunk});
 process.stdin.on('end',()=>{if(process.argv[2]!=='get')return;const fields=new Map(input.trimEnd().split('\\n').map(line=>{const i=line.indexOf('=');return [line.slice(0,i),line.slice(i+1)]}));
 if(fields.get('protocol')!=='https'||fields.get('host')!=='github.com'||(fields.get('path')||'').replace(/\\.git$/,'')!==process.env.CIRCLE_GIT_REPOSITORY)process.exit(1);
-const result=spawnSync(process.env.CIRCLE_GIT_GH,['auth','git-credential','get'],{input,encoding:'utf8',env:process.env,maxBuffer:65536,windowsHide:true});
+const gh=process.env.CIRCLE_GIT_GH||'';
+const isCmd=process.platform==='win32'&&/\\.(cmd|bat)$/i.test(gh);
+if(isCmd&&/["%\\r\\n]/.test(gh))process.exit(1);
+const result=isCmd?spawnSync(process.env.ComSpec||'cmd.exe',['/d','/s','/c','""'+gh+'" auth git-credential get"'],{input,encoding:'utf8',env:process.env,maxBuffer:Infinity,windowsHide:true,windowsVerbatimArguments:true}):spawnSync(gh,['auth','git-credential','get'],{input,encoding:'utf8',env:process.env,maxBuffer:Infinity,windowsHide:true});
 if(result.status!==0)process.exit(1);process.stdout.write(result.stdout);});`;
 export async function withGitHubPushCredentials(
   options: {

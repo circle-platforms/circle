@@ -322,8 +322,16 @@ test('S01-2 别的错误（404 找不到模型、400、500、请求太快）不�
       `${status} is not the network: ${shown}`,
     );
   }
-  // The one Circle already names stays what it was: a model the endpoint does not have points at /models.
-  const unknown = friendlyModelError(others[0]![0], 404);
+  // Plain 404 without a structured model error code stays neutral and still points at /models.
+  const plain404 = friendlyModelError(others[0]![0], 404);
+  assert.match(plain404, /HTTP 404/);
+  assert.doesNotMatch(plain404, /unknown model/i);
+  assert.ok(commandsIn(plain404).includes('models'), plain404);
+  // A structured model_not_found code names Unknown model and points at /models.
+  const unknown = friendlyModelError(
+    '404 {"error":{"code":"model_not_found","message":"The model nope-1 does not exist","type":"invalid_request_error"}}',
+    404,
+  );
   assert.match(unknown, /unknown model/i);
   assert.ok(commandsIn(unknown).includes('models'), unknown);
 });
@@ -389,7 +397,7 @@ async function circleAtAHub(
   const shim = shimBrowser(t, { follow: false });
   const home = scratch(t);
   seedSignIn(hub, home, 'synthetic-token-1');
-  const story = await storySession(t, toolUser('mcp__Hub__list_task_packs'), {
+  const story = await storySession(t, toolUser('mcp__Hub__list_packs'), {
     home,
     settings: withHubExtension(home),
     integrations: true,

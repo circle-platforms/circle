@@ -40,13 +40,13 @@ export function priceCall(facts: ModelFacts, usage: Usage): PriceReceipt {
   if (rates?.input !== undefined && rates.output !== undefined) {
     const value =
       (tokens.input_miss * rates.input +
-        hit * (rates.cache_read || rates.input) +
-        write * (rates.cache_write || rates.input) +
+        hit * (rates.cache_read ?? rates.input) +
+        write * (rates.cache_write ?? rates.input) +
         tokens.output * rates.output) /
       1_000_000;
     // Cache reads are clamped to the input above, and a cache rate is a price,
-    // not a credit, so this cannot go negative. A stopped turn stores cache
-    // reads as 0 and is charged at the input rate.
+    // not a credit, so this cannot go negative. A rate of 0 is kept as 0; an
+    // omitted rate falls back to the input rate.
     if (Number.isFinite(value) && value >= 0) amount = value;
   }
   return {

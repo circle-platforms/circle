@@ -178,7 +178,7 @@ export interface SceneComputer extends Computer {
     query?: string;
     after?: string;
     before?: string;
-    mindmap?: string;
+    file?: string;
   }): Promise<{ conversations: BotConversation[] }>;
   switchTo(conversation: string): Promise<{ current: string }>;
   setMode(
@@ -209,7 +209,7 @@ export interface BotConversation {
   id: string;
   title?: string;
   updatedAt?: string;
-  mindmapNames?: string[];
+  fileNames?: string[];
 }
 
 export interface BotDeliverable {

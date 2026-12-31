@@ -3,7 +3,6 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { MediaAttachment } from './types.js';
 import { validateAttachments } from './media.js';
 
-export const MAX_QUEUED_INPUTS = 10;
 export type InputKind = 'steer' | 'followUp';
 export type InputState =
   'queued' | 'recovery_pending' | 'consumed' | 'discarded';
@@ -52,8 +51,6 @@ function payload(value: InputPayload): InputPayload {
       (!Number.isSafeInteger(value.attachmentOffset) ||
         value.attachmentOffset < 0 ||
         value.attachmentOffset > value.text.length)) ||
-    value.text.length > 64 * 1024 * 1024 ||
-    value.display.length > 64 * 1024 * 1024 ||
     (value.pastes &&
       Object.values(value.pastes).some((text) => typeof text !== 'string'))
   )
@@ -114,15 +111,6 @@ export class InputOutbox {
         throw error;
       }
     });
-  }
-  private requireRoom(sessionId: string, count: number): void {
-    const row = this.db
-      .prepare(
-        "SELECT COUNT(*) AS count FROM input_outbox WHERE session_id=? AND state='queued'",
-      )
-      .get(sessionId)!;
-    if (Number(row.count) + count > MAX_QUEUED_INPUTS)
-      throw Error('up to 10 messages can be queued');
   }
   private bump(sessionId: string): void {
     this.db
@@ -198,7 +186,7 @@ export class InputOutbox {
       throw new Error('invalid queue kind');
     if (
       inputId !== undefined &&
-      (typeof inputId !== 'string' || !inputId.trim() || inputId.length > 256)
+      (typeof inputId !== 'string' || !inputId.trim())
     )
       throw new Error('invalid input identity');
     const signature = createHash('sha256')
@@ -225,7 +213,6 @@ export class InputOutbox {
           if (!stored) throw new Error('queued input identity owner changed');
           return stored;
         }
-        this.requireRoom(sessionId, 1);
         const order =
           Number(
             this.db
@@ -316,14 +303,12 @@ export class InputOutbox {
       !request ||
       !Array.isArray(request.ids) ||
       !request.ids.length ||
-      request.ids.length > 1000 ||
       new Set(request.ids).size !== request.ids.length ||
       request.ids.some((id) => typeof id !== 'string' || !id) ||
       !Number.isSafeInteger(request.expectedVersion) ||
       request.expectedVersion < 0 ||
       typeof request.operationId !== 'string' ||
       !request.operationId.trim() ||
-      request.operationId.length > 256 ||
       !['resume', 'returnToDraft', 'discard'].includes(request.action)
     )
       throw new Error('invalid input recovery request');
@@ -362,8 +347,6 @@ export class InputOutbox {
         throw new Error(
           'recoverable inputs changed; refresh before continuing',
         );
-      if (request.action === 'resume')
-        this.requireRoom(sessionId, request.ids.length);
       const selected = request.ids
         .map((id) => {
           const input = this.get(sessionId, id);

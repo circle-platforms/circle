@@ -8,13 +8,8 @@ import type {
 } from '../../../../src/github_connection.js';
 import type { NativeGitHubConnection } from './github-connection.ts';
 import { DeliveryService } from './delivery.ts';
-const text = (value: unknown, name: string, max = 10000) => {
-  if (
-    typeof value !== 'string' ||
-    !value.trim() ||
-    value.length > max ||
-    value.includes('\0')
-  )
+const text = (value: unknown, name: string) => {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0'))
     throw Error('invalid GitHub ' + name);
   return value;
 };
@@ -29,9 +24,9 @@ const safePR = (value: unknown): GitHubPR => {
     number: p.number,
     url: p.url,
     isDraft: p.isDraft === true,
-    headRefOid: text(p.headRefOid, 'head', 64),
-    headRefName: text(p.headRefName, 'branch', 300),
-    state: text(p.state, 'state', 30),
+    headRefOid: text(p.headRefOid, 'head'),
+    headRefName: text(p.headRefName, 'branch'),
+    state: text(p.state, 'state'),
   };
 };
 /** Resolve only locally known remote refs; never fetch or guess an arbitrary branch. */
@@ -118,7 +113,7 @@ export function githubWorkspaceBackend(options: {
         ['candidate', 'publish', 'checks', 'logs', 'retry'].includes(method)
       ) {
         const epoch = p.epoch,
-          repository = text(p.repository, 'repository', 220),
+          repository = text(p.repository, 'repository'),
           head =
             method === 'candidate'
               ? undefined
@@ -126,7 +121,7 @@ export function githubWorkspaceBackend(options: {
                 ? typeof p.head === 'string'
                   ? p.head
                   : ''
-                : text(p.head, 'head', 64);
+                : text(p.head, 'head');
         if (method === 'publish' && !/^[a-f\d]{40,64}$/i.test(head ?? ''))
           throw new DeliveryPreflightError('GITHUB_CANDIDATE_REFRESH_REQUIRED');
         if (
@@ -212,7 +207,7 @@ export function githubWorkspaceBackend(options: {
           const { base, baseHead } = await githubPublicationBase(delivery.git);
           if (
             state.branch === base.slice('origin/'.length) ||
-            text(p.branch, 'branch', 300) !== state.branch ||
+            text(p.branch, 'branch') !== state.branch ||
             ['main', 'master', 'detached'].includes(state.branch)
           )
             throw Error(
@@ -257,7 +252,7 @@ export function githubWorkspaceBackend(options: {
           result = safePR(
             await delivery.call('publish', {
               revision: state.revision,
-              title: text(p.title, 'title', 1000),
+              title: text(p.title, 'title'),
               body: typeof p.body === 'string' ? p.body : '',
             }),
           );

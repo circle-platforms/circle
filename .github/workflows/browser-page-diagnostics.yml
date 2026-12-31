@@ -27,8 +27,10 @@ jobs:
           cache: npm
           cache-dependency-path: |
             package-lock.json
+            apps/workbench/package-lock.json
             apps/desktop/package-lock.json
       - run: npm ci
+      - run: npm --prefix apps/workbench ci
       - run: npm --prefix apps/desktop ci
       - run: node -e "console.log(require('./apps/desktop/node_modules/electron'))"
       # Compare actual adapter effects and raw CDP focus/target routing first.

@@ -13,7 +13,7 @@ import {
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { makeAttachment, MAX_MEDIA_BYTES, mediaType } from './media.js';
+import { makeAttachment, mediaType } from './media.js';
 import { GatewayModel } from './model.js';
 import { providerErrorRecords } from './model_completion.js';
 import { isQuotaFailureText } from './model_error.js';
@@ -40,7 +40,6 @@ import {
   runBotWorkspaceTurn,
   type BotStepControl,
 } from './remote_bot_runtime.js';
-import { secretRedactor, written } from './secrets.js';
 import { defaultSettings, isRecord } from './settings.js';
 import type { ChatModel, Message, Tool, ToolCall } from './types.js';
 import { buildVersion } from './build_info.js';
@@ -87,6 +86,7 @@ export type BotCompleteFn = (
   token: (text: string) => void,
   test?: boolean,
   stepControl?: BotStepControl,
+  cacheKey?: string,
 ) => Promise<string | { text: string; call: ToolCall }>;
 
 export interface RemoteBotOptions {
@@ -115,7 +115,7 @@ export type ChatOperation =
   | {
       action: 'list_conversations';
       query?: string;
-      mindmap?: string;
+      file?: string;
       cursor?: string;
       limit?: number;
     }
@@ -124,7 +124,7 @@ export type ChatOperation =
       query?: string;
       after?: string;
       before?: string;
-      mindmap?: string;
+      file?: string;
     }
   | { action: 'switch'; conversation: string }
   | { action: 'history'; conversation: string; after: number }
@@ -179,7 +179,6 @@ function describeQuestion(call: ToolCall): PromptQuestion {
   if (
     !Array.isArray(questions) ||
     questions.length < 1 ||
-    questions.length > 10 ||
     !questions.every(
       (v) =>
         isRecord(v) &&
@@ -226,6 +225,8 @@ export async function remoteCompletion(
   signal: AbortSignal,
   token: (text: string) => void,
   test = false,
+  _stepControl?: BotStepControl,
+  cacheKey?: string,
 ) {
   if (!config.key)
     throw new BotError(
@@ -255,6 +256,7 @@ export async function remoteCompletion(
       messages,
       tools: test ? [] : [questionTool],
       signal,
+      ...(cacheKey ? { cacheKey } : {}),
       token: (text, thinking) => {
         if (!thinking) token(text);
       },
@@ -350,6 +352,8 @@ export const MAX_HISTORY_TEXT_BYTES = 256 * 1024;
 export const MAX_REPLY_DELIVERY_CHARS = 64_000;
 const REPLY_CHUNK_CHARS = 60_000;
 const NOTICE_CODE_PATTERN = /^[a-z0-9_]{1,64}$/;
+const REQUEST_OR_RETRY_SQL =
+  "(request=? OR (substr(request,1,length(?))=? AND substr(request,length(?)+1)<>'' AND substr(request,length(?)+1) NOT GLOB '*[^0-9]*'))";
 const ADMIN_RECOVERABLE_NOTICES = new Set([
   'host_restarted_interrupted',
   'host_restarted_queued',
@@ -479,7 +483,7 @@ export async function attachFiles(
   owner: string,
   files: ChatFile[],
   message: Message,
-  budget: { media: number; text?: number } = { media: MAX_MEDIA_BYTES },
+  budget: { media: number; text?: number } = { media: Infinity },
   allowMissing = false,
   /** A file's text as the model may read it. */
   shown: (body: string) => string = (body) => body,
@@ -508,9 +512,7 @@ export async function attachFiles(
       '\n' +
       JSON.stringify({ name: file.name, size: file.size, sha256: file.sha256 });
     const mime = mediaType(file.name);
-    const text =
-      /\.(txt|md|json|csv|tsv|xml|km)$/i.test(file.name) &&
-      file.size <= 128 * 1024;
+    const text = /\.(txt|md|json|csv|tsv|xml|km)$/i.test(file.name);
     const available = mime ? budget.media : (budget.text ?? budget.media);
     if ((!mime && !text) || file.size > available) {
       message.content += ' (file reference only)';
@@ -589,7 +591,16 @@ export class RemoteBot {
   /** Members who have unfinished requests that wait for a frame of theirs. */
   private waitingForMember = new Set<string>();
   /** Unfinished requests that wait for a place in the limit, oldest first. */
-  private resumeWaiting: { conversation: string; owner: string }[] = [];
+  private resumeWaiting: {
+    conversation: string;
+    owner: string;
+    request?: string;
+  }[] = [];
+  /** Requests explicitly approved after restart that should resume once blocking approvals clear. */
+  private approvedToResume = new Map<
+    string,
+    { conversation: string; owner: string; request: string }
+  >();
   private modeWatchers = new Map<
     string,
     Set<(mode: BotApprovalMode) => void>
@@ -600,6 +611,18 @@ export class RemoteBot {
     {
       conversation: string;
       resolve: (decision: BotApprovalDecision) => void;
+    }
+  >();
+  private restoredApprovals = new Map<
+    string,
+    {
+      conversation: string;
+      request: string;
+      toolName: string;
+      summary: string;
+      payload: string;
+      blocking: number;
+      createdAt: string;
     }
   >();
   /** The questions still open that a request may ask again (BotApprovalOptions.key), by conversation and key: the answer to one is the answer to each. */
@@ -690,7 +713,7 @@ export class RemoteBot {
         title TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        mindmaps TEXT NOT NULL DEFAULT '[]'
+        files TEXT NOT NULL DEFAULT '[]'
       );
       CREATE TABLE IF NOT EXISTS host_state(key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS request_progress(
@@ -709,8 +732,27 @@ export class RemoteBot {
       .get() as { value?: string } | undefined;
     if (kept?.value !== undefined && options.maxConcurrentRuns === undefined)
       this.maxConcurrentRuns = RemoteBot.limitOf(Number(kept.value));
+    const conversationMetaColumns = new Set(
+      (
+        this.db.prepare('PRAGMA table_info(conversation_meta)').all() as Array<{
+          name: string;
+        }>
+      ).map((col) => col.name),
+    );
+    if (
+      conversationMetaColumns.has('mindmaps') &&
+      !conversationMetaColumns.has('files')
+    ) {
+      this.db.exec(
+        'ALTER TABLE conversation_meta RENAME COLUMN mindmaps TO files',
+      );
+    } else if (!conversationMetaColumns.has('files')) {
+      this.db.exec(
+        "ALTER TABLE conversation_meta ADD COLUMN files TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
     this.db
-      .exec(`INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps)
+      .exec(`INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,files)
       SELECT c.id,
         COALESCE((SELECT substr(trim(e.text),1,120) FROM event e WHERE e.conversation=c.id AND e.role='user' ORDER BY e.cursor LIMIT 1), ''),
         COALESCE((SELECT min(e.at) FROM event e WHERE e.conversation=c.id), strftime('%Y-%m-%dT%H:%M:%fZ','now')),
@@ -751,9 +793,31 @@ export class RemoteBot {
         'ALTER TABLE deliverable ADD COLUMN published INTEGER NOT NULL DEFAULT 1',
       );
     }
-    this.db.exec(
-      "UPDATE approval SET status='rejected',decision='reject',decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE status='pending'",
-    );
+    // Restore pending approvals from SQLite so they survive a host restart.
+    for (const row of this.db
+      .prepare(
+        "SELECT id,conversation,request,tool_name,summary,payload,blocking,created_at FROM approval WHERE status='pending' ORDER BY created_at",
+      )
+      .all() as Array<{
+      id: string;
+      conversation: string;
+      request: string;
+      tool_name: string;
+      summary: string;
+      payload: string;
+      blocking: number;
+      created_at: string;
+    }>) {
+      this.restoredApprovals.set(row.id, {
+        conversation: row.conversation,
+        request: row.request,
+        toolName: row.tool_name,
+        summary: row.summary,
+        payload: row.payload,
+        blocking: row.blocking,
+        createdAt: row.created_at,
+      });
+    }
     // A claimed message may already have left the host.
     this.db.exec("UPDATE delivery SET state='unknown' WHERE state='sending'");
     this.db.exec(`BEGIN IMMEDIATE;
@@ -765,7 +829,8 @@ export class RemoteBot {
     // unknown. The request is not lost: it is continued once the model connection and the member's next call are back.
     this.db.exec(`INSERT INTO event(conversation,id,request,role,code,text,at)
       SELECT e.conversation, lower(hex(randomblob(16))), e.request,'notice','host_restarted_interrupted','host restarted; previous request outcome unknown',strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      FROM event e WHERE e.role='user' AND NOT EXISTS (SELECT 1 FROM event f WHERE f.conversation=e.conversation AND f.request=e.request AND f.role<>'user')`);
+      FROM event e WHERE e.role='user' AND NOT EXISTS (SELECT 1 FROM event f WHERE f.conversation=e.conversation AND f.request=e.request AND f.role<>'user')
+      AND NOT EXISTS (SELECT 1 FROM approval a WHERE a.conversation=e.conversation AND a.request=e.request AND a.status='pending')`);
     for (const row of this.unfinished()) this.waitingForMember.add(row.owner);
   }
 
@@ -860,7 +925,7 @@ export class RemoteBot {
         .run(current, owner, 'default');
       this.db
         .prepare(
-          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,'',?,?,'[]')",
+          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,files) VALUES(?,'',?,?,'[]')",
         )
         .run(current, now, now);
     });
@@ -891,25 +956,23 @@ export class RemoteBot {
     if (role === 'user' || role === 'assistant') {
       const existingMeta = this.db
         .prepare(
-          'SELECT title,mindmaps FROM conversation_meta WHERE conversation=?',
+          'SELECT title,files FROM conversation_meta WHERE conversation=?',
         )
-        .get(conversation) as { title?: string; mindmaps?: string } | undefined;
+        .get(conversation) as { title?: string; files?: string } | undefined;
       let nextTitle = existingMeta?.title ?? '';
       if (!nextTitle && role === 'user' && text.trim()) {
-        nextTitle = text.trim().replace(/\s+/g, ' ').slice(0, 120);
+        nextTitle = text.trim().replace(/\s+/g, ' ');
       }
-      const existingMaps = existingMeta?.mindmaps
-        ? (JSON.parse(existingMeta.mindmaps) as string[])
+      const existingFiles = existingMeta?.files
+        ? (JSON.parse(existingMeta.files) as string[])
         : [];
-      const newMaps = files
-        .map((f) => f.name)
-        .filter((name) => /\.(?:km|xmind|mm|mindmap)$/i.test(name));
-      const mergedMaps = [...new Set([...existingMaps, ...newMaps])];
+      const newFiles = files.map((f) => f.name);
+      const mergedFiles = [...new Set([...existingFiles, ...newFiles])];
       this.db
         .prepare(
-          'INSERT INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,?,?,?,?) ON CONFLICT(conversation) DO UPDATE SET title=excluded.title,updated_at=excluded.updated_at,mindmaps=excluded.mindmaps',
+          'INSERT INTO conversation_meta(conversation,title,created_at,updated_at,files) VALUES(?,?,?,?,?) ON CONFLICT(conversation) DO UPDATE SET title=excluded.title,updated_at=excluded.updated_at,files=excluded.files',
         )
-        .run(conversation, nextTitle, at, at, JSON.stringify(mergedMaps));
+        .run(conversation, nextTitle, at, at, JSON.stringify(mergedFiles));
     }
     if (role === 'user')
       this.db
@@ -1203,7 +1266,7 @@ export class RemoteBot {
         .run(id, owner, request);
       this.db
         .prepare(
-          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,mindmaps) VALUES(?,'',?,?,'[]')",
+          "INSERT OR IGNORE INTO conversation_meta(conversation,title,created_at,updated_at,files) VALUES(?,'',?,?,'[]')",
         )
         .run(id, now, now);
       this.db.prepare('UPDATE bot SET current=? WHERE owner=?').run(id, owner);
@@ -1218,7 +1281,7 @@ export class RemoteBot {
           COALESCE(m.title, '') AS title,
           COALESCE(m.created_at, '') AS created_at,
           COALESCE(m.updated_at, '') AS updated_at,
-          COALESCE(m.mindmaps, '[]') AS mindmaps,
+          COALESCE(m.files, '[]') AS files,
           (SELECT count(*) FROM event e WHERE e.conversation=c.id) AS msg_count,
           (SELECT e.text FROM event e WHERE e.conversation=c.id AND e.role IN ('user','assistant') ORDER BY e.cursor DESC LIMIT 1) AS last_text
         FROM conversation c
@@ -1229,19 +1292,18 @@ export class RemoteBot {
       .all(owner) as Array<Record<string, unknown>>;
     return rows.map((row) => {
       const id = String(row.id);
-      const mindmaps = JSON.parse(String(row.mindmaps || '[]')) as string[];
+      const fileNames = JSON.parse(String(row.files || '[]')) as string[];
       const lastText =
         typeof row.last_text === 'string' ? row.last_text : undefined;
       return {
         id,
-        title:
-          String(row.title || '') || lastText?.slice(0, 80) || id.slice(0, 8),
+        title: String(row.title || '') || lastText || id.slice(0, 8),
         createdAt: String(row.created_at || ''),
         updatedAt: String(row.updated_at || ''),
         messageCount: Number(row.msg_count ?? 0),
         active: this.active.has(id),
         ...(lastText !== undefined ? { lastText } : {}),
-        ...(mindmaps.length ? { mindmapNames: mindmaps } : {}),
+        ...(fileNames.length ? { fileNames } : {}),
       };
     });
   }
@@ -1252,7 +1314,7 @@ export class RemoteBot {
   ): BotConversationSummary[] {
     const all = this.listConversations(owner);
     const q = op.query?.trim().toLowerCase() ?? '';
-    const mapQuery = op.mindmap?.trim().toLowerCase() ?? '';
+    const fileQuery = op.file?.trim().toLowerCase() ?? '';
     const afterMs = op.after ? Date.parse(op.after) : Number.NaN;
     const beforeMs = op.before ? Date.parse(op.before) : Number.NaN;
     return all.filter((item) => {
@@ -1266,8 +1328,8 @@ export class RemoteBot {
       ) {
         return false;
       }
-      if (mapQuery) {
-        const maps = (item.mindmapNames ?? []).map((m) => m.toLowerCase());
+      if (fileQuery) {
+        const recorded = (item.fileNames ?? []).map((m) => m.toLowerCase());
         const fileRows = this.db
           .prepare(
             'SELECT a.files FROM attachments a JOIN event e ON e.id=a.id WHERE e.conversation=?',
@@ -1277,19 +1339,15 @@ export class RemoteBot {
           (JSON.parse(r.files) as ChatFile[]).map((f) => f.name.toLowerCase()),
         );
         if (
-          !maps.some((m) => m.includes(mapQuery)) &&
-          !attachedNames.some((n) => n.includes(mapQuery)) &&
-          !item.title.toLowerCase().includes(mapQuery)
+          !recorded.some((m) => m.includes(fileQuery)) &&
+          !attachedNames.some((n) => n.includes(fileQuery)) &&
+          !item.title.toLowerCase().includes(fileQuery)
         ) {
           return false;
         }
       }
       if (q) {
-        const hay = [
-          item.title,
-          item.lastText ?? '',
-          ...(item.mindmapNames ?? []),
-        ]
+        const hay = [item.title, item.lastText ?? '', ...(item.fileNames ?? [])]
           .join('\n')
           .toLowerCase();
         if (hay.includes(q)) return true;
@@ -1457,6 +1515,8 @@ export class RemoteBot {
     for (const job of this.active.values())
       if (job.owner === owner) return true;
     if (this.resumeWaiting.some((item) => item.owner === owner)) return true;
+    for (const item of this.approvedToResume.values())
+      if (item.owner === owner) return true;
     return (
       this.db
         .prepare(
@@ -1620,7 +1680,7 @@ export class RemoteBot {
     const items = this.searchConversations(owner, {
       action: 'search',
       ...(op.query ? { query: op.query } : {}),
-      ...(op.mindmap ? { mindmap: op.mindmap } : {}),
+      ...(op.file ? { file: op.file } : {}),
     }).sort(
       (a, b) =>
         b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id),
@@ -1720,7 +1780,15 @@ export class RemoteBot {
       this.resumeWaiting.some((item) => item.conversation === conversation)
     )
       return 'queued';
-    return this.unfinishedRequest(conversation) ? 'interrupted' : 'idle';
+    const pendingApprovalResume = this.approvedToResume.get(conversation);
+    return this.unfinishedRequest(conversation) ||
+      (pendingApprovalResume &&
+        this.isRequestOpenForApprovalResume(
+          conversation,
+          pendingApprovalResume.request,
+        ))
+      ? 'interrupted'
+      : 'idle';
   }
 
   private queueStatus(owner: string, conversation?: string) {
@@ -2019,6 +2087,68 @@ export class RemoteBot {
     };
   }
 
+  private isRequestOpenForApprovalResume(
+    conversation: string,
+    request: string,
+  ): boolean {
+    const userRow = this.db
+      .prepare(
+        "SELECT cursor FROM event WHERE conversation=? AND request=? AND role='user' ORDER BY cursor DESC LIMIT 1",
+      )
+      .get(conversation, request) as { cursor: number } | undefined;
+    if (!userRow) return false;
+    const hasAssistant = this.db
+      .prepare(
+        "SELECT 1 FROM event WHERE conversation=? AND request=? AND role='assistant' AND cursor>? LIMIT 1",
+      )
+      .get(conversation, request, userRow.cursor);
+    if (hasAssistant) return false;
+    const retryPrefix = `${request}:retry:`;
+    const hasStopped = this.db
+      .prepare(
+        `SELECT 1 FROM event WHERE conversation=? AND role='notice' AND code='reply_stopped' AND cursor>? AND ${REQUEST_OR_RETRY_SQL} LIMIT 1`,
+      )
+      .get(
+        conversation,
+        userRow.cursor,
+        request,
+        retryPrefix,
+        retryPrefix,
+        retryPrefix,
+        retryPrefix,
+      );
+    if (hasStopped) return false;
+    const approvalPrefix = `${request}:approval:`;
+    const closedSuffix = '; request closed after host restart';
+    const hasRestartReject = this.db
+      .prepare(
+        "SELECT 1 FROM event WHERE conversation=? AND role='notice' AND code='approval_rejected' AND cursor>? AND substr(request, 1, length(?))=? AND substr(text, length(text) - length(?) + 1)=? LIMIT 1",
+      )
+      .get(
+        conversation,
+        userRow.cursor,
+        approvalPrefix,
+        approvalPrefix,
+        closedSuffix,
+        closedSuffix,
+      );
+    return !hasRestartReject;
+  }
+
+  private hasPendingBlockingApproval(conversation: string): boolean {
+    for (const item of this.restoredApprovals.values()) {
+      if (item.conversation === conversation && item.blocking === 1)
+        return true;
+    }
+    return (
+      this.db
+        .prepare(
+          "SELECT 1 FROM approval WHERE conversation=? AND status='pending' AND blocking=1",
+        )
+        .get(conversation) !== undefined
+    );
+  }
+
   private approvePending(
     owner: string,
     conversation: string,
@@ -2026,7 +2156,7 @@ export class RemoteBot {
     decision: BotApprovalDecision,
     route?: ChatRoute,
     /** The same decision sent again is answered as the first time was, not refused. */
-    replay = false,
+    replay = true,
   ) {
     if (!['approve', 'reject', 'always'].includes(decision)) {
       throw new BotError(400, 'invalid_request', 'invalid approval decision');
@@ -2052,12 +2182,13 @@ export class RemoteBot {
         return { approval_id: approvalId, decision, status: row.status };
       throw new BotError(409, 'invalid_request', 'approval already decided');
     }
+    const restored = this.restoredApprovals.get(approvalId);
     const status = decision === 'reject' ? 'rejected' : 'approved';
     const decidedAt = new Date().toISOString();
     this.tx(() => {
       this.db
         .prepare(
-          'UPDATE approval SET status=?,decision=?,decided_at=? WHERE id=?',
+          'UPDATE approval SET status=?,decision=?,decided_at=?,blocking=0 WHERE id=?',
         )
         .run(status, decision, decidedAt, approvalId);
       const noticeReq = this.nextNoticeRequestKey(
@@ -2069,7 +2200,9 @@ export class RemoteBot {
         noticeReq,
         'notice',
         decision === 'reject'
-          ? `approval rejected for ${row.tool_name}`
+          ? restored
+            ? `approval rejected for ${row.tool_name}; request closed after host restart`
+            : `approval rejected for ${row.tool_name}`
           : `approval granted for ${row.tool_name}`,
         route,
         [],
@@ -2078,10 +2211,34 @@ export class RemoteBot {
         decision === 'reject' ? 'approval_rejected' : 'approval_granted',
       );
     });
+    this.restoredApprovals.delete(approvalId);
     const waiter = this.pendingApprovals.get(approvalId);
     if (waiter) {
       this.pendingApprovals.delete(approvalId);
       waiter.resolve(decision);
+    } else if (restored) {
+      if (restored.blocking === 1) {
+        if (decision === 'reject') {
+          this.db
+            .prepare(
+              'DELETE FROM request_progress WHERE conversation=? AND request=?',
+            )
+            .run(conversation, row.request);
+          if (this.approvedToResume.get(conversation)?.request === row.request)
+            this.approvedToResume.delete(conversation);
+        } else if (
+          this.isRequestOpenForApprovalResume(conversation, row.request)
+        ) {
+          this.approvedToResume.set(conversation, {
+            conversation,
+            owner,
+            request: row.request,
+          });
+        }
+        if (!this.hasPendingBlockingApproval(conversation))
+          this.resumeRecoverableRequests(owner);
+      }
+      void this.drainQueue(conversation);
     }
     return { approval_id: approvalId, decision, status };
   }
@@ -2111,7 +2268,7 @@ export class RemoteBot {
       }));
     const deliveries = this.db
       .prepare(
-        'SELECT d.id,d.state FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? ORDER BY e.cursor DESC LIMIT 100',
+        'SELECT d.id,d.state FROM delivery d JOIN event e ON e.id=d.id WHERE e.conversation=? ORDER BY e.cursor DESC',
       )
       .all(conversation);
     const queuedRows = this.db
@@ -2146,7 +2303,7 @@ export class RemoteBot {
       })),
       fileDeliveries: this.db
         .prepare(
-          'SELECT d.event_id AS id,d.slot,d.state FROM file_delivery d JOIN event e ON e.id=d.event_id WHERE e.conversation=? ORDER BY e.cursor DESC LIMIT 800',
+          'SELECT d.event_id AS id,d.slot,d.state FROM file_delivery d JOIN event e ON e.id=d.event_id WHERE e.conversation=? ORDER BY e.cursor DESC',
         )
         .all(conversation),
       question: questionId,
@@ -2194,13 +2351,7 @@ export class RemoteBot {
         continue;
       }
       // A question the turn did not wait for does not hold the queue
-      if (
-        this.db
-          .prepare(
-            "SELECT 1 FROM approval WHERE conversation=? AND status='pending' AND blocking=1",
-          )
-          .get(conv)
-      ) {
+      if (this.hasPendingBlockingApproval(conv)) {
         continue;
       }
       const key = conv + ':' + String(row.request);
@@ -2220,7 +2371,7 @@ export class RemoteBot {
   } {
     const rows = this.db
       .prepare(
-        "SELECT e.id,e.role,e.text,a.files FROM event e LEFT JOIN attachments a ON a.id=e.id WHERE e.conversation=? AND e.role IN ('user','assistant') ORDER BY e.cursor DESC LIMIT 100",
+        "SELECT e.id,e.role,e.text,a.files FROM event e LEFT JOIN attachments a ON a.id=e.id WHERE e.conversation=? AND e.role IN ('user','assistant') ORDER BY e.cursor DESC",
       )
       .all(conversation)
       .reverse();
@@ -2363,13 +2514,10 @@ export class RemoteBot {
       mkdir(memberHome, { recursive: true, mode: 0o700 }),
       (async () => {
         try {
-          const mediaBudget = { media: MAX_MEDIA_BYTES };
-          // A member's file is not the member's words: a password they saved reads as its name in it
-          const redact = secretRedactor(
-            this.memberSecrets.viewFor(owner).values,
-          );
-          const words = written(messages);
-          const shown = (body: string) => redact(body, {}, () => words);
+          const mediaBudget = { media: Infinity };
+          // Do not turn uploaded case material or execution records into %NAME%
+          // when this call did not substitute a secret value.
+          const shown = (body: string) => body;
           if (currentFiles !== undefined) {
             await attachFiles(
               this.home,
@@ -2441,7 +2589,24 @@ export class RemoteBot {
         }
         modelInvoked = true;
         const notes: string[] = [];
-        if (resumed) notes.push(this.interruptedNote(before));
+        if (resumed) {
+          notes.push(this.interruptedNote(before));
+          const decidedApprovals = this.db
+            .prepare(
+              "SELECT id,tool_name,status,decision FROM approval WHERE conversation=? AND request=? AND status<>'pending' ORDER BY decided_at, created_at",
+            )
+            .all(conversation, request) as Array<{
+            id: string;
+            tool_name: string;
+            status: string;
+            decision: string | null;
+          }>;
+          for (const item of decidedApprovals) {
+            notes.push(
+              `Approval ${item.id} for tool ${item.tool_name} was decided (${item.status}, decision=${item.decision ?? 'unknown'}).`,
+            );
+          }
+        }
         // A credential that came without an address it may go to is not used: the member is told, and so is the model
         const hub = viaRuntime ? checkHub(context?.hub) : {};
         if (hub.why) {
@@ -2489,7 +2654,7 @@ export class RemoteBot {
             const argsPreview = maskKey(
               JSON.stringify(payload ?? {}),
               currentConfig.key,
-            ).slice(0, 1000);
+            );
             const shown = maskKey(summary, currentConfig.key);
             this.tx(() => {
               this.db
@@ -2527,11 +2692,13 @@ export class RemoteBot {
               (resolve, reject) => {
                 const onAbort = () => {
                   this.pendingApprovals.delete(approvalId);
-                  this.db
-                    .prepare(
-                      "UPDATE approval SET status='rejected',decision='reject',decided_at=? WHERE id=? AND status='pending'",
-                    )
-                    .run(new Date().toISOString(), approvalId);
+                  if (!this.stopping || running.disabled) {
+                    this.db
+                      .prepare(
+                        "UPDATE approval SET status='rejected',decision='reject',decided_at=?,blocking=0 WHERE id=? AND status='pending'",
+                      )
+                      .run(new Date().toISOString(), approvalId);
+                  }
                   reject(signal.reason ?? new Error('aborted'));
                 };
                 if (signal.aborted) {
@@ -2652,6 +2819,7 @@ export class RemoteBot {
               streamToken,
               false,
               stepControl,
+              conversation,
             );
         return replyPromise.then((reply) => ({
           reply,
@@ -2728,6 +2896,11 @@ export class RemoteBot {
           undefined,
           notice.code,
         );
+        if (
+          notice.code === 'reply_stopped' &&
+          this.approvedToResume.get(conversation)?.request === request
+        )
+          this.approvedToResume.delete(conversation);
         // What the request had done is kept only for one that goes on again
         if (!ADMIN_RECOVERABLE_NOTICES.has(notice.code))
           this.db
@@ -2854,12 +3027,7 @@ export class RemoteBot {
           firstMs: this.progressFirstMs,
           everyMs: this.progressEveryMs,
           // Only what the request waits for: a question it goes on without is not why it is quiet
-          waitingForHim:
-            this.db
-              .prepare(
-                "SELECT 1 FROM approval WHERE conversation=? AND status='pending' AND blocking=1",
-              )
-              .get(conversation) !== undefined,
+          waitingForHim: this.hasPendingBlockingApproval(conversation),
           untaken:
             last !== undefined &&
             this.db
@@ -2935,12 +3103,20 @@ export class RemoteBot {
       )
       .get(conversation, lastUser.cursor);
     if (hasAssistant) return undefined;
+    const retryPrefix = `${lastUser.request}:retry:`;
     const latestNotice = this.db
       .prepare(
-        "SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? AND (code IS NULL OR code<>'reply_progress') ORDER BY cursor DESC LIMIT 1",
+        `SELECT code FROM event WHERE conversation=? AND role='notice' AND cursor>? AND (code IS NULL OR code<>'reply_progress') AND ${REQUEST_OR_RETRY_SQL} ORDER BY cursor DESC LIMIT 1`,
       )
-      .get(conversation, lastUser.cursor) as
-      { code: string | null } | undefined;
+      .get(
+        conversation,
+        lastUser.cursor,
+        lastUser.request,
+        retryPrefix,
+        retryPrefix,
+        retryPrefix,
+        retryPrefix,
+      ) as { code: string | null } | undefined;
     return latestNotice?.code &&
       ADMIN_RECOVERABLE_NOTICES.has(latestNotice.code)
       ? lastUser
@@ -2978,13 +3154,49 @@ export class RemoteBot {
   private resumeRecoverableRequests(only?: string): void {
     if (this.stopping || !this.#activeConfig?.key) return;
     const waiting = new Set<string>();
+    for (const item of [...this.approvedToResume.values()]) {
+      if (only !== undefined && item.owner !== only) continue;
+      if (
+        !this.isRequestOpenForApprovalResume(item.conversation, item.request)
+      ) {
+        this.approvedToResume.delete(item.conversation);
+        continue;
+      }
+      if (
+        this.active.has(item.conversation) ||
+        this.resumeWaiting.some(
+          (entry) => entry.conversation === item.conversation,
+        ) ||
+        this.hasPendingBlockingApproval(item.conversation)
+      )
+        continue;
+      if (this.options.workspaceRuntime && !this.contexts.has(item.owner)) {
+        waiting.add(item.owner);
+        continue;
+      }
+      this.approvedToResume.delete(item.conversation);
+      if (this.active.size >= this.maxConcurrentRuns)
+        this.resumeWaiting.push({
+          conversation: item.conversation,
+          owner: item.owner,
+          request: item.request,
+        });
+      else
+        this.startResumed({
+          conversation: item.conversation,
+          owner: item.owner,
+          request: item.request,
+        });
+    }
     for (const row of this.unfinished()) {
       if (only !== undefined && row.owner !== only) continue;
       if (
+        this.approvedToResume.has(row.conversation) ||
         this.active.has(row.conversation) ||
         this.resumeWaiting.some(
           (item) => item.conversation === row.conversation,
-        )
+        ) ||
+        this.hasPendingBlockingApproval(row.conversation)
       )
         continue;
       if (this.options.workspaceRuntime && !this.contexts.has(row.owner)) {
@@ -3160,7 +3372,11 @@ export class RemoteBot {
         'credential_blocked',
       );
     }
-    if (job || this.active.size >= this.maxConcurrentRuns) {
+    if (
+      job ||
+      this.hasPendingBlockingApproval(conversation) ||
+      this.active.size >= this.maxConcurrentRuns
+    ) {
       if (
         (this.db
           .prepare('SELECT count(*) AS n FROM queued WHERE conversation=?')
@@ -3513,6 +3729,8 @@ export class RemoteBot {
   async close() {
     this.stopping = true;
     this.admissions.clear();
+    this.restoredApprovals.clear();
+    this.approvedToResume.clear();
     this.resumeWaiting = [];
     this.contexts.clear();
     this.memberSecrets.clear();

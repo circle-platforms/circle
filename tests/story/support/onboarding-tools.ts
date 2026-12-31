@@ -144,14 +144,14 @@ export function environmentReads(
     expect: string,
   ): ReadArg => ({ item, terminal_session: jumpSession, command, expect });
   return [
-    onJumpHost('framework_mirror', 'ls /opt/runner', 'runner.py'),
+    onJumpHost('source_mirror', 'ls /opt/runner', 'runner.py'),
     onJumpHost(
-      'framework_projection',
+      'source_projection',
       'cat /opt/runner/rules.id',
       'rules-sha-1234',
     ),
-    onJumpHost('excel_template', 'ls /opt/templates', 'run-template.xlsx'),
-    onJumpHost('excel_contract', 'cat /opt/runner/contract.json', 'sha-1234'),
+    onJumpHost('output_template', 'ls /opt/templates', 'run-template.xlsx'),
+    onJumpHost('output_contract', 'cat /opt/runner/contract.json', 'sha-1234'),
     onJumpHost('result_channel', 'cat /run/gateway/status', 'ok'),
     ...devices.map(([device, session]): ReadArg => ({
       item: 'residual_config',
@@ -229,11 +229,11 @@ export function readPrecheckFine(text: string): FineItem[] {
   return findings.flatMap((finding): FineItem[] => {
     if (!finding || typeof finding !== 'object') return [];
     const one = finding as Record<string, unknown>;
-    if (one.severity !== '正常') return [];
+    if (one.severity !== 'ok') return [];
     return [
       {
         device: typeof one.device === 'string' ? one.device : undefined,
-        title: typeof one.title_zh === 'string' ? one.title_zh : '',
+        title: typeof one.name === 'string' ? one.name : '',
         evidence: typeof one.evidence === 'string' ? one.evidence : '',
       },
     ];

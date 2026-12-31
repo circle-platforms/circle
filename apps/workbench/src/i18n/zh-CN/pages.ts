@@ -51,11 +51,11 @@ export const pages: Record<string, string> = {
   'Hooks are off: disableAllHooks is set.':
     '钩子已关闭：设置了 disableAllHooks。',
   'Hooks are written under hooks in settings.json, in a pack, or in a skill. A skill hook runs after that skill is loaded in this session.':
-    '钩子写在 settings.json 的 hooks 下、包里或技能里。技能自带的钩子在本次会话加载该技能之后才运行。',
+    '钩子写在 settings.json 的 hooks 下、包里或 skill 里。skill 自带的钩子在本次会话加载该 skill 之后才运行。',
   'project, local': '项目（本地）',
   pack: '包',
   'blocks on failure': '出错时拦下',
-  'waits for the skill': '等待加载技能中',
+  'waits for the skill': '等待加载 skill 中',
   'search settings': '搜索设置',
   'settings sections': '设置分组',
   'no matching settings': '没有匹配的设置',
@@ -83,7 +83,7 @@ export const pages: Record<string, string> = {
   // page titles
   sessions: '会话',
   models: '模型',
-  skills: '技能',
+  skills: 'skill',
   commands: '命令',
   'mcp servers': 'MCP 服务器',
   extensions: '扩展',
@@ -140,7 +140,7 @@ export const pages: Record<string, string> = {
   // skills
   'Instructions loaded into a conversation when needed.':
     '需要时载入对话的指令。',
-  'search skills': '搜索技能',
+  'search skills': '搜索 skill',
   'add to session': '添加到会话',
   // commands
   'Reusable prompts from your project, user folders and extensions.':
@@ -159,10 +159,8 @@ export const pages: Record<string, string> = {
   reconnect: '重新连接',
   'reconnecting {name}': '正在重新连接 {name}',
   'reloading MCP servers': '正在重新加载 MCP 服务器',
-  'reloading skills': '正在重新加载技能',
+  'reloading skills': '正在重新加载 skill',
   'reload requested; nothing was loaded': '已请求重新加载；未加载任何内容',
-  'Found Hub packs from earlier installs in ~/.agents/skills ({packs}). Desktop now installs packs under the app data folder, so reinstall or move them into Desktop if needed.':
-    '在 ~/.agents/skills 中发现早期安装的 Hub 扩展包（{packs}）。桌面端现将扩展包安装于应用数据文件夹，如需使用请在桌面端重新安装或迁移。',
   reload: '重新加载',
   'add server': '添加服务器',
   configure: '配置',
@@ -285,7 +283,7 @@ export const pages: Record<string, string> = {
   'open the session tree': '打开会话树',
   'fork the session': '分叉会话',
   nothing: '不做任何事',
-  'no skills yet': '还没有技能',
+  'no skills yet': '还没有 skill',
   'Add a folder with a SKILL.md file to .circle/skills in your project. Circle reads it when a session starts.':
     '在项目的 .circle/skills 里放一个含 SKILL.md 的文件夹。Circle 在会话开始时读取它。',
   'no commands yet': '还没有命令',
@@ -375,11 +373,11 @@ export const pages: Record<string, string> = {
   '{name} is already a secret': '已有名为 {name} 的密钥',
   "A shell variable on this system is $NAME. In a tool's arguments write %NAME%, and Circle puts the value in when the tool runs. The model also reads the values.":
     '本机 shell 变量写成 $NAME。工具参数里写 %NAME%，执行时 Circle 会换成变量值。模型也能看到这些值。',
-  'add skill': '添加技能',
-  'skill name': '技能名称',
-  'skill description': '技能说明',
-  'skill instructions': '技能正文',
-  'skill added': '已添加技能',
+  'add skill': '添加 skill',
+  'skill name': 'skill 名称',
+  'skill description': 'skill 说明',
+  'skill instructions': 'skill 正文',
+  'skill added': '已添加 skill',
   'use a name like review-diff': '用 review-diff 这样的名字',
   viewing: '正在查看',
   'show or hide the sidebar': '显示或隐藏侧边栏',
@@ -399,7 +397,7 @@ export const pages: Record<string, string> = {
   suspend: '暂停进程',
   // settings: workspace trust, protected files, network trust, keyboard
   'Circle reads a folder and runs in it only after you trust it. Trusting a folder lets Circle load the instructions, skills, commands and extensions that live in it.':
-    '文件夹经明确信任后，Circle 才会读取并在其中运行。信任后会加载该文件夹中的指令、技能、命令和扩展。',
+    '文件夹经明确信任后，Circle 才会读取并在其中运行。信任后会加载该文件夹中的指令、skill、命令和扩展。',
   'remove…': '删除…',
   'Circle is working in this folder now': 'Circle 正在这个文件夹里工作',
   'remove {name}?': '删除 {name}？',

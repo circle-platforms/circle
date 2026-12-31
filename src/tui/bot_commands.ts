@@ -37,7 +37,7 @@ function formatHistoryLines(
   if (history.queued.length) {
     lines.push(`  queued: ${history.queued.length}`);
   }
-  const recent = history.events.slice(-12);
+  const recent = history.events;
   if (!recent.length) {
     lines.push(
       '  no messages yet · /bot send <message> · /bot new · /bot stop',

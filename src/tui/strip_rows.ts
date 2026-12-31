@@ -12,8 +12,15 @@ import {
   plainJobOutput,
   shownEnd,
   type Job,
+  type JobRegistry,
 } from '../jobs.js';
-import { MAX_SECRET } from '../secrets.js';
+import {
+  SECRET_BOUNDARY_LOOKAHEAD,
+  identityShown,
+  secretByteLookaheadOf,
+  secretLookahead,
+  withSecretLookahead,
+} from '../secrets.js';
 import { formatElapsed, formatTokens } from './status_rows.js';
 import type { SubagentView } from './subagents.js';
 import type { TerminalBandView, TerminalView } from '../terminal/sessions.js';
@@ -205,7 +212,7 @@ const ROW_BYTES = 2_048;
 // the one that gives way first when the row runs out of room.
 export function jobActivity(
   job: Job,
-  shown: (text: string, sessionId: string) => string = (text) => text,
+  shown: JobRegistry['redact'] = identityShown,
 ): string {
   const waiting = job.pending
     ? ` · ${job.pending} message${job.pending === 1 ? '' : 's'} waiting`
@@ -215,11 +222,32 @@ export function jobActivity(
   if (job.kind === 'agent' || job.kind === 'watch' || job.kind === 'call')
     return `${job.detail || '—'}${job.kind === 'agent' ? waiting : ''}`;
   try {
+    const byteLookahead = secretByteLookaheadOf(shown);
+    const extra =
+      byteLookahead === undefined
+        ? Infinity
+        : Math.max(SECRET_BOUNDARY_LOOKAHEAD, byteLookahead);
     const line = plainJobOutput(
-      outputTail(job.outputPath, ROW_BYTES + MAX_SECRET, 1),
+      outputTail(job.outputPath, ROW_BYTES + extra, 1),
     ).trim();
     return (
-      shownEnd(line, ROW_BYTES, (text) => shown(text, job.sessionId)) || '—'
+      shownEnd(
+        line,
+        ROW_BYTES,
+        withSecretLookahead(
+          (text: string) =>
+            shown(
+              text,
+              job.sessionId,
+              undefined,
+              undefined,
+              undefined,
+              job.origin?.secretNames,
+            ),
+          () => secretLookahead(shown),
+          () => secretByteLookaheadOf(shown),
+        ),
+      ) || '—'
     );
   } catch {
     return '—';
@@ -269,7 +297,7 @@ export function jobRows(
     // The job whose row the mouse is on.
     hover?: string;
     // What a job printed, as it is shown.
-    jobText?: (text: string, sessionId: string) => string;
+    jobText?: JobRegistry['redact'];
   },
 ): string[] {
   if (!jobs.length) return [];

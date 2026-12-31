@@ -66,7 +66,7 @@ export const model: Record<string, string> = {
     '请选择 manual、accept-edits、plan 或 auto',
   'unknown thinking depth': '未知的思考深度',
   'this model has no selectable thinking depth': '这个模型没有可选的思考深度',
-  'skill added to the next message': '技能已添加到下一条消息',
+  'skill added to the next message': 'skill 已添加到下一条消息',
   'last turn hidden; saved history and files remain':
     '已隐藏上一轮；已保存的会话记录和文件仍然保留',
   'transcript restored': '对话记录已恢复',
@@ -160,7 +160,7 @@ export const model: Record<string, string> = {
   'Wait until one of the given jobs ends (up to 600 seconds), and return how it ended. Only subagents have it: they cannot be woken by a notice.':
     '等待指定任务中的任意一个结束（最长 600 秒），并返回它是如何结束的。只有子代理有这个工具：它们无法被通知唤醒。',
   'Load the full instructions of a skill by name.':
-    '按名称加载技能的完整说明。',
+    '按名称加载 skill 的完整说明。',
   'Run a subagent (general-purpose, explore, or one an extension adds) and return its answer':
     '运行子代理（general-purpose、explore，或扩展添加的子代理）并返回它的回答',
   'Run a subagent (`general-purpose`, `explore`, or one an extension adds) and return its answer. Arguments: `description`, `subagent_type`, `background`. With `background: true` the subagent runs as a background job and its report comes as a notice. See How Circle works.':
@@ -208,7 +208,7 @@ export const model: Record<string, string> = {
   'Toggle read-only (plan) mode: /plan [on|off]':
     '切换只读（计划）模式：/plan [on|off]',
   'List or load a skill: /skill [name] [args] or /skill:name [args]':
-    '列出或载入技能：/skill [名称] [参数] 或 /skill:名称 [参数]',
+    '列出或载入 skill：/skill [名称] [参数] 或 /skill:名称 [参数]',
   'Go back to an earlier point of the session: /tree [words]':
     '回到会话中更早的位置：/tree [关键词]',
   'New session from before one of your messages: /fork [words]':
@@ -275,7 +275,7 @@ export const model: Record<string, string> = {
   'List the terminals and saved device profiles':
     '列出终端会话与已保存的设备档案',
   "List this conversation's device terminals with their state, and the person's saved profiles.":
-    '列出本对话的设备终端及其状态，以及使用者保存的设备档案。',
+    '列出本对话的设备终端及其状态，以及用户保存的设备档案。',
   'Open an SSH or Telnet console': '打开 SSH 或 Telnet 控制台',
   'Open a device console by a saved profile or a bare host. SSH sign-in comes only from a profile, whose password is a saved secret; an unknown device host key stops the login and asks you.':
     '按已保存的档案或主机地址打开设备控制台。SSH 登录只能来自档案，密码取自已保存的密钥；遇到未知设备主机密钥时中止登录并请求确认。',
@@ -297,16 +297,16 @@ export const model: Record<string, string> = {
   'Close a device console': '关闭设备控制台',
   "Close one of the conversation's device consoles; its last screen stays readable.":
     '关闭本对话的一个设备控制台；它最后的画面仍可读。',
-  'Hand a device console to the user': '把设备控制台交给使用者',
+  'Hand a device console to the user': '把设备控制台交给用户',
   'Give the person a console to type on; the model waits until they give it back and then sees the screen as they left it, never what they typed.':
     '交出控制台供人工输入；模型等待交还后读取最终画面，不读取人工输入过程。',
   'Run environment precheck across jump host and devices':
     '对跳板机与设备执行只读环境预检查',
   'Strictly read-only pre-compile and pre-dispatch check reporting all issues and residual items at once without revealing secrets.':
-    '严格只读的编译前与派发前环境检查，一次列出全部问题与残留项，且不暴露任何密钥值。',
+    '严格只读的编译前与测试执行前环境检查，一次列出全部问题与残留项，且不暴露任何密钥值。',
   'Clear disclosed device residual configurations': '清理已披露的设备残留配置',
   'Clears residual device items only after full disclosure and explicit user confirmation in every mode.':
-    '仅在完整披露残留清单并在任意模式下获得使用者明确确认后执行清理。',
+    '仅在完整披露残留清单并在任意模式下获得用户明确确认后执行清理。',
   'Scan jump host for foreign processes and sessions':
     '只读扫描跳板机上的外来进程与会话',
   'Strictly read-only pre-onboarding scan for active foreign processes, user sessions, locks, or gateways.':

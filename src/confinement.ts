@@ -492,7 +492,7 @@ const firstLine = (text: unknown, error?: Error): string => {
       .split('\n')
       .find((line) => line.trim())
       ?.trim() ?? error?.message;
-  return said ? ' (' + said.slice(0, 200) + ')' : '';
+  return said ? ' (' + said + ')' : '';
 };
 
 /**
@@ -584,11 +584,6 @@ let known: ConfinementStatus | undefined;
 /** Whether this system confines, found out once for the process and kept. */
 export function confinementStatus(): ConfinementStatus {
   return (known ??= probe());
-}
-
-/** Forgets what confinementStatus found: for a test that changes what the system offers. */
-export function forgetConfinementStatus(): void {
-  known = undefined;
 }
 
 // ---- the confinement of one member -----------------------------------------------------------------------------------

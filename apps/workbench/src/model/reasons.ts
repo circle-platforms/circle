@@ -57,9 +57,27 @@ const REASONS: Record<string, () => string> = {
       t(
         'its MCP server says it only reads; the call sends it a local file or a secret',
       ),
+  'its MCP server asks that a person approve every call': () =>
+    t('its MCP server asks that a person approve every call'),
+  'opens a terminal session on a device': () =>
+    t('opens a terminal session on a device'),
+  'types to the device': () => t('types to the device'),
+  'trusts an unknown device host key': () =>
+    t('trusts an unknown device host key'),
 };
-export const requestReason = (reason?: string) =>
-  reason ? (REASONS[reason]?.() ?? reason) : '';
+export const requestReason = (reason?: string) => {
+  if (!reason) return '';
+  if (REASONS[reason]) return REASONS[reason]!();
+  if (reason.startsWith('starts a workflow:'))
+    return t('starts a workflow: {detail}', {
+      detail: reason.slice('starts a workflow:'.length).trim(),
+    });
+  if (reason.startsWith('deletes a critical path:'))
+    return t('deletes a critical path: {detail}', {
+      detail: reason.slice('deletes a critical path:'.length).trim(),
+    });
+  return reason;
+};
 
 /** The input of a terminal call for one of your own terminal tabs, when it is one. */
 function tabInput(item: {

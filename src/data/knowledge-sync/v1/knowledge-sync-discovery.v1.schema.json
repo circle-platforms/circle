@@ -8,7 +8,6 @@
     },
     "issuer": {
       "type": "string",
-      "maxLength": 2000,
       "format": "uri"
     },
     "sync": {
@@ -16,7 +15,6 @@
       "properties": {
         "versions": {
           "minItems": 1,
-          "maxItems": 16,
           "type": "array",
           "items": {
             "type": "object",
@@ -27,15 +25,27 @@
               },
               "base_url": {
                 "type": "string",
-                "maxLength": 2000,
                 "format": "uri"
               },
               "capabilities": {
-                "maxItems": 64,
                 "type": "array",
                 "items": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9-]{0,63}$"
+                  "pattern": "^[a-z][a-z0-9-]*$"
+                }
+              },
+              "object_kinds": {
+                "description": "Sync objects accepted by this version. An empty array means none.",
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "bytes",
+                    "pack_manifest",
+                    "inventory_page",
+                    "snapshot",
+                    "deletion"
+                  ]
                 }
               }
             },
@@ -58,12 +68,10 @@
       "properties": {
         "resource": {
           "type": "string",
-          "maxLength": 2000,
           "format": "uri"
         },
         "resource_metadata": {
           "type": "string",
-          "maxLength": 2000,
           "format": "uri"
         },
         "bearer_methods_supported": {
@@ -88,7 +96,6 @@
       "properties": {
         "base_url": {
           "type": "string",
-          "maxLength": 2000,
           "format": "uri"
         }
       },
@@ -107,52 +114,46 @@
       "properties": {
         "endpoint": {
           "type": "string",
-          "maxLength": 2000,
           "format": "uri"
         },
         "capabilities": {
           "type": "object",
-          "propertyNames": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9-]{0,63}$"
-          },
-          "additionalProperties": {
-            "type": "object",
-            "properties": {
-              "tool": {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
-              },
-              "argument": {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
-              },
-              "fixed": {
-                "type": "object",
-                "propertyNames": {
-                  "type": "string"
-                },
-                "additionalProperties": {
-                  "type": [
-                    "string",
-                    "boolean"
-                  ]
-                }
-              }
-            },
-            "required": [
-              "tool",
-              "argument"
-            ],
-            "additionalProperties": false
-          }
+          "properties": {},
+          "additionalProperties": false
         }
       },
       "required": [
-        "endpoint",
-        "capabilities"
+        "endpoint"
       ],
       "additionalProperties": false
+    },
+    "components": {
+      "description": "components the Hub hosts in its own process, each reached at its endpoint with the caller's own Hub access token; absent when the Hub hosts none (D06 R[8])",
+      "minItems": 1,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]*$"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "endpoint": {
+            "type": "string",
+            "format": "uri"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "endpoint"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [
