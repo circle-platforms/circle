@@ -51,7 +51,6 @@ export class NativeExternalFilePicker {
     if (
       typeof sessionId !== 'string' ||
       !sessionId ||
-      sessionId.length > 200 ||
       (access !== 'read' && access !== 'readwrite')
     )
       throw Error('invalid external file permission request');

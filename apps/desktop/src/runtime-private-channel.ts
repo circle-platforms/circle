@@ -20,11 +20,10 @@ export interface CredentialReply {
   value?: string;
   error?: string;
 }
-const MAX_SECRET_BYTES = 1024 * 1024;
 /** The one failure that crosses the channel by name: the form asks for the value again. */
 export const CREDENTIAL_REENTRY = 'credential re-entry required';
 const identity = (value: unknown): value is string =>
-  typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+  typeof value === 'string' && /^[a-zA-Z0-9_-]+$/.test(value);
 export function validateCredentialRequest(value: unknown): CredentialRequest {
   const request = value as CredentialRequest;
   if (
@@ -33,10 +32,9 @@ export function validateCredentialRequest(value: unknown): CredentialRequest {
     !identity(request.id) ||
     !['get', 'put', 'delete'].includes(request.operation) ||
     typeof request.key !== 'string' ||
-    !/^[a-zA-Z0-9._:/-]{1,200}$/.test(request.key) ||
+    !/^[a-zA-Z0-9._:/-]+$/.test(request.key) ||
     (request.operation === 'put'
-      ? typeof request.value !== 'string' ||
-        Buffer.byteLength(request.value) > MAX_SECRET_BYTES
+      ? typeof request.value !== 'string'
       : request.value !== undefined)
   )
     throw Error('invalid native credential request');
@@ -79,9 +77,7 @@ export class RuntimeCredentialClient implements RuntimeCredentialStore {
     clearTimeout(pending.timer);
     if (
       typeof reply.ok !== 'boolean' ||
-      (reply.value !== undefined &&
-        (typeof reply.value !== 'string' ||
-          Buffer.byteLength(reply.value) > MAX_SECRET_BYTES))
+      (reply.value !== undefined && typeof reply.value !== 'string')
     )
       pending.reject(Error('invalid native credential reply'));
     else if (!reply.ok)
@@ -110,8 +106,6 @@ export class RuntimeCredentialClient implements RuntimeCredentialStore {
   ): Promise<string | undefined> {
     if (this.disposed)
       return Promise.reject(Error('native credential channel closed'));
-    if (this.pending.size >= 64)
-      return Promise.reject(Error('native credential channel is busy'));
     const request: CredentialRequest = {
       type: 'credential-request',
       id: randomUUID(),
@@ -157,11 +151,7 @@ export async function executeCredentialRequest(
     if (!store) throw Error('credential store unavailable');
     if (request.operation === 'get') {
       const value = await store.get(request.key);
-      if (
-        value !== undefined &&
-        (typeof value !== 'string' ||
-          Buffer.byteLength(value) > MAX_SECRET_BYTES)
-      )
+      if (value !== undefined && typeof value !== 'string')
         throw Error('invalid stored credential');
       return {
         type: 'credential-reply',

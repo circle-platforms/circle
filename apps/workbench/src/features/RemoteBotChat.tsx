@@ -10,9 +10,16 @@ import type { CertificateChallenge } from '../model/types';
 import { Link } from 'react-router-dom';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useRuntime } from '../app/context';
+import { pickNoticeLine } from '../model/indexed-line';
 import { useStableCallback } from '../app/stable-callback';
 import { MessageView } from '../components/MessageView';
-import { Button, FileChip, EMPTY_STATE, FIELD } from '../components/common';
+import {
+  Button,
+  FileChip,
+  EMPTY_STATE,
+  FIELD,
+  TechDetails,
+} from '../components/common';
 import {
   PAGE_HEAD_PARTS,
   pageHeadClass,
@@ -39,6 +46,7 @@ import {
   mergeDeliveryStates,
   nextBotRetryDelay,
   translateBotTransferError,
+  uploadNotice,
   type BotApprovalDecision,
   type BotApprovalMode,
   type BotConversationSummary,
@@ -98,13 +106,7 @@ function DisconnectedPanel({
     >
       <h2 className={EMPTY_PARTS.title}>{t('remote bot disconnected')}</h2>
       {signIn ? (
-        <HubSignInGuidance
-          signIn={signIn}
-          statusRole="status"
-          hint={t(
-            'Check “Allow this client to use my bot” on the Hub confirmation page.',
-          )}
-        />
+        <HubSignInGuidance signIn={signIn} statusRole="status" />
       ) : certificate && onTrustCertificate ? (
         <CertificateTrustPrompt
           certificate={certificate}
@@ -227,11 +229,13 @@ function Chat({
     [],
   );
   const [searchQuery, setSearchQuery] = useState('');
-  const [searchMindmap, setSearchMindmap] = useState('');
+  const [searchFile, setSearchFile] = useState('');
   const [files, setFiles] = useState<ChatFile[]>([]);
   const [question, setQuestion] = useState<string | null>(null);
   const [text, setText] = useState('');
-  const [error, setError] = useState('');
+  const [{ error, code }, report] = useState({ error: '', code: '' });
+  const setError = (error: string, code = '') => report({ error, code });
+  const line = pickNoticeLine(useRuntime().snapshot.runtime, code);
   const [offline, setOffline] = useState(false);
   const [failure, setFailure] = useState<RemoteBotFailure>();
   const [sending, setSending] = useState(false);
@@ -383,21 +387,18 @@ function Chat({
     }
   }
 
-  async function loadConversationList(
-    query = searchQuery,
-    mindmap = searchMindmap,
-  ) {
+  async function loadConversationList(query = searchQuery, file = searchFile) {
     if (!bot) return;
     setError('');
     try {
-      const hasFilter = Boolean(query.trim() || mindmap.trim());
+      const hasFilter = Boolean(query.trim() || file.trim());
       const res = (await invoke(
         hasFilter
           ? {
               action: 'search',
               binding: bot.binding,
               ...(query.trim() ? { query: query.trim() } : {}),
-              ...(mindmap.trim() ? { mindmap: mindmap.trim() } : {}),
+              ...(file.trim() ? { file: file.trim() } : {}),
             }
           : { action: 'list', binding: bot.binding },
       )) as { conversations?: BotConversationSummary[] };
@@ -617,23 +618,23 @@ function Chat({
             <input
               className={FIELD}
               type="text"
-              placeholder={t('search by keyword or mind map')}
+              placeholder={t('search by keyword or file name')}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
             <input
               className={FIELD}
               type="text"
-              placeholder={t('mind map name')}
-              value={searchMindmap}
-              onChange={(e) => setSearchMindmap(e.target.value)}
+              placeholder={t('file name')}
+              value={searchFile}
+              onChange={(e) => setSearchFile(e.target.value)}
             />
             <Button type="submit">{t('search')}</Button>
             <Button
               type="button"
               onClick={() => {
                 setSearchQuery('');
-                setSearchMindmap('');
+                setSearchFile('');
                 void loadConversationList('', '');
               }}
             >
@@ -655,10 +656,10 @@ function Chat({
                     {item.id === bot?.current && (
                       <span className={BASE.meta}> · {t('current')}</span>
                     )}
-                    {item.mindmapNames && item.mindmapNames.length > 0 && (
+                    {item.fileNames && item.fileNames.length > 0 && (
                       <span className={BASE.meta}>
                         {' '}
-                        · {item.mindmapNames.join(', ')}
+                        · {item.fileNames.join(', ')}
                       </span>
                     )}
                   </button>
@@ -913,7 +914,10 @@ function Chat({
                     setFiles(selected);
                   }
                 } catch (e) {
-                  setError(errorMessage(e, t('remote bot disconnected')));
+                  setError(
+                    errorMessage(e, t('remote bot disconnected')),
+                    uploadNotice(e),
+                  );
                 }
               }}
             >
@@ -940,11 +944,16 @@ function Chat({
             </Button>
           </div>
         </div>
-        {error && (
-          <p className={FIELD_PARTS.error} role="status">
-            {error}
-          </p>
-        )}
+        {error &&
+          (line ? (
+            <div role="status">
+              <TechDetails summary={line}>{error}</TechDetails>
+            </div>
+          ) : (
+            <p className={FIELD_PARTS.error} role="status">
+              {error}
+            </p>
+          ))}
       </div>
     </section>
   );

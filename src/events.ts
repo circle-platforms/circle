@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 export type EventKind =
   | 'compaction'
   | 'job_started'
@@ -74,12 +73,4 @@ export class EventBus {
     }
     return event;
   }
-}
-const current = new AsyncLocalStorage<EventBus>();
-const defaultBus = new EventBus();
-export function getDefaultBus(): EventBus {
-  return current.getStore() ?? defaultBus;
-}
-export function withEventBus<T>(bus: EventBus, action: () => T): T {
-  return current.run(bus, action);
 }

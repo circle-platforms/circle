@@ -38,6 +38,44 @@ import {
 } from './session_title.js';
 import { readGoal, type SessionGoal } from './session_goal.js';
 import type { AgentOrigin } from './workflows.js';
+export interface SubagentMeta {
+  type: string;
+  model: string;
+  effort?: string;
+  system: string;
+  contextSuffix?: string;
+  toolNames: string[];
+  permissionMode?: string;
+  maxTurns?: number;
+  memoryScope?: 'user' | 'project' | 'local';
+  hadHooks?: boolean;
+  builtinReadOnly?: boolean;
+  custom?: boolean;
+  /** Conversation-scoped key for continuing a workflow agent across calls/runs. */
+  continueKey?: string;
+}
+/** Validated subagent role metadata from `sessions.agent_meta`, or undefined when absent or malformed. */
+export function readAgentMeta(text: unknown): SubagentMeta | undefined {
+  if (typeof text !== 'string') return undefined;
+  try {
+    const raw = JSON.parse(text) as Partial<SubagentMeta>;
+    if (
+      typeof raw?.type !== 'string' ||
+      !raw.type ||
+      typeof raw.model !== 'string' ||
+      !raw.model ||
+      typeof raw.system !== 'string' ||
+      !Array.isArray(raw.toolNames) ||
+      !raw.toolNames.every((name) => typeof name === 'string') ||
+      (raw.continueKey !== undefined &&
+        (typeof raw.continueKey !== 'string' || !raw.continueKey))
+    )
+      return undefined;
+    return raw as SubagentMeta;
+  } catch {
+    return undefined;
+  }
+}
 export interface Session {
   id: string;
   workspace: string;
@@ -59,6 +97,8 @@ export interface Session {
   agent_summary?: string | null;
   /** What a workflow's run knows a child as, as JSON: `readAgentOrigin` reads it. */
   agent_origin?: string | null;
+  /** Persisted role and prompt metadata for resuming a child subagent: `readAgentMeta` reads it. */
+  agent_meta?: string | null;
 }
 export interface Checkpoint {
   id: string;
@@ -116,11 +156,11 @@ export interface ContextState {
   /** Messages whose images and PDFs requests leave out, to make room for newer ones. */
   droppedMedia?: string[];
 }
-/** The context state of a session at one head, and what decided it: a context version, context_projections or neither. */
+/** The context state of a session at one head, and whether a context version decided it. */
 interface KeptContext {
   head: string | null | undefined;
   state: ContextState;
-  from: 'version' | 'legacy' | 'nothing';
+  from: 'version' | 'nothing';
 }
 /** What a request cost that no message of the conversation holds: a question beside its turns. */
 export interface SessionCall {
@@ -129,7 +169,7 @@ export interface SessionCall {
   /** False when the endpoint did not say what it read from its cache. */
   cacheReported?: boolean;
   cost?: import('./pricing.js').PriceReceipt;
-  /** An answer that could not be used: why, and what it said, cut to 2,000 characters. */
+  /** An answer that could not be used: why, and what it said. */
   unusable?: { why: string; said: string; at: number };
 }
 export const emptyContextState = (): ContextState => ({
@@ -173,17 +213,49 @@ export function databaseOpenError(error: unknown): Error {
   return friendly;
 }
 
-/**
- * How many sessions keep their context state: all the subagents of a conversation are asked for
- * in one pass, in the same order each time, and one workflow run can start a thousand of them.
- */
-const CONTEXTS_KEPT = 2048;
-/** How many turns of file changes one session keeps for /rewind, as /undo keeps 40 turns. */
-const REWIND_TURNS = 40;
 export const INTERRUPTED_TOOL_RESULT =
   'Interrupted before a tool result was saved. The tool is not replayed.';
 export const INTERRUPTED_TURN_MESSAGE =
   'The previous turn was interrupted before a reply was saved. Continue from the last user message without repeating completed tool calls.';
+
+function assertSupportedSessionsSchema(db: DatabaseSync): {
+  hadSessions: boolean;
+  existingCols: Set<string>;
+} {
+  const hadSessions =
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sessions'",
+      )
+      .get() !== undefined;
+  if (!hadSessions) return { hadSessions: false, existingCols: new Set() };
+  const version = Number(
+    db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
+  );
+  const existingCols = new Set(
+    db
+      .prepare('PRAGMA table_info(sessions)')
+      .all()
+      .map((row) => String(row.name)),
+  );
+  const missingV129 = [
+    'origin_workspace',
+    'parent_id',
+    'agent_summary',
+    'agent_origin',
+    'title_locked',
+  ].filter((name) => !existingCols.has(name));
+  if (version < 5 || missingV129.length > 0) {
+    const detail =
+      missingV129.length > 0
+        ? `, missing columns: ${missingV129.join(', ')}`
+        : '';
+    throw new Error(
+      `This session database was created by an earlier version of Circle (schema version ${version}${detail}). Install Circle 1.29.0 and open it once to upgrade before using this version. On Windows, uninstall this version first before installing 1.29.0; your data folder is kept.`,
+    );
+  }
+  return { hadSessions: true, existingCols };
+}
 
 function openDatabase(
   path: string,
@@ -201,15 +273,26 @@ function openDatabase(
       // `timeout` applies before the first statement. `journal_mode` can still
       // return busy at once, so a locked open is tried again.
       db = new DatabaseSync(path, { timeout });
-      db.exec(
-        `PRAGMA busy_timeout = ${timeout}; PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
-      CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, model TEXT NOT NULL, head TEXT, created REAL NOT NULL, updated REAL NOT NULL);
+      db.exec(`PRAGMA busy_timeout = ${timeout}; PRAGMA foreign_keys = ON;`);
+      // Verify schema before switching to WAL so a rejected pre-1.29.0 DB is untouched on disk.
+      assertSupportedSessionsSchema(db);
+      db.exec('PRAGMA journal_mode = WAL;');
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        const { hadSessions, existingCols } = assertSupportedSessionsSchema(db);
+        if (hadSessions) {
+          // Added after 1.29.0 while keeping user_version = 5.
+          if (!existingCols.has('agent_meta'))
+            db.exec('ALTER TABLE sessions ADD COLUMN agent_meta TEXT');
+        }
+        db.exec(
+          `CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, model TEXT NOT NULL, head TEXT, created REAL NOT NULL, updated REAL NOT NULL, origin_workspace TEXT, parent_id TEXT, agent_summary TEXT, agent_origin TEXT, agent_meta TEXT, title_locked INTEGER NOT NULL DEFAULT 0);
+      CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);
       CREATE TABLE IF NOT EXISTS checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, parent TEXT REFERENCES checkpoints(id), message TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS checkpoints_session ON checkpoints(session_id);
       CREATE INDEX IF NOT EXISTS checkpoints_session_created ON checkpoints(session_id, created);
       -- What a deleted message was the parent of is looked up for each one, in the whole history without this
       CREATE INDEX IF NOT EXISTS checkpoints_parent ON checkpoints(parent);
-      CREATE TABLE IF NOT EXISTS context_projections (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, at_checkpoint TEXT NOT NULL, summary TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS context_versions (version INTEGER PRIMARY KEY AUTOINCREMENT, checkpoint_id TEXT NOT NULL REFERENCES checkpoints(id) ON DELETE CASCADE, state TEXT NOT NULL, created REAL NOT NULL);
       CREATE INDEX IF NOT EXISTS context_versions_checkpoint ON context_versions(checkpoint_id, version);
       CREATE TABLE IF NOT EXISTS session_goals (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, goal TEXT NOT NULL);
@@ -217,64 +300,9 @@ function openDatabase(
       CREATE INDEX IF NOT EXISTS session_calls_session ON session_calls(session_id);
       CREATE TABLE IF NOT EXISTS labels (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, message_id TEXT NOT NULL, label TEXT NOT NULL, PRIMARY KEY(session_id, message_id));
       `,
-      );
-      db.exec('BEGIN IMMEDIATE');
-      try {
-        const version = Number(
-          db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
         );
-        const columns = db.prepare('PRAGMA table_info(sessions)').all();
-        if (!columns.some((row) => row.name === 'origin_workspace'))
-          db.exec('ALTER TABLE sessions ADD COLUMN origin_workspace TEXT');
-        if (!columns.some((row) => row.name === 'parent_id'))
-          db.exec('ALTER TABLE sessions ADD COLUMN parent_id TEXT');
-        if (!columns.some((row) => row.name === 'agent_summary'))
-          db.exec('ALTER TABLE sessions ADD COLUMN agent_summary TEXT');
-        if (!columns.some((row) => row.name === 'agent_origin'))
-          db.exec('ALTER TABLE sessions ADD COLUMN agent_origin TEXT');
-        if (!columns.some((row) => row.name === 'title_locked'))
-          db.exec(
-            'ALTER TABLE sessions ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0',
-          );
-        db.exec(
-          'CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);',
-        );
-        // Upgrade native children once, without changing history or replaying work.
-        if (version < 4)
-          for (const row of db
-            .prepare(
-              'SELECT c.session_id,v.state FROM context_versions v JOIN checkpoints c ON c.id=v.checkpoint_id ORDER BY v.version',
-            )
-            .all()) {
-            const state = JSON.parse(String(row.state)) as ContextState;
-            for (const child of state.subagentSessionIds ?? [])
-              if (child !== row.session_id)
-                db.prepare(
-                  'UPDATE sessions SET parent_id=? WHERE id=? AND parent_id IS NULL',
-                ).run(String(row.session_id), child);
-          }
-        // Workspaces are now stored with the operating system's own spelling (realpath
-        // .native). Rows written by 1.7 and older may differ only in letter case or a
-        // Windows short name: rewrite them once so their sessions still list and resume.
-        // An older release that opens the store sets the version back to 4; this then
-        // runs again, and it changes nothing for rows already rewritten.
-        if (version < 5)
-          for (const row of db
-            .prepare('SELECT DISTINCT workspace FROM sessions')
-            .all()) {
-            const stored = String(row.workspace);
-            let current: string;
-            try {
-              current = normalizeWorkspace(stored);
-            } catch {
-              continue;
-            }
-            if (current !== stored)
-              db.prepare(
-                'UPDATE sessions SET workspace=? WHERE workspace=?',
-              ).run(current, stored);
-          }
-        db.exec('PRAGMA user_version = 5; COMMIT');
+        if (!hadSessions) db.exec('PRAGMA user_version = 5');
+        db.exec('COMMIT');
       } catch (error) {
         try {
           db.exec('ROLLBACK');
@@ -301,7 +329,7 @@ function openDatabase(
         `CREATE TABLE IF NOT EXISTS network_interrupts (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, head TEXT)`,
       );
       // One turn's recorded file changes, so /rewind still offers them after a restart.
-      // The rows leave with the session; only the newest turns are kept (REWIND_TURNS).
+      // The rows leave with the session.
       db.exec(
         `CREATE TABLE IF NOT EXISTS file_rewind (session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE, turn_id TEXT NOT NULL, path TEXT NOT NULL, before_image TEXT NOT NULL, after_image TEXT NOT NULL, recorded REAL NOT NULL, PRIMARY KEY(session_id, turn_id, path))`,
       );
@@ -333,6 +361,7 @@ export class CheckpointStore {
   readonly inputs: InputOutbox;
   private db: DatabaseSync;
   private readonly home?: string;
+  private readonly dbPath: string;
   private readonly ownership = new Map<string, SessionLease>();
   private readonly ownershipHandlers = new Map<
     string,
@@ -359,7 +388,7 @@ export class CheckpointStore {
   // connection's writes drop or move only the entry of the session they wrote; after another
   // connection's commit, dropChangedContexts drops the entries that commit can have changed.
   private contextCache = new Map<string, KeptContext>();
-  private readonly contextLimit: number;
+  private readonly contextLimit: number | undefined;
   private contextCacheVersion?: number;
   // The newest context version when another connection's commits were last looked at.
   private contextNewest = 0;
@@ -412,12 +441,9 @@ export class CheckpointStore {
     hooks?: { onBusy?: () => void; contextLimit?: number },
   ) {
     this.home = home;
-    this.contextLimit = hooks?.contextLimit ?? CONTEXTS_KEPT;
-    this.db = openDatabase(
-      home ? join(ensureHome(home), 'circle.sqlite') : ':memory:',
-      hooks?.onBusy,
-      home,
-    );
+    this.dbPath = home ? join(ensureHome(home), 'circle.sqlite') : ':memory:';
+    this.contextLimit = hooks?.contextLimit;
+    this.db = openDatabase(this.dbPath, hooks?.onBusy, home);
     this.compactions = new CompactionStore(this.db, (id, action) =>
       this.writing([id], () => {
         this.materialize(id);
@@ -796,6 +822,43 @@ export class CheckpointStore {
     this.writeVersion++;
     this.wrote([id]);
   }
+  /** Keeps a child subagent's role, prompt and tool metadata so it can be resumed later. */
+  saveAgentMeta(id: string, meta: SubagentMeta): void {
+    this.db
+      .prepare(
+        'UPDATE sessions SET agent_meta = ? WHERE id = ? AND parent_id IS NOT NULL',
+      )
+      .run(JSON.stringify(meta), id);
+    this.writeVersion++;
+    this.wrote([id]);
+  }
+  /** Finds the newest saved subagent session under `root` with a matching `continueKey` and `agentType`. */
+  findContinueSession(
+    root: string,
+    workspace: string,
+    continueKey: string,
+    agentType: string,
+  ): Session | undefined {
+    const rows = this.db
+      .prepare(
+        `WITH RECURSIVE tree(id) AS (
+           SELECT id FROM sessions WHERE id = ?
+           UNION
+           SELECT s.id FROM sessions s JOIN tree t ON s.parent_id = t.id
+         )
+         SELECT s.* FROM sessions s
+         JOIN tree t ON s.id = t.id
+         WHERE s.id != ? AND s.workspace = ? AND s.agent_meta IS NOT NULL
+         ORDER BY s.updated DESC, s.rowid DESC`,
+      )
+      .all(root, root, workspace) as unknown as Session[];
+    for (const row of rows) {
+      const meta = readAgentMeta(row.agent_meta);
+      if (meta?.continueKey === continueKey && meta.type === agentType)
+        return row;
+    }
+    return undefined;
+  }
   rename(id: string, title: string, locked = false): void {
     const pending = this.deferred.get(id);
     if (pending && !this.row(id)) {
@@ -1010,12 +1073,8 @@ export class CheckpointStore {
       if (extended) this.checkpointCache.set(sessionId, extended);
       else this.checkpointCache.delete(sessionId);
       // An append writes no context version, so the new head has the state of the old one.
-      // A legacy summary counts only when its message is on the branch: read it again.
       const context = this.contextCache.get(sessionId);
-      if (context?.head === session.head) {
-        if (context.from === 'legacy') this.contextCache.delete(sessionId);
-        else context.head = head;
-      }
+      if (context?.head === session.head) context.head = head;
       this.writeVersion++;
       return head;
     } catch (error) {
@@ -1236,7 +1295,7 @@ export class CheckpointStore {
     );
   }
   setLabel(sessionId: string, messageId: string, label: string): void {
-    const clean = label.trim().replace(/\s+/gu, ' ').slice(0, 40);
+    const clean = label.trim().replace(/\s+/gu, ' ');
     if (
       !this.tree(sessionId).some(
         (checkpoint) => checkpoint.message.id === messageId,
@@ -1302,13 +1361,6 @@ export class CheckpointStore {
           JSON.stringify(entry.after),
           recorded,
         );
-      this.db
-        .prepare(
-          `DELETE FROM file_rewind WHERE session_id = ? AND turn_id NOT IN (
-             SELECT turn_id FROM file_rewind WHERE session_id = ?
-             GROUP BY turn_id ORDER BY MAX(recorded) DESC, turn_id LIMIT ?)`,
-        )
-        .run(sessionId, sessionId, REWIND_TURNS);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -1461,7 +1513,7 @@ export class CheckpointStore {
         const session = node.session;
         this.db
           .prepare(
-            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id,agent_summary,agent_origin) VALUES (?,?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO sessions (id,workspace,title,model,head,created,updated,parent_id,agent_summary,agent_origin,agent_meta) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
           )
           .run(
             sessionIds.get(session.id)!,
@@ -1477,6 +1529,9 @@ export class CheckpointStore {
               : null,
             session.parent_id && typeof session.agent_origin === 'string'
               ? session.agent_origin
+              : null,
+            session.parent_id && typeof session.agent_meta === 'string'
+              ? session.agent_meta
               : null,
           );
       }
@@ -1702,12 +1757,22 @@ export class CheckpointStore {
       return true;
     });
   }
-  /** The goal saved with a session; none when its record cannot be read. */
+  /** Whether a session has any saved row in `session_goals`, even if unreadable. */
+  hasGoal(sessionId: string): boolean {
+    return (
+      this.db
+        .prepare('SELECT 1 FROM session_goals WHERE session_id=?')
+        .get(sessionId) !== undefined
+    );
+  }
+  /** The goal saved with a session, or undefined when none is saved. Throws UnreadableGoalError when a saved row cannot be read. */
   goal(sessionId: string): SessionGoal | undefined {
     const row = this.db
       .prepare('SELECT goal FROM session_goals WHERE session_id=?')
       .get(sessionId);
-    return row ? readGoal(String(row.goal)) : undefined;
+    return row
+      ? readGoal(String(row.goal), { database: this.dbPath, sessionId })
+      : undefined;
   }
   setGoal(sessionId: string, goal?: SessionGoal): void {
     this.writing([sessionId], () => {
@@ -1890,15 +1955,17 @@ export class CheckpointStore {
       state: structuredClone(state),
       from,
     });
-    if (this.contextCache.size > this.contextLimit)
+    if (
+      this.contextLimit !== undefined &&
+      this.contextCache.size > this.contextLimit
+    )
       this.contextCache.delete(this.contextCache.keys().next().value!);
     return state;
   }
   /**
    * After a commit by another connection. A checkpoint is never rewritten, so the state at a
    * head changes only with a context version added to its session. Versions are only added, and
-   * their numbers never used again. Without one the state is what context_projections says,
-   * which an earlier Circle can still write.
+   * their numbers never used again.
    */
   private dropChangedContexts(): void {
     const newest = Number(
@@ -1919,15 +1986,6 @@ export class CheckpointStore {
         this.contextCache.delete(String(id));
       this.contextNewest = newest;
     }
-    const legacy = new Set(
-      this.db
-        .prepare('SELECT session_id FROM context_projections')
-        .all()
-        .map((row) => String(row.session_id)),
-    );
-    for (const [id, { from }] of this.contextCache)
-      if (from === 'legacy' || (from === 'nothing' && legacy.has(id)))
-        this.contextCache.delete(id);
   }
   /** `known`: what holds at an earlier head. The walk ends there when it comes to it. */
   private readContextState(
@@ -1938,8 +1996,7 @@ export class CheckpointStore {
     let cursor = head;
     const seen = new Set<string>();
     while (cursor) {
-      // A legacy state depends on the messages of the branch
-      if (known && known.from !== 'legacy' && cursor === known.head)
+      if (known && cursor === known.head)
         return { state: structuredClone(known.state), from: known.from };
       if (seen.has(cursor)) throw new Error('checkpoint ancestry cycle');
       seen.add(cursor);
@@ -1958,31 +2015,7 @@ export class CheckpointStore {
         };
       cursor = checkpoint.parent;
     }
-    const legacy = this.db
-      .prepare(
-        'SELECT at_checkpoint, summary FROM context_projections WHERE session_id = ?',
-      )
-      .get(sessionId);
-    if (legacy) {
-      const checkpoint = this.checkpoint(String(legacy.at_checkpoint));
-      if (
-        checkpoint?.message &&
-        this.messages(sessionId, head).some(
-          (message) => message.id === checkpoint.message?.id,
-        )
-      )
-        return {
-          state: {
-            ...emptyContextState(),
-            summary: {
-              cutoffMessageId: checkpoint.message.id,
-              text: String(legacy.summary),
-            },
-          },
-          from: 'legacy',
-        };
-    }
-    return { state: emptyContextState(), from: legacy ? 'legacy' : 'nothing' };
+    return { state: emptyContextState(), from: 'nothing' };
   }
   setContextState(
     sessionId: string,

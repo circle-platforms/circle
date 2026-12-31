@@ -1,6 +1,7 @@
 import { BUILTIN_TOOL_INFO } from './tool-info.ts';
 import type { Message, ToolCall } from './types';
 import { locale, t, tn } from '../i18n/index.ts';
+import { pickIndexedLine } from './indexed-line.ts';
 import { isKnowledgeTool, knowledgeToolTitle } from './knowledge-tools.ts';
 
 type EditOutcome = 'waiting' | 'running' | 'rejected' | 'failed' | 'done';
@@ -315,15 +316,22 @@ export function toolSummary(rows: Message[]): {
   const tools = allTools.filter((tool) =>
     ['success', 'error', 'waiting', 'running'].includes(tool.status),
   );
-  const completed = tools.filter((tool) => tool.status === 'success');
+  const indexedLine = (tool: ToolCall) =>
+    pickIndexedLine(tool.resultLine, tool.resultLineZh);
+  const plainTools = tools.filter((tool) => !indexedLine(tool));
+  const completed = plainTools.filter((tool) => tool.status === 'success');
   const count = (names: string[]) =>
-    tools.filter((tool) => names.includes(tool.name));
+    plainTools.filter((tool) => names.includes(tool.name));
   const parts: string[] = [];
   const failures = new Set<string>();
   const add = (outcome: EditOutcome, phrase: string) => {
     parts.push(phrase);
     if (outcome === 'failed') failures.add(phrase);
   };
+  for (const tool of tools) {
+    const shown = indexedLine(tool);
+    if (shown) add(editOutcome(tool), shown);
+  }
   for (const [outcome, group] of editGroups(count(['execute'])))
     add(outcome, commandPhrase(outcome, group.length));
   for (const [outcome, group] of editGroups(count(READS))) {
@@ -452,13 +460,16 @@ export function toolSummary(rows: Message[]): {
     parts.push(t('thinking'));
   let added = 0;
   let removed = 0;
-  for (const tool of edits)
+  for (const tool of tools.filter((item) => EDITS.includes(item.name)))
     if (tool.diff && tool.status === 'success')
       for (const row of tool.diff.rows) {
         if (row.tone === 'added') added++;
         if (row.tone === 'removed') removed++;
       }
-  const only = allTools.length === 1 ? singleCallLine(allTools[0]!) : undefined;
+  const only =
+    allTools.length === 1 && !indexedLine(allTools[0]!)
+      ? singleCallLine(allTools[0]!)
+      : undefined;
   const segments = only
     ? [
         {

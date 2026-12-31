@@ -21,7 +21,6 @@ import type { WorkspaceServiceEvent } from './workspace-protocol';
 import type { RuntimeTokenDelta } from './runtime-protocol';
 import { validatePrivateExternalFileRequest } from './runtime-external-file-channel';
 import { DATA_IN_USE, isDesktopDataInUse } from './runtime-failure';
-import { redactRuntimeOutput } from './runtime-exit';
 
 type Port = {
   postMessage(value: unknown): void;
@@ -92,7 +91,6 @@ async function run() {
     },
     userHome: home,
     localSkillsRoot: join(home, '.agents', 'skills'),
-    legacySkillsRoot: join(homedir(), '.agents', 'skills'),
     // A test profile keeps its ChatGPT host ID with its data, away from ~/.circle.
     // and its ChatGPT plan may point at a local stand-in for OpenAI.
     ...(process.env.CIRCLE_WORKBENCH_TEST_PROFILE
@@ -243,7 +241,7 @@ function reportFailure(error: unknown): void {
 
 void run().catch((error) => {
   reportFailure(error);
-  process.stderr.write(redactRuntimeOutput(String(error)) + '\n');
+  process.stderr.write(String(error) + '\n');
   process.exit(1);
 });
 

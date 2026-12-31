@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto';
-import { SYNC_LIMITS, isObjectId, validateSync } from './protocol.js';
+import { validateLocalSyncObject } from './local-objects.js';
+import {
+  isObjectId,
+  isV8StringBoundaryError,
+  V8_MAX_UTF8_BYTES,
+  v8BoundaryError,
+  validateSync,
+} from './protocol.js';
 import { parseStrictJson } from './strict-json.js';
 import type { SyncObject } from './types.js';
 import { wellFormedText } from './unicode.js';
@@ -16,9 +23,8 @@ export function normalizeSyncText(value: string): string {
 export function formatJcs(
   value: unknown,
   options: { normalizeText?: boolean } = {},
-  depth = 0,
+  seen: WeakSet<object> = new WeakSet(),
 ): string {
-  if (depth > 64) throw new TypeError('sync nesting limit');
   if (value === null) return 'null';
   if (typeof value === 'string')
     return JSON.stringify(
@@ -29,62 +35,93 @@ export function formatJcs(
     if (!Number.isFinite(value)) throw new TypeError('non-finite number');
     return JSON.stringify(value);
   }
-  if (Array.isArray(value))
-    return (
-      '[' + value.map((v) => formatJcs(v, options, depth + 1)).join(',') + ']'
-    );
+  if (Array.isArray(value)) {
+    if (seen.has(value)) throw new TypeError('sync nesting cycle');
+    seen.add(value);
+    try {
+      return (
+        '[' + value.map((v) => formatJcs(v, options, seen)).join(',') + ']'
+      );
+    } finally {
+      seen.delete(value);
+    }
+  }
   if (
     value &&
     typeof value === 'object' &&
     (Object.getPrototypeOf(value) === Object.prototype ||
       Object.getPrototypeOf(value) === null)
   ) {
-    if (!options.normalizeText)
+    if (seen.has(value)) throw new TypeError('sync nesting cycle');
+    seen.add(value);
+    try {
+      if (!options.normalizeText)
+        return (
+          '{' +
+          Object.keys(value)
+            .sort()
+            .map(
+              (key) =>
+                JSON.stringify(key) +
+                ':' +
+                formatJcs(
+                  (value as Record<string, unknown>)[key],
+                  options,
+                  seen,
+                ),
+            )
+            .join(',') +
+          '}'
+        );
+      const mapped = new Map<string, unknown>();
+      for (const [key, item] of Object.entries(value)) {
+        const normalized = normalizeSyncText(key);
+        if (mapped.has(normalized))
+          throw new TypeError('normalized member collision');
+        mapped.set(normalized, item);
+      }
       return (
         '{' +
-        Object.keys(value)
+        [...mapped.keys()]
           .sort()
           .map(
             (key) =>
               JSON.stringify(key) +
               ':' +
-              formatJcs(
-                (value as Record<string, unknown>)[key],
-                options,
-                depth + 1,
-              ),
+              formatJcs(mapped.get(key), options, seen),
           )
           .join(',') +
         '}'
       );
-    const mapped = new Map<string, unknown>();
-    for (const [key, item] of Object.entries(value)) {
-      const normalized = normalizeSyncText(key);
-      if (mapped.has(normalized))
-        throw new TypeError('normalized member collision');
-      mapped.set(normalized, item);
+    } finally {
+      seen.delete(value);
     }
-    return (
-      '{' +
-      [...mapped.keys()]
-        .sort()
-        .map(
-          (key) =>
-            JSON.stringify(key) +
-            ':' +
-            formatJcs(mapped.get(key), options, depth + 1),
-        )
-        .join(',') +
-      '}'
-    );
   }
   throw new TypeError('non-JSON sync value');
 }
-export function encodeSyncObject(input: unknown): Buffer {
-  const bytes = Buffer.from(formatJcs(input, { normalizeText: true }));
-  if (bytes.length > SYNC_LIMITS.objectBytes)
-    throw new RangeError('sync object size');
-  validateSync('personal-sync-object@1', JSON.parse(bytes.toString('utf8')));
+export function encodeSyncObject(
+  input: unknown,
+  options: { wire?: boolean } = {},
+): Buffer {
+  let json: string;
+  try {
+    json = formatJcs(input, { normalizeText: true });
+  } catch (error) {
+    if (isV8StringBoundaryError(error))
+      throw v8BoundaryError('sync object JSON', undefined, 'utf8');
+    throw error;
+  }
+  const bytes = Buffer.from(json);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch (error) {
+    if (isV8StringBoundaryError(error))
+      throw v8BoundaryError('sync object JSON', bytes.length, 'utf8');
+    throw error;
+  }
+  if (options.wire) validateSync('personal-sync-object@1', parsed);
+  else validateLocalSyncObject(parsed);
   return bytes;
 }
 export const computeObjectDigest = (input: unknown): string =>
@@ -92,14 +129,23 @@ export const computeObjectDigest = (input: unknown): string =>
 export function decodeSyncObject(
   bytes: Uint8Array,
   expected: string,
+  options: { wire?: boolean } = {},
 ): SyncObject {
-  if (bytes.byteLength > SYNC_LIMITS.objectBytes)
-    throw new RangeError('sync object size');
   if (!isObjectId(expected)) throw new TypeError('invalid object identity');
-  const value = parseStrictJson(
-    new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
-  );
-  const encoded = encodeSyncObject(value);
+  if (bytes.byteLength > V8_MAX_UTF8_BYTES)
+    throw v8BoundaryError('sync object UTF-8', bytes.byteLength, 'utf8');
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
+  } catch (error) {
+    if (isV8StringBoundaryError(error))
+      throw v8BoundaryError('sync object UTF-8', bytes.byteLength, 'utf8');
+    throw error;
+  }
+  const value = parseStrictJson(text);
+  const encoded = encodeSyncObject(value, options);
   if (!Buffer.from(bytes).equals(encoded))
     throw new TypeError('noncanonical sync object');
   if (sha256(encoded) !== expected)

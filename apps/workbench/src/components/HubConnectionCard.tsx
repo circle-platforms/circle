@@ -286,7 +286,6 @@ export function HubConnectionCard({
                     placeholder="192.0.2.10"
                     autoComplete="off"
                     spellCheck={false}
-                    maxLength={2048}
                     disabled={busy}
                   />
                   <Button
@@ -310,7 +309,6 @@ export function HubConnectionCard({
                     onChange={(event) => setUsername(event.target.value)}
                     autoComplete="username"
                     spellCheck={false}
-                    maxLength={512}
                     disabled={busy}
                   />
                 </div>
@@ -325,7 +323,6 @@ export function HubConnectionCard({
                     value={password}
                     onChange={(event) => setPassword(event.target.value)}
                     autoComplete="current-password"
-                    maxLength={2048}
                     disabled={busy}
                   />
                 </div>

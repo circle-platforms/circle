@@ -10,6 +10,7 @@ cpSync('src/prompts', join(out, 'prompts'), {
   filter: (path) => !path.endsWith('.ts'),
 });
 cpSync('src/data', join(out, 'data'), { recursive: true });
+cpSync('src/folder_walk_worker.mjs', join(out, 'folder_walk_worker.mjs'));
 // The commit the build is made from, for the interface, the servers and `circle --print-build`.
 writeBuildInfo(out);
 // The skills that ship with Circle; skills.ts looks for them beside itself.

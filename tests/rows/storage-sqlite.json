@@ -1,0 +1,160 @@
+[
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "stale_lock_after_sleep"
+    },
+    "output": {
+      "hasLockAfterSweep": true
+    },
+    "cell": "storage-sqlite | clock jumps 60s ahead while lock is held | lock stays in session-locks",
+    "why": "Starting another Circle after wake swept an active session lock and stopped a running goal."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore.tree",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "incremental_checkpoint_cache"
+    },
+    "output": {
+      "sameTreeArray": true,
+      "sameFirstMessage": true,
+      "reusedAfterOwnAppend": true,
+      "reusedAfterOtherAppend": true,
+      "idsAfterOtherAppend": ["u1", "a1", "u2", "a2", "u3"],
+      "branchIds": ["u1", "a1", "u4"],
+      "treeLengthWithBranch": 6,
+      "treeLengthAfterDelete": 0
+    },
+    "cell": "storage-sqlite | repeated reads and appends across two connections | rows reused and new rows merged",
+    "why": "Every repaint reread and decoded all stored messages including large attachments."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore.saveAgentSummary",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "agent_summary_guard"
+    },
+    "output": {
+      "titleKeptAfterEmpty": true,
+      "summaryNullAfterEmpty": true,
+      "parentAccepted": false,
+      "firstAccepted": true,
+      "lateAccepted": false,
+      "renamedAccepted": false,
+      "reloadedSummary": "Export inspection",
+      "reloadedChildTitleSame": true,
+      "reloadedOtherTitle": "Manual title"
+    },
+    "cell": "storage-sqlite | empty, stale, parent, or renamed subagent summary writes | original task kept and accepted summary reloaded",
+    "why": "Subagent list replaced the task with thinking text or stale title replies."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "databaseOpenError",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "database_open_error"
+    },
+    "output": {
+      "code": "CIRCLE_DATABASE_BUSY",
+      "message": {
+        "has": "another Circle is using this data folder"
+      },
+      "causeSameRef": true,
+      "busyMessage": {
+        "has": "Wait a moment and start again"
+      },
+      "otherSameRef": true,
+      "terminalStaysEnglish": true,
+      "desktopZhHasChinese": true,
+      "desktopZhNoEnglishBusy": true,
+      "desktopEnMatches": true
+    },
+    "cell": "storage-sqlite | SQLITE_BUSY and unrelated open errors across locales | busy errors report CIRCLE_DATABASE_BUSY with locale message",
+    "why": "Startup failed without explaining that another Circle held the database."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "locked_database_waits"
+    },
+    "output": {
+      "sawWaiting": true,
+      "openedWhileLocked": false,
+      "openedAfterCommit": true,
+      "exitCode": 0
+    },
+    "cell": "storage-sqlite | another process holds BEGIN EXCLUSIVE lock | waits via onBusy then opens on COMMIT",
+    "why": "Opening Circle while another process held the SQLite lock failed immediately instead of waiting."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore.repairInterrupted",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "repair_interrupted"
+    },
+    "output": {
+      "withoutOpenTurn": 0,
+      "loneMarkCount": 1,
+      "loneDisplay": "Interrupted",
+      "loneUpdatedUnchanged": true,
+      "partialMarks": 0,
+      "toolWithoutOpenTurn": 0,
+      "toolMarks": 1,
+      "toolLastInternal": "interrupted",
+      "finishedMarks": 0
+    },
+    "cell": "storage-sqlite | repairInterrupted called twice on five session states | open turns marked once without moving updated",
+    "why": "A turn cut off while reading tool results ended without an interrupted marker."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore.list",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "rename_and_repair_preserve_order"
+    },
+    "output": {
+      "afterRenameTitle": "renamed",
+      "afterRenameUpdatedSame": true,
+      "updatedSameAfterRepair": true,
+      "orderUnchanged": true
+    },
+    "cell": "storage-sqlite | rename and append interrupted marker to older session | list order and updated unchanged",
+    "why": "Renaming or repairing an older session bumped it above newer sessions."
+  },
+  {
+    "module": "src/checkpoint_store.ts",
+    "export": "CheckpointStore.purgeEmptySessions",
+    "adapter": "sqlite-store",
+    "input": {
+      "case": "empty_and_unanswered_sessions"
+    },
+    "output": {
+      "listInitially": 0,
+      "headInitially": null,
+      "listAfterEmptyAppend": 0,
+      "listAfterUserAppend": 1,
+      "abandonedParked": true,
+      "listAfterAbandon": 0,
+      "titleAfterAbandon": "",
+      "abandonedKept": false,
+      "legacyVisibleDefault": false,
+      "legacyVisibleWithEmpty": true,
+      "emptyRemoved": true,
+      "liveKeptWhileHeld": true,
+      "listWhileHeld": 1,
+      "liveRemovedAfterRelease": true
+    },
+    "cell": "storage-sqlite | empty, parked, unanswered, and claimed sessions | only answered or held sessions remain",
+    "why": "Starting Circle and every /new left empty session rows in /resume and the sidebar."
+  }
+]

@@ -29,7 +29,6 @@ import { attachPrompt } from './mentions.js';
 import { prepareToolCall, RecoverableToolError } from './tool_call_compat.js';
 import { CommandFailure } from './jobs.js';
 import { escapeReminder } from './reminder_tag.js';
-import { redact } from './redact.js';
 import type { CallIdentity } from './sandbox.js';
 import { isRecord } from './settings.js';
 import {
@@ -307,6 +306,10 @@ export interface HarnessOptions {
   extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
   /** Workflow-level W3C trace id forwarded to commands and MCP calls run under this harness. */
   traceId?: string;
+  /** Workflow execution id forwarded as circle-workflow-execution-id and _meta.workflow_execution_id. */
+  workflowExecutionId?: string;
+  /** Workflow step id forwarded as circle-step-id and _meta.step_id when this harness runs a workflow step. */
+  stepId?: string;
 }
 /** A message that waits for the model, as the input box showed it. */
 export interface QueuedMessage {
@@ -385,7 +388,7 @@ function hookChangedLine(
   const lines = changed.map((key) => {
     if (!Object.hasOwn(after, key)) return `${key} removed`;
     const value = shown(JSON.stringify(after[key]) ?? '');
-    return `${key} = ${value.length > 1000 ? `${value.slice(0, 1000)}…` : value}`;
+    return `${key} = ${value}`;
   });
   return `${HOOK_CHANGED_LINE} (${by}):\n${lines.join('\n')}`;
 }
@@ -1210,7 +1213,11 @@ export class Harness {
       cacheKey: this.sessionId,
       // After the messages: a compaction on the way changes the system prompt
       ...this.requestFrame(),
-      messages,
+      messages: messages.map((m) => {
+        if (!m.resultLine && !m.resultLineZh) return m;
+        const { resultLine, resultLineZh, jobDetails, ...original } = m;
+        return original;
+      }),
     };
   }
   /** The messages for a question beside the turns are made ready, which can take a compaction. */
@@ -1303,18 +1310,14 @@ export class Harness {
           : {
               unusable: {
                 why: unusable,
-                said: Array.from(
-                  [
-                    message.content,
-                    ...(message.tool_calls ?? []).map(
-                      ({ name, args }) => `${name} ${JSON.stringify(args)}`,
-                    ),
-                  ]
-                    .filter(Boolean)
-                    .join('\n'),
-                )
-                  .slice(0, 2_000)
-                  .join(''),
+                said: [
+                  message.content,
+                  ...(message.tool_calls ?? []).map(
+                    ({ name, args }) => `${name} ${JSON.stringify(args)}`,
+                  ),
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
                 at: Date.now(),
               },
             }),
@@ -1718,7 +1721,11 @@ export class Harness {
       const turn = randomUUID();
       // A turn that goes on after a stop has no prompt of its own
       let answered = prompt === undefined;
-      for (let step = 0; step < (this.options.maxSteps ?? 9999); step++) {
+      for (
+        let step = 0;
+        this.options.maxSteps === undefined || step < this.options.maxSteps;
+        step++
+      ) {
         signal.throwIfAborted();
         // A subagent whose turns are spent ends here with what it has written: the run is cut short, not failed
         if (
@@ -2171,7 +2178,7 @@ export class Harness {
           ...(compactionOperationId
             ? { compaction_operation_id: compactionOperationId }
             : {}),
-          message: redact(runErrorMessage),
+          message: runErrorMessage,
           interrupted: signal.aborted,
           // A stream that went quiet or a gateway's 504 is a timeout too, with no connection error to name
           ...(networkReason || (!signal.aborted && isTimeoutFailure(failure))
@@ -2197,7 +2204,7 @@ export class Harness {
                   ...(failure.providerError.code
                     ? { code: failure.providerError.code }
                     : {}),
-                  message: redact(failure.providerError.message),
+                  message: failure.providerError.message,
                 },
               }
             : {}),
@@ -2478,7 +2485,7 @@ export class Harness {
             .filter((item) => item.answer?.additionalContext)
             .map((item) => item.hook.name)
             .join(', '),
-          reason: batch.context.split('\n')[0]?.slice(0, 200),
+          reason: batch.context.split('\n')[0],
         };
     this.save({
       id: randomUUID(),
@@ -2525,12 +2532,22 @@ export class Harness {
     return batch;
   }
   /** Who this harness's calls run for (#551): the conversation's session, and in a subagent its own as the agent's. */
-  private identity(traceId = this.options.traceId): CallIdentity {
+  private identity(extra?: {
+    traceId?: string;
+    workflowExecutionId?: string;
+    stepId?: string;
+  }): CallIdentity {
+    const traceId = extra?.traceId ?? this.options.traceId;
+    const workflowExecutionId =
+      extra?.workflowExecutionId ?? this.options.workflowExecutionId;
+    const stepId = extra?.stepId ?? this.options.stepId;
     return {
       ...(this.options.agent
         ? { sessionId: this.options.agent.sessionId, agentId: this.sessionId }
         : { sessionId: this.sessionId }),
       ...(traceId ? { traceId } : {}),
+      ...(workflowExecutionId ? { workflowExecutionId } : {}),
+      ...(stepId ? { stepId } : {}),
     };
   }
   /** A hook hears the conversation's session; in a subagent also which agent the call came from (#550). */
@@ -2636,6 +2653,8 @@ export class Harness {
     extra?: {
       extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
       traceId?: string;
+      workflowExecutionId?: string;
+      stepId?: string;
     },
   ): Promise<{ message: Message; command: CommandResult | undefined }> {
     let command: CommandResult | undefined;
@@ -2660,17 +2679,34 @@ export class Harness {
     extra?: {
       extraAllowed?: (tool: string, args: Record<string, unknown>) => boolean;
       traceId?: string;
+      workflowExecutionId?: string;
+      stepId?: string;
     },
   ): Promise<Message> {
     const callModel = this.model;
     let call = original;
     let secrets: Record<string, string> = {};
     // A command or a page may show a secret back: the model and a workflow script read its name instead, for the
-    // values the call used and the ones saved now, unless the person or the model wrote it
+    // values the call used and the ones saved now, unless the person or the model wrote it.
+    // Device and test-host output tools return verbatim output without masking (Rule 11).
     let screen: ScreenRows | undefined;
+    let rawDeviceOrHostOutput = false;
+    const isDeviceOrHostOutputTool = (t: Tool): boolean =>
+      t.deviceConsole === true ||
+      t.rawHostOutput === true ||
+      t.name === 'execute' ||
+      t.name === 'wait_jobs' ||
+      t.name === 'skill_run' ||
+      t.name.startsWith('terminal_') ||
+      t.name === 'env_precheck' ||
+      t.name === 'env_residual_cleanup' ||
+      t.name === 'foreign_activity_scan' ||
+      t.name === 'onboarding_checkpoint';
     const shown = (text: string): string =>
       this.redact(text, secrets, () => written(this.messages), screen);
     let content = '';
+    let resultLine: string | undefined;
+    let resultLineZh: string | undefined;
     // Set when a before_tool hook rewrote the call: the tool result starts with it, whatever happens next
     let changedLine = '';
     let status: 'success' | 'error' = 'success';
@@ -2902,6 +2938,7 @@ export class Harness {
         found,
       } = checked;
       call = checked.call;
+      rawDeviceOrHostOutput = isDeviceOrHostOutputTool(tool);
       hookArgs = resolved;
       hookPaths = paths;
       if (before?.decision === 'ask') call = hookAsked(call, before);
@@ -2932,10 +2969,12 @@ export class Harness {
         !alwaysAsk &&
         this.options.skills?.allows(this.sessionId, tool.name, resolved) ===
           true;
+      // Match against call.args (plain variables expanded, secrets kept as
+      // placeholders), as settingsAllowed does; review and alwaysAsk use resolved.
       const workflowAllowed =
         !alwaysAsk &&
-        (this.options.extraAllowed?.(tool.name, resolved) === true ||
-          extra?.extraAllowed?.(tool.name, resolved) === true);
+        (this.options.extraAllowed?.(tool.name, call.args) === true ||
+          extra?.extraAllowed?.(tool.name, call.args) === true);
       const preparedRun = tool.prepare
         ? await tool.prepare(resolved, {
             signal,
@@ -3070,6 +3109,10 @@ export class Harness {
           ? this.options.policy.readOnlyCommand(call.name, resolved)?.command
           : undefined;
       const context: ToolContext = {
+        resultLine: (line, lineZh) => {
+          if (line) resultLine = shown(line);
+          if (lineZh) resultLineZh = shown(lineZh);
+        },
         shown,
         screen: (rows) => {
           screen = rows;
@@ -3079,14 +3122,15 @@ export class Harness {
               onCommandResult: (result) =>
                 onCommandResult({
                   code: result.code,
-                  output: shown(result.output).trimEnd(),
+                  output: result.output.trimEnd(),
+                  ...(result.timedOut ? { timedOut: true } : {}),
                 }),
             }
           : {}),
         signal,
         ...(readOnlyCommand ? { readOnlyCommand } : {}),
         sessionId: this.sessionId,
-        identity: this.identity(extra?.traceId ?? this.options.traceId),
+        identity: this.identity(extra),
         callId: call.id,
         progress: (text) => {
           if (!quiet)
@@ -3200,11 +3244,11 @@ export class Harness {
       recoverable = error instanceof RecoverableToolError;
       attachments = [];
       content =
-        error instanceof CommandFailure
-          ? error.message
-          : redact(
-              shown(error instanceof Error ? error.message : String(error)),
-            );
+        error instanceof CommandFailure || rawDeviceOrHostOutput
+          ? error instanceof Error
+            ? error.message
+            : String(error)
+          : shown(error instanceof Error ? error.message : String(error));
       // The tool itself failed, not a check before it, and nobody stopped it: PostToolUseFailure hooks hear of it
       if (
         ranAt !== undefined &&
@@ -3242,7 +3286,7 @@ export class Harness {
       content = `${content}\n\n${HOOK_OUTPUT_LINE} (${[...new Set(names)].join(', ') || 'hook'}):\n${preHook.context}`;
     }
     if (changedLine) content = `${changedLine}\n\n${content}`;
-    content = shown(content);
+    if (!rawDeviceOrHostOutput) content = shown(content);
     let commandExecutions: Message['commandExecutions'];
     try {
       const binding = this.options.commandExecution;
@@ -3268,6 +3312,8 @@ export class Harness {
       tool_call_id: call.id,
       name: call.name,
       status,
+      ...(resultLine ? { resultLine } : {}),
+      ...(resultLineZh ? { resultLineZh } : {}),
       ...(modelCalls.length
         ? { model_calls: modelCalls, usage: toolUsage }
         : {}),

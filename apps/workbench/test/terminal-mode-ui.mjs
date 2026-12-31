@@ -27,6 +27,7 @@ const output =
   (await mkdtemp(join(tmpdir(), 'circle-terminal-mode-')));
 await mkdir(output, { recursive: true });
 const open = async (browser, theme, locale, more = '') => {
+  console.log(`terminal mode: open ${theme} ${locale}${more}`);
   const page = await browser.newPage({
     viewport: { width: 1680, height: 900 },
   });
@@ -675,6 +676,7 @@ try {
             cases.push({ empty, order, release, sr });
   for (const { empty, order, release, sr } of cases) {
     const label = `new terminal keys ${JSON.stringify({ empty, order, release, sr })}`;
+    console.log(`terminal mode: ${label}`);
     const page = await browser.newPage({
       viewport: { width: 1680, height: 900 },
     });
@@ -784,6 +786,7 @@ try {
   const failures = [];
   const NOT_SENT = 'what you typed for the new terminal was not sent';
   const holdCase = async (name, query, act) => {
+    console.log(`terminal mode: ${name}`);
     const page = await browser.newPage({
       viewport: { width: 1680, height: 900 },
     });

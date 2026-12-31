@@ -83,7 +83,7 @@ export function createRuntimePerformanceDiagnostics(options: {
   } catch (error) {
     fail(error);
   }
-  const maximum = options.maxBytes ?? 4 * 1024 * 1024;
+  const maximum = options.maxBytes ?? Infinity;
   const record = (
     phase: string,
     fields: Record<string, string | number | undefined>,
@@ -96,10 +96,7 @@ export function createRuntimePerformanceDiagnostics(options: {
             (typeof value === 'number' && Number.isFinite(value)) ||
             typeof value === 'string',
         )
-        .map(([key, value]) => [
-          key,
-          typeof value === 'string' ? value.slice(0, 256) : value,
-        ]),
+        .map(([key, value]) => [key, value]),
     );
     const line =
       JSON.stringify({ phase, at: Date.now(), epoch, ...safe }) + '\n';

@@ -24,14 +24,11 @@ import {
   workflowLabelText,
 } from './workflow_command.js';
 import {
-  MAX_DESCRIPTION,
   ScriptWorker,
   WORKFLOW_NAME,
   type PreparedScript,
 } from './workflow_script.js';
 
-/** The most agents one run may start, a backstop against a loop that never ends. */
-export const MAX_RUN_AGENTS = 1000;
 /** How many times one agent may start: its first attempt and five more after it stalls. */
 export const AGENT_ATTEMPTS = 6;
 /** How long a stretch of script may run without waiting for an agent. */
@@ -63,6 +60,12 @@ export function workflowAgentsSet(
 ): number | undefined {
   const set = whole(env.CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS);
   return isWorkflowAgents(set) ? set : undefined;
+}
+/** Environment variables handed to commands started for a workflow run without mutating `process.env`. */
+export function workflowCommandEnv(
+  maxConcurrent: number,
+): Record<string, string> {
+  return { CIRCLE_WORKFLOW_MAX_CONCURRENT_AGENTS: String(maxConcurrent) };
 }
 /** How many tries an agent has to return output that fits its schema (`CIRCLE_MAX_STRUCTURED_OUTPUT_RETRIES`). */
 export function structuredOutputAttempts(
@@ -100,6 +103,7 @@ export interface AgentRequest {
   model?: string;
   effort?: string;
   agentType?: string;
+  continue?: string;
   command?: string;
   timeout?: number;
   maxDurationMs?: number;
@@ -156,13 +160,14 @@ export type AgentRunner = (
   request: AgentRequest,
   hooks: AttemptHooks,
 ) => Promise<unknown>;
+export type WorkflowCommandResult = CommandResult & { stderr?: string };
 export type CommandRunner = (
   request: AgentRequest,
   signal: AbortSignal,
-) => Promise<CommandResult>;
+) => Promise<WorkflowCommandResult>;
 export const COMMAND_SECONDS = 120;
-const MAX_COMMAND_SECONDS = 600;
-const MAX_RUN_COMMANDS = 10_000;
+/** Longest timeout representable by a Node.js 32-bit signed millisecond timer (`LONGEST_TIMER_MS`). */
+const MAX_COMMAND_SECONDS = Math.floor(LONGEST_TIMER_MS / 1000);
 /** The call itself failed, and the script gets the error: its schema never fit, its model requests or the budget of the goal ran out first, or it stalled every time. */
 export class AgentCallError extends Error {
   constructor(message: string) {
@@ -172,15 +177,17 @@ export class AgentCallError extends Error {
 }
 /** Whether an attempt ended because the model's reply stream went silent and the model layer gave up on it. */
 export function lostReply(error: unknown): boolean {
+  const walked = new WeakSet<object>();
   for (
-    let seen: unknown = error, depth = 0;
-    seen && depth < 8;
+    let seen: unknown = error;
+    seen && typeof seen === 'object' && !walked.has(seen);
     seen =
       (seen as { cause?: unknown; last?: unknown }).last ??
-      (seen as { cause?: unknown }).cause,
-      depth++
-  )
+      (seen as { cause?: unknown }).cause
+  ) {
+    walked.add(seen);
     if ((seen as { name?: string }).name === 'StreamStalled') return true;
+  }
   return false;
 }
 /** Calls `fire` after `ms` unless cancelled; the returned function cancels. Tests give their own. */
@@ -306,6 +313,9 @@ export interface WorkflowRunView {
   phases: { title: string; detail?: string; total?: number }[];
   agents: WorkflowAgentView[];
   logs: string[];
+  logLine?: string;
+  logLineZh?: string;
+  logText?: string;
   started: number;
   ended?: number;
   /** Where its script is, as the model and the person name it. */
@@ -599,6 +609,7 @@ export interface WorkflowRunOptions {
   changed?: (view: WorkflowRunView) => void;
   /** A line for the run's log: an agent's start or end, a log() message, a phase. */
   progress?: (line: string) => void;
+  messages?: import('./message_index.js').MessageLookup;
 }
 
 /**
@@ -613,6 +624,7 @@ export interface WorkflowRunOptions {
 export class WorkflowRun {
   readonly view: WorkflowRunView;
   readonly traceId: string;
+  readonly maxConcurrent: number;
   private readonly calls: Call[] = [];
   private issued: Call[] = [];
   private rejections: Pending[] = [];
@@ -645,7 +657,7 @@ export class WorkflowRun {
       id: options.id,
       sessionId: options.sessionId,
       name: meta.name,
-      description: meta.description.slice(0, MAX_DESCRIPTION),
+      description: meta.description,
       status: 'running',
       phases: meta.phases.map((phase) => ({
         title: phase.title,
@@ -657,7 +669,8 @@ export class WorkflowRun {
       script: options.script,
       ...(options.previous ? { resumedFrom: options.previous.id } : {}),
     };
-    this.slots = new Slots(options.maxConcurrent ?? maxWorkflowAgents());
+    this.maxConcurrent = options.maxConcurrent ?? maxWorkflowAgents();
+    this.slots = new Slots(this.maxConcurrent);
     if (options.previous) {
       const ends = new Map<number, Extract<JournalEvent, { t: 'end' }>>();
       const order = new Map<number, number>();
@@ -706,7 +719,7 @@ export class WorkflowRun {
               (message) => script.settle(id, { error: message }, this.output),
             ),
           phase: (title, total) => this.enterPhase(title, total),
-          log: (message) => this.log(message),
+          log: (message, code, scenario) => this.log(message, code, scenario),
           done: (json) => {
             this.outcome ??= { json };
             this.schedule();
@@ -770,9 +783,23 @@ export class WorkflowRun {
     if (title && !this.view.phases.some((phase) => phase.title === title))
       this.view.phases.push({ title });
   }
-  private log(message: string): void {
+  private log(message: string, code?: unknown, scenario?: unknown): void {
+    if (code) {
+      this.view.logLine = this.options.messages?.(code, scenario);
+      this.view.logLineZh = this.options.messages?.zh?.(code, scenario);
+      this.view.logText =
+        this.view.logLine || this.view.logLineZh ? message : undefined;
+    }
     this.view.logs.push(message);
-    if (this.view.logs.length > 200) this.view.logs.shift();
+    try {
+      mkdirSync(this.options.folder, { recursive: true });
+      appendFileSync(join(this.options.folder, 'logs.txt'), message + '\n');
+    } catch (error) {
+      const why = error instanceof Error ? error.message : String(error);
+      this.view.logs.push(
+        `[logs.txt write failed at ${join(this.options.folder, 'logs.txt')}: ${why}]`,
+      );
+    }
     this.progress(message);
     this.changed();
   }
@@ -868,7 +895,15 @@ export class WorkflowRun {
       !this.checkStringOptions(
         'agent',
         options,
-        ['label', 'phase', 'model', 'effort', 'agentType', 'isolation'],
+        [
+          'label',
+          'phase',
+          'model',
+          'effort',
+          'agentType',
+          'isolation',
+          'continue',
+        ],
         refuse,
       )
     )
@@ -905,10 +940,6 @@ export class WorkflowRun {
       const why = this.options.checkAgentType?.(agentType);
       if (why) return refuse(why);
     }
-    if (this.calls.length - this.commands >= MAX_RUN_AGENTS)
-      return refuse(
-        `this run has started ${MAX_RUN_AGENTS} agents, the most one run may start`,
-      );
     const index = this.calls.length;
     const phase = text('phase') ?? this.phase;
     this.notePhase(phase);
@@ -931,6 +962,7 @@ export class WorkflowRun {
       ...(text('model') ? { model: text('model') } : {}),
       ...(text('effort') ? { effort: text('effort') } : {}),
       ...(agentType ? { agentType } : {}),
+      ...(text('continue') ? { continue: text('continue') } : {}),
       ...(typeof options.maxDurationMs === 'number'
         ? { maxDurationMs: options.maxDurationMs }
         : {}),
@@ -947,6 +979,9 @@ export class WorkflowRun {
           ...(request.maxDurationMs === undefined
             ? []
             : [request.maxDurationMs]),
+          ...(request.continue === undefined
+            ? []
+            : ['continue', request.continue]),
         ]),
       )
       .digest('hex');
@@ -987,10 +1022,6 @@ export class WorkflowRun {
       );
     if (!this.options.commandRunner)
       return refuse('execute() is not available in this run');
-    if (this.commands >= MAX_RUN_COMMANDS)
-      return refuse(
-        `this run has started ${MAX_RUN_COMMANDS} commands, the most one run may start`,
-      );
     const index = this.calls.length;
     const phase = text('phase') ?? this.phase;
     this.notePhase(phase);

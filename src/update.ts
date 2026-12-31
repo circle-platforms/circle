@@ -19,6 +19,7 @@ import {
   assetName,
   validateRelease,
 } from './install_layout.js';
+import { IndexedError, installedMessages } from './message_index.js';
 import { VERSION, validVersion, compareVersions } from './version.js';
 
 // The release page of the repository this installation updates from
@@ -189,7 +190,10 @@ export async function downloadFile(
     if (out.isTTY) draw(false);
     const response = await request(url, { signal: AbortSignal.any(stops) });
     if (!response.ok || !response.body)
-      throw new Error(`download failed: HTTP ${response.status} for ${url}`);
+      throw new IndexedError(
+        'update_failed',
+        `download failed: HTTP ${response.status} for ${url}`,
+      );
     total = Number(response.headers.get('content-length')) || 0;
     started = Date.now();
     shown = 0;
@@ -234,7 +238,7 @@ export async function updateInstalled(
   if (args.includes('--help') || args.includes('-h')) {
     out.write(
       [
-        'usage: circle update [version] [--check]',
+        'usage: circle update [version] [--check] [--verbose]',
         '',
         'Download a Circle release and install it over this installation.',
         '  circle update           the latest release',
@@ -245,6 +249,8 @@ export async function updateInstalled(
     );
     return 0;
   }
+  const verbose = args.includes('--verbose');
+  args = args.filter((arg) => arg !== '--verbose');
   const check = args.includes('--check');
   // The version comes alone or after `--version`.
   const versions = args.flatMap((arg, index) =>
@@ -258,7 +264,10 @@ export async function updateInstalled(
     throw new Error('usage: circle update [version] [--check]');
   const prefix = process.env.CIRCLE_INSTALL_PREFIX;
   if (!prefix)
-    throw new Error('circle update requires an installer-managed installation');
+    throw new IndexedError(
+      'installation_change_unavailable',
+      'circle update requires an installer-managed installation',
+    );
   const installed = activeVersion(prefix);
   root = realpathSync(root);
   if (
@@ -266,7 +275,10 @@ export async function updateInstalled(
     installed !== VERSION ||
     realpathSync(join(prefix, 'versions', installed)) !== root
   )
-    throw new Error('this program is not the active installed version');
+    throw new IndexedError(
+      'installation_change_unavailable',
+      'this program is not the active installed version',
+    );
   validateRelease(root);
   const metadata = JSON.parse(
     readFileSync(join(prefix, 'installation.json'), 'utf8'),
@@ -319,12 +331,18 @@ export async function updateInstalled(
     process.platform === 'win32'
       ? ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script]
       : [script];
-  out.write(`updating circle ${installed} to ${target}\n`);
+  const started =
+    out.isTTY && !verbose
+      ? installedMessages()?.('circle.update_started')
+      : undefined;
+  const startedDetail = `updating circle ${installed} to ${target}`;
+  out.write((started ? `${started} · ${startedDetail}` : startedDetail) + '\n');
   // The download is here rather than in the installer so that it shows how far it has got on
   // every system; the installer then checks the file as it checks one it downloaded itself.
   const folder = mkdtempSync(join(tmpdir(), 'circle-update-'));
   const stop = new AbortController();
-  const cancel = (): void => stop.abort(new Error('update cancelled'));
+  const cancel = (): void =>
+    stop.abort(new IndexedError('update_cancelled', 'update cancelled'));
   process.once('SIGINT', cancel);
   try {
     const asset = assetName(target);
@@ -369,6 +387,7 @@ export async function updateInstalled(
         target,
         metadata.repo,
         request,
+        verbose,
       );
     return code;
   } finally {
@@ -446,12 +465,13 @@ function directoryBytes(path: string): number {
 }
 
 export async function reportInstalled(
-  out: { write(text: string): unknown },
+  out: UpdateOutput,
   prefix: string,
   from: string,
   to: string,
   repo: string,
   request?: typeof fetch,
+  verbose = false,
 ): Promise<void> {
   // The downloaded installer can report an upgrade even when the running
   // updater predates this feature, without making another network request.
@@ -462,6 +482,7 @@ export async function reportInstalled(
   const dir = join(prefix, 'versions');
   let bytes = 0;
   let example = '';
+  let older = false;
   try {
     for (const name of readdirSync(dir)) {
       if (name === to || name.startsWith('.')) continue;
@@ -469,19 +490,26 @@ export async function reportInstalled(
       const size = directoryBytes(full);
       if (!size) continue;
       bytes += size;
+      if (validVersion(name) && compareVersions(name, to) < 0) older = true;
       if (!example) example = name;
     }
   } catch {
     return;
   }
   if (!bytes || !example) return;
+  const retained =
+    older &&
+    !verbose &&
+    out.isTTY &&
+    installedMessages()?.('circle.older_versions_retained');
   const size = (bytes / (1024 * 1024)).toFixed(1);
   const command =
     process.platform === 'win32'
       ? `Remove-Item -Recurse -Force ${quotedPath(join(dir, example))}`
       : `rm -rf ${quotedPath(join(dir, example))}`;
+  const retainedDetail = `Older versions kept so a session can finish use ${size} MB under ${dir}.`;
   out.write(
-    `Older versions kept so a session can finish use ${size} MB under ${dir}.\n`,
+    (retained ? `${retained} · ${retainedDetail}` : retainedDetail) + '\n',
   );
   out.write(`Remove one when nothing is running from it: ${command}\n`);
 }
@@ -497,6 +525,7 @@ export async function runCircleTerminalUpgrade(
   } = {},
 ): Promise<{
   status: 'upgraded' | 'unmanaged' | 'failed';
+  cancelled?: boolean;
   message: string;
   restartRequired: boolean;
 }> {
@@ -520,7 +549,7 @@ export async function runCircleTerminalUpgrade(
         message: `Circle updated (was ${req.currentVersion}, required >= ${req.requiredVersion}). Restart Circle to run the new version.`,
       };
     }
-    const detail = lines.filter(Boolean).slice(-2).join(' · ');
+    const detail = lines.filter(Boolean).join(' · ');
     return {
       status: 'failed',
       restartRequired: false,
@@ -541,6 +570,9 @@ export async function runCircleTerminalUpgrade(
     return {
       status: 'failed',
       restartRequired: false,
+      ...(error instanceof IndexedError && error.event === 'update_cancelled'
+        ? { cancelled: true }
+        : {}),
       message: `Circle upgrade failed (current ${req.currentVersion}, required ${req.requiredVersion}): ${said}`,
     };
   }

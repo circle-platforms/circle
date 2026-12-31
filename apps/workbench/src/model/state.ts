@@ -23,7 +23,11 @@ import { fallbackTitle, titleWorthy } from '../../../../src/session_title.ts';
 import { armComposerFocus, cancelComposerFocus } from './composer-focus.ts';
 /** A session's title; the core's placeholder for an untitled one reads in the interface language. */
 export const sessionTitle = (title: string) =>
-  title === 'new session' ? t('new session') : title;
+  title === 'new session'
+    ? t('new session')
+    : title === 'unreadable saved goal'
+      ? t('unreadable saved goal')
+      : title;
 /** An empty placeholder is not a saved conversation. It stays out of the lists. */
 export function sessionListed(session: Session): boolean {
   if (session.messages.some((message) => message.role === 'user')) return true;
@@ -433,10 +437,7 @@ export class PreviewRuntime implements RuntimePort {
   }): BeginResult => {
     const text = input.text.trim();
     if (!text) throw Error('prompt is empty');
-    if (
-      input.attachments !== undefined &&
-      (!Array.isArray(input.attachments) || input.attachments.length > 16)
-    )
+    if (input.attachments !== undefined && !Array.isArray(input.attachments))
       throw Error('invalid attachments');
     if (
       input.effort !== undefined &&
@@ -483,7 +484,7 @@ export class PreviewRuntime implements RuntimePort {
     } else {
       session.messages = [message];
       session.leafId = message.id;
-      session.title = text.split('\n')[0]!.slice(0, 60);
+      session.title = text.split('\n')[0]!;
       session.state = 'waiting';
     }
     if (input.model) session.model = input.model;
@@ -605,8 +606,6 @@ export class PreviewRuntime implements RuntimePort {
     this.change((state) => {
       const target = currentSession(state);
       if (target.state === 'waiting') {
-        if (target.queue.length >= 10)
-          throw Error(t('up to 10 messages can be queued'));
         target.queue.push({
           id: crypto.randomUUID(),
           text,
@@ -794,7 +793,7 @@ export class PreviewRuntime implements RuntimePort {
     }
     if (name === 'name' && args.trim()) {
       this.change((state) => {
-        currentSession(state).title = args.trim().slice(0, 100);
+        currentSession(state).title = args.trim();
       });
       return { notice: 'session renamed' };
     }

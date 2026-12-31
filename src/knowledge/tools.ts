@@ -9,7 +9,6 @@ import {
 } from './rag.js';
 import { knowledgeAsset } from '../knowledge_assets.js';
 import type { PreparedKnowledgeShare } from './sharing.js';
-import { requireClean } from './verification.js';
 
 const schema = (
   properties: Record<string, unknown>,
@@ -21,32 +20,21 @@ const expected = {
   description:
     'Exact local snapshot returned by search; null for an empty space.',
 };
-/** Reject sensitive proposals before tool calls enter durable history or event logs. No rejected input is echoed. */
+/** Reject unserializable proposals before tool calls enter durable history or event logs. No rejected input is echoed. */
 export function safeKnowledgeCall(call: ToolCall): ToolCall {
   if (
     !['knowledge_write', 'memory_write', 'knowledge_share'].includes(call.name)
   )
     return call;
   try {
-    const serialized = JSON.stringify(call.args);
-    if (Buffer.byteLength(serialized) > 8 * 1024 * 1024)
-      throw Error('knowledge change byte limit');
-    requireClean(Buffer.from(serialized));
-    if (Array.isArray(call.args.objects))
-      for (const object of call.args.objects) {
-        if (
-          object?.kind === 'bytes' &&
-          typeof object.body?.bytes_base64 === 'string'
-        )
-          requireClean(Buffer.from(object.body.bytes_base64, 'base64'));
-      }
+    JSON.stringify(call.args);
     return call;
   } catch {
     return {
       id: call.id,
       name: call.name,
       args: { rejected: true },
-      argument_error: 'personal write rejected by credential or size preflight',
+      argument_error: 'personal write arguments cannot be serialized as JSON',
     };
   }
 }
@@ -101,7 +89,7 @@ export function knowledgeTools(
         kind: text,
         status: { type: 'string', enum: ['verified', 'unverified'] },
         mode: { type: 'string', enum: ['exact', 'hybrid', 'vector'] },
-        limit: { type: 'integer', minimum: 1, maximum: 100 },
+        limit: { type: 'integer', minimum: 1 },
         cursor: text,
       },
       ['query'],
@@ -203,7 +191,7 @@ export function knowledgeTools(
         snapshot: text,
         object: text,
         offset: { type: 'integer', minimum: 0 },
-        limit: { type: 'integer', minimum: 1, maximum: 16000 },
+        limit: { type: 'integer', minimum: 1 },
       },
       ['object'],
     ),
@@ -215,8 +203,7 @@ export function knowledgeTools(
           !Number.isSafeInteger(offset) ||
           offset < 0 ||
           !Number.isInteger(limit) ||
-          limit < 1 ||
-          limit > 16000
+          limit < 1
         )
           throw Error('invalid schema read window');
         const text = JSON.stringify(
@@ -293,7 +280,7 @@ export function knowledgeTools(
       } catch (error) {
         const reason = error instanceof Error ? error.message : '';
         const safeReason =
-          /^(credential rejected:|credential scan incomplete|memory (document|space)|knowledge (change|version)|locked tasks|revision must|identity kind)/.test(
+          /^(knowledge (change|version)|locked tasks|revision must|identity kind)/.test(
             reason,
           )
             ? reason

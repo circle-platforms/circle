@@ -8,7 +8,11 @@ import {
   endpointTargets,
   readThroughConsole,
 } from './console_read.js';
-import type { ItemReadingInput, PrecheckReading } from './env_precheck.js';
+import type {
+  ItemReadingInput,
+  PrecheckChecklist,
+  PrecheckReading,
+} from './env_precheck.js';
 import { readOnlyExecution } from './read_only_command.js';
 import { redactSecrets, standsIn } from './secrets.js';
 import type { TerminalProfile } from './terminal/profiles.js';
@@ -19,21 +23,39 @@ import {
   type TerminalPort,
 } from './terminal/tools.js';
 
-/** The items a call can have Circle read through a console. */
-export const READ_ITEMS = [
-  'framework_mirror',
-  'framework_projection',
-  'excel_template',
-  'excel_contract',
-  'result_channel',
-  'residual_config',
-] as const;
-export type ReadItem = (typeof READ_ITEMS)[number];
+export type ReadItem = string;
+export type ReadItemScope = 'jump_host' | 'device';
+
+/** Builds the map of readable items from the active pack checklist, always including `residual_config -> device`. */
+export function readableItemsFromChecklist(
+  checklist?: PrecheckChecklist,
+): Map<string, ReadItemScope> {
+  const allowed = new Map<string, ReadItemScope>([
+    ['residual_config', 'device'],
+  ]);
+  if (!checklist) return allowed;
+  const layered = new Set<string>();
+  for (const keys of Object.values(checklist.layers)) {
+    for (const key of keys) layered.add(key);
+  }
+  for (const [key, item] of Object.entries(checklist.items)) {
+    if (key === 'residual_config') {
+      allowed.set(key, 'device');
+      continue;
+    }
+    if (item.read_scope) {
+      allowed.set(key, item.read_scope);
+    } else if (layered.has(key) && item.auto_fix) {
+      allowed.set(key, 'jump_host');
+    }
+  }
+  return allowed;
+}
 
 /** One line a call asks Circle to type to a console to read an item. */
 export interface ReadRequest {
   item: ReadItem;
-  /** The device a leftovers reading is of: the name of its saved profile. */
+  /** The device a device-scoped reading is of: the name of its saved profile. */
   device?: string;
   /** The console of this conversation to read through, such as t1. */
   terminalSession: string;
@@ -55,32 +77,28 @@ export interface ReadTold {
   why?: string;
 }
 
-// A call asks for at most this many lines, and the answer tells this much of what one printed
-const MAX_READS = 40;
-const TOLD_LINES = 20;
-const TOLD_WIDTH = 200;
-const MAX_LEFTOVERS = 200;
-
 /** The lines of `reads` that can be read as requests, and what was left out and why. */
-export function parseReads(raw: unknown): {
+export function parseReads(
+  raw: unknown,
+  allowedItems?: ReadonlyMap<string, ReadItemScope>,
+): {
   requests: ReadRequest[];
   left: string[];
 } {
+  const allowed = allowedItems ?? readableItemsFromChecklist();
+  const allowedKeys = [...allowed.keys()];
   const requests: ReadRequest[] = [];
   const left: string[] = [];
   if (!Array.isArray(raw)) return { requests, left };
   for (const [index, entry] of raw.entries()) {
-    const where = `reads 的第 ${index + 1} 项`;
-    if (requests.length >= MAX_READS) {
-      left.push(`${where}：一次最多读 ${MAX_READS} 行，这一项和后面的都没有读`);
-      break;
-    }
+    const where = `reads[${index}]`;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      left.push(`${where}：不是一项读的要求`);
+      left.push(`${where}: not a read request object`);
       continue;
     }
     const one = entry as Record<string, unknown>;
-    const item = READ_ITEMS.find((name) => name === one.item);
+    const item = typeof one.item === 'string' ? one.item.trim() : '';
+    const scope = item && allowed.has(item) ? allowed.get(item) : undefined;
     const terminalSession =
       typeof one.terminal_session === 'string'
         ? one.terminal_session.trim()
@@ -88,21 +106,21 @@ export function parseReads(raw: unknown): {
     const command = typeof one.command === 'string' ? one.command.trim() : '';
     const device = typeof one.device === 'string' ? one.device.trim() : '';
     const expect = typeof one.expect === 'string' ? one.expect.trim() : '';
-    if (!item) {
-      left.push(`${where}：item 不是能读的一项（${READ_ITEMS.join('、')}）`);
+    if (!scope) {
+      left.push(`${where}: item is not readable (${allowedKeys.join(', ')})`);
     } else if (!terminalSession || !command) {
-      left.push(`${where}：要写 terminal_session 和 command`);
-    } else if (item === 'residual_config' && !device) {
-      left.push(`${where}：读设备上留下的配置要写 device（那台设备的名字）`);
+      left.push(`${where}: requires terminal_session and command`);
+    } else if (scope === 'device' && !device) {
+      left.push(
+        `${where}: ${item} requires device (the saved device profile name)`,
+      );
     } else {
       requests.push({
         item,
-        ...(item === 'residual_config' ? { device } : {}),
+        ...(scope === 'device' ? { device } : {}),
         terminalSession,
         command,
-        ...(expect && item !== 'residual_config'
-          ? { expect: expect.slice(0, 500) }
-          : {}),
+        ...(expect && item !== 'residual_config' ? { expect } : {}),
       });
     }
   }
@@ -112,12 +130,10 @@ export function parseReads(raw: unknown): {
 const CONTROL = /[\x00-\x1f\x7f]/;
 const oneLine = (line: string): string | undefined =>
   !line.trim()
-    ? '是空的'
+    ? 'is empty'
     : CONTROL.test(line)
-      ? '带换行或控制字符，不是一条命令'
-      : line.length > 300
-        ? '太长了'
-        : undefined;
+      ? 'contains a newline or control character, not a single command'
+      : undefined;
 
 /** Whether Circle's own rules class a line as a view (read-only) line, and if not, why it is not typed. */
 export type LineVerdict = { ok: true } | { ok: false; why: string };
@@ -134,17 +150,17 @@ export function classifyShellLine(line: string): LineVerdict {
   if (found.verdict === 'DENY')
     return {
       ok: false,
-      why: `被 Circle 的审批规则拒绝（${found.reason}）`,
+      why: `rejected by Circle approval rules (${found.reason})`,
     };
   if (found.verdict === 'ASK_FORCED' || found.pattern !== 'read-only')
     return {
       ok: false,
-      why: 'Circle 的审批规则不把它算作只读的命令（算的有 ls、cat、head、tail、wc、grep、rg、git 的只读用法这一类）',
+      why: 'not classified as read-only by Circle approval rules (allowed forms include read-only ls, cat, head, tail, wc, grep, rg, git)',
     };
   if (!readOnlyExecution(line, 'linux', DEFAULT_CREDENTIAL_FILES))
     return {
       ok: false,
-      why: 'Circle 证明不了它只读（用到了它不认的选项或写法）',
+      why: 'cannot be proven read-only by Circle (uses unrecognized options or syntax)',
     };
   return { ok: true };
 }
@@ -168,12 +184,12 @@ export function classifyDeviceLine(
   if (!VIEW_VERBS.includes(words[0]!.toLowerCase()))
     return {
       ok: false,
-      why: `不是查看命令（要以 ${VIEW_VERBS.join(' 或 ')} 开头）`,
+      why: `is not a view command (must start with ${VIEW_VERBS.join(' or ')})`,
     };
   if (words.length < 2 || words.some((word) => !VIEW_WORD.test(word)))
     return {
       ok: false,
-      why: '里面有查看命令不会有的写法（管道、重定向、引号、问号这类），Circle 分不清设备会拿它做什么',
+      why: 'contains syntax a view command does not use (pipe, redirect, quote, question mark), so Circle cannot tell what the device will do with it',
     };
   const lower = collapse(line).toLowerCase();
   const word =
@@ -182,16 +198,13 @@ export function classifyDeviceLine(
       (one) => one.trim() && standsIn(lower, one.trim().toLowerCase()),
     );
   return word
-    ? { ok: false, why: `带着「${word}」这类会改设备状态的词` }
+    ? { ok: false, why: `contains state-changing word "${word}"` }
     : { ok: true };
 }
 
 /** A line the program itself printed to say what went wrong, not what it was asked for: `ls: cannot access…`. */
 const diagnosticOf = (head: string, printed: string): boolean =>
   printed.startsWith(head + ': ');
-
-const cut = (text: string): string =>
-  text.length > TOLD_WIDTH ? text.slice(0, TOLD_WIDTH) + '…' : text;
 
 export interface ReadingContext {
   terminal: TerminalPort | undefined;
@@ -201,6 +214,8 @@ export interface ReadingContext {
   jumpHost: string | undefined;
   profiles: TerminalProfile[];
   secrets: Record<string, string>;
+  /** Allowed item -> scope map from the active pack checklist. Defaults to `readableItemsFromChecklist()`. */
+  allowedItems?: ReadonlyMap<string, ReadItemScope>;
 }
 
 interface Part {
@@ -209,6 +224,73 @@ interface Part {
   reading?: PrecheckReading;
   /** What the console printed, whole. */
   printed?: string[];
+}
+
+interface TargetCheck {
+  ok: true;
+  verdict: LineVerdict;
+  allowEmpty: boolean;
+  isResidual: boolean;
+}
+
+function readDevice(
+  request: ReadRequest,
+  host: string,
+  ctx: ReadingContext,
+): TargetCheck | { ok: false; why: string } {
+  const profile = findProfile(ctx.profiles, request.device ?? '');
+  if (!profile) {
+    return {
+      ok: false,
+      why: `Circle has no saved device profile named ${request.device}, so it cannot verify which host belongs to it`,
+    };
+  }
+  const same = consoleOfDevice(
+    request.device ?? '',
+    host,
+    undefined,
+    ctx.profiles,
+  );
+  if (!same.same) {
+    return {
+      ok: false,
+      why: `terminal ${request.terminalSession} (${host}) is not the console for device ${request.device} (expected ${same.known.join(' or ')})`,
+    };
+  }
+  return {
+    ok: true,
+    verdict: classifyDeviceLine(
+      request.command,
+      profile.destructiveWords ?? [],
+    ),
+    allowEmpty: request.item === 'residual_config',
+    isResidual: request.item === 'residual_config',
+  };
+}
+
+function readJumpHost(
+  request: ReadRequest,
+  host: string,
+  ctx: ReadingContext,
+): TargetCheck | { ok: false; why: string } {
+  if (!ctx.jumpHost) {
+    return {
+      ok: false,
+      why: `no jump host address is configured (no jump-host profile and no jump_host argument), so Circle cannot verify terminal ${request.terminalSession}`,
+    };
+  }
+  if (!endpointTargets(ctx.jumpHost).includes(host)) {
+    return {
+      ok: false,
+      why: `terminal ${request.terminalSession} is connected to ${host}, not jump host ${ctx.jumpHost}`,
+    };
+  }
+  return {
+    ok: true,
+    verdict: classifyShellLine(request.command),
+    allowEmpty: false,
+    isResidual: false,
+  };
 }
 
 async function readOne(
@@ -231,16 +313,27 @@ async function readOne(
   });
   const notTyped = (why: string): Part => ({
     request,
-    told: told('unread', false, why + '，没有发到终端上'),
+    told: told('unread', false, `${why}; not sent to terminal`),
   });
-  const session = request.terminalSession;
-  if (isLocalTerminal(session))
+  const allowed = ctx.allowedItems ?? readableItemsFromChecklist();
+  const scope = allowed.has(request.item)
+    ? allowed.get(request.item)
+    : undefined;
+  if (!scope) {
     return notTyped(
-      '终端 ' + session + ' 是他自己的终端标签页，不是跳板机或设备的终端',
+      `item "${request.item}" is not declared readable by the active checklist`,
     );
+  }
+  const session = request.terminalSession;
+  if (isLocalTerminal(session)) {
+    return notTyped(
+      `terminal ${session} is the user's own terminal tab, not a jump host or device console`,
+    );
+  }
   const terminal = ctx.terminal;
-  if (!terminal) return notTyped('这个界面里没有设备终端');
-  // Which host the console sits on: a read of another one says nothing of this item
+  if (!terminal) {
+    return notTyped('no device terminals are available in this interface');
+  }
   let host: string | undefined;
   try {
     host = (
@@ -254,75 +347,35 @@ async function readOne(
   } catch (error) {
     if (ctx.signal.aborted) throw error;
     return notTyped(
-      '终端 ' +
-        session +
-        ' 用不了：' +
-        (error instanceof Error ? error.message : String(error)),
+      `terminal ${session} is unavailable: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  if (!host)
+  if (!host) {
     return notTyped(
-      '终端 ' + session + ' 没有说它连的是哪个地址，不能确定它是不是要读的那台',
+      `terminal ${session} did not report which host it is connected to`,
     );
-  const device = request.item === 'residual_config';
-  const profile = device
-    ? findProfile(ctx.profiles, request.device ?? '')
-    : undefined;
-  if (device) {
-    // The device is the one its own saved profile names: the address the call gives for it is no address to go by
-    const same = consoleOfDevice(
-      request.device ?? '',
-      host,
-      undefined,
-      ctx.profiles,
-    );
-    if (!profile)
-      return notTyped(
-        'Circle 没有存着名叫 ' +
-          request.device +
-          ' 的设备配置，不知道凭哪个地址去认它的终端',
-      );
-    if (!same.same)
-      return notTyped(
-        '终端 ' +
-          session +
-          '（' +
-          host +
-          '）不是设备 ' +
-          request.device +
-          ' 的终端：它在 ' +
-          same.known.join(' 或 '),
-      );
-  } else {
-    if (!ctx.jumpHost)
-      return notTyped(
-        '没有跳板机的地址（没有叫 jump-host 的设备配置，调用里也没有 jump_host），不能确定终端 ' +
-          session +
-          ' 是不是它的',
-      );
-    if (!endpointTargets(ctx.jumpHost).includes(host))
-      return notTyped(
-        '终端 ' + session + ' 连的是 ' + host + '，不是跳板机 ' + ctx.jumpHost,
-      );
   }
-  // A condition the line itself already holds is met by the echo of the line, and proves nothing of what it reads
+
+  const target =
+    scope === 'device'
+      ? readDevice(request, host, ctx)
+      : readJumpHost(request, host, ctx);
+  if (!target.ok) return notTyped(target.why);
+
   if (
     request.expect &&
     collapse(request.command).includes(collapse(request.expect))
-  )
+  ) {
     return notTyped(
-      '要读出的内容「' +
-        redact(request.expect) +
-        '」就写在这一行里，设备回显这一行它就在了，证明不了什么：要换成只有读出的内容里才有的文字',
+      `expected text "${redact(request.expect)}" already appears in the command line itself and would be matched by echo; use text that only appears in the output`,
     );
-  // Circle's own rules say whether the line only reads, for the kind of console it is typed to
-  const verdict = device
-    ? classifyDeviceLine(request.command, profile?.destructiveWords ?? [])
-    : classifyShellLine(request.command);
-  if (!verdict.ok)
+  }
+  if (!target.verdict.ok) {
     return notTyped(
-      '调用里写的「' + redact(request.command) + '」' + verdict.why,
+      `command "${redact(request.command)}" ${target.verdict.why}`,
     );
+  }
+
   let read: Awaited<ReturnType<typeof readThroughConsole>>;
   try {
     read = await readThroughConsole(
@@ -331,7 +384,7 @@ async function readOne(
       session,
       request.command,
       ctx.signal,
-      { allowEmpty: device },
+      { allowEmpty: target.allowEmpty },
     );
   } catch (error) {
     if (ctx.signal.aborted) throw error;
@@ -340,33 +393,29 @@ async function readOne(
       told: told(
         'unread',
         true,
-        '读的时候出错：' +
-          (error instanceof Error ? error.message : String(error)),
+        `read error: ${error instanceof Error ? error.message : String(error)}`,
       ),
     };
   }
-  if ('unknown' in read)
+  if ('unknown' in read) {
     return {
       request,
       told: told(
         'unread',
         true,
-        '终端 ' +
-          session +
-          ' 上的「' +
-          redact(request.command) +
-          '」没有读全：' +
-          read.unknown,
+        `did not read the full output of "${redact(request.command)}" on terminal ${session}: ${read.unknown}`,
       ),
     };
-  const printed = read.printed.map(redact);
+  }
+  const printed = read.printed;
   const head = request.command.trim().split(/\s+/)[0] ?? '';
-  const diagnostics = device
-    ? []
-    : printed.filter((line) => diagnosticOf(head, line));
+  const diagnostics =
+    scope === 'device'
+      ? []
+      : printed.filter((line) => diagnosticOf(head, line));
   const contains = (text: string): boolean =>
     collapse(printed.join(' ')).includes(collapse(text));
-  const met = device
+  const met = target.isResidual
     ? printed.length === 0
     : printed.length > 0 &&
       diagnostics.length === 0 &&
@@ -376,21 +425,21 @@ async function readOne(
     printed,
     told: told(met ? 'met' : 'not_met', true),
     reading: {
-      console: session + '（' + host + '）',
+      console: `${session} (${host})`,
       line: redact(request.command),
-      printed: printed.slice(0, TOLD_LINES).map(cut),
+      printed,
       printed_lines: printed.length,
       ...(request.expect ? { expect: redact(request.expect) } : {}),
       met,
-      status: '未确认',
+      status: 'unconfirmed',
     },
   };
 }
 
 /**
  * Types the lines a call asked for, one after another, and gathers what each item came to. A line is typed only where its
- * console is the one of the jump host or the device and Circle's own rules class it as a view line; a read that was not
- * whole is not a reading. An item with more than one line is fine only when every line was read and met its condition.
+ * console matches the item's scope (`jump_host` or `device`) and Circle's own rules class it as a view line; a read that was
+ * not whole is not a reading. An item with more than one line is fine only when every line was read and met its condition.
  */
 export async function takeReadings(
   requests: readonly ReadRequest[],
@@ -409,14 +458,14 @@ export async function takeReadings(
     const notMet = parts.filter((part) => part.told.outcome === 'not_met');
     const leftovers =
       first.item === 'residual_config'
-        ? parts.flatMap((part) => part.printed ?? []).slice(0, MAX_LEFTOVERS)
+        ? parts.flatMap((part) => part.printed ?? [])
         : undefined;
     readings.push({
       key: first.item,
       ...(first.device ? { device: first.device } : {}),
       outcome: notMet.length ? 'not_met' : unread.length ? 'unread' : 'met',
       ...(unread.length
-        ? { why: unread.map((part) => part.told.why ?? '').join('；') }
+        ? { why: unread.map((part) => part.told.why ?? '').join('; ') }
         : {}),
       readings: parts.flatMap((part) => (part.reading ? [part.reading] : [])),
       ...(leftovers?.length ? { leftovers } : {}),

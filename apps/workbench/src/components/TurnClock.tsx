@@ -72,6 +72,13 @@ export function TurnClock({
     >
       {[
         ...(turn.verb ? [VERBS[turn.verb.toLowerCase()]?.() ?? turn.verb] : []),
+        ...(turn.localToolsSyncing?.length
+          ? [
+              t('reading local tools from {servers}', {
+                servers: turn.localToolsSyncing.join(', '),
+              }),
+            ]
+          : []),
         ...(turn.retry ? [retryText(turn.retry)] : []),
         elapsedText(formatBusyElapsed(seconds)),
         // An endpoint gives a request's tokens when it ends: none until then

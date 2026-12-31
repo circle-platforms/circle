@@ -27,7 +27,6 @@ import {
 } from './sandbox.js';
 import { shellProgram } from './confinement.js';
 import { givePrivately, privateCommand } from './private_arguments.js';
-import { redact } from './redact.js';
 import {
   workflowCommandPreview,
   workflowOutputPreview,
@@ -46,9 +45,13 @@ import {
 import type { Message } from './types.js';
 import { displayed } from './ink/string_width.js';
 import {
-  MAX_SECRET,
+  SECRET_BOUNDARY_LOOKAHEAD,
+  identityShown,
+  secretByteLookaheadOf,
+  secretLookahead,
   shownPart,
   wholeUpTo,
+  withSecretLookahead,
   type Redacted,
   type ScreenRows,
 } from './secrets.js';
@@ -117,6 +120,8 @@ export interface Job extends JobOwner {
   agent?: string;
   pending?: number;
   workflow?: {
+    line?: string;
+    lineZh?: string;
     run: string;
     name: string;
     result?: string;
@@ -146,6 +151,8 @@ interface Entry {
   command: string;
   started: number;
   path: string;
+  stderrPath?: string;
+  separateStderr?: boolean;
   child?: ChildProcess;
   pid?: number;
   shellExited?: boolean;
@@ -162,6 +169,7 @@ interface Entry {
   finished: boolean;
   interrupt?: () => void;
   report?: string;
+  releaseSlot?: () => void;
 }
 export interface CommandTree {
   record(ended: number): boolean;
@@ -173,6 +181,10 @@ export interface JobProcessOptions extends CommandProcessOptions {
     pid: number;
     started: number;
   }) => CommandTree | undefined;
+  /** Environment variables added to every command started for a workflow run. */
+  workflowEnv?: (
+    workflowExecutionId: string,
+  ) => Record<string, string | undefined> | undefined;
 }
 const windowsTree = (shell: {
   pid: number;
@@ -183,7 +195,9 @@ const windowsTree = (shell: {
 };
 export interface ExecuteResult {
   output: string;
+  stderr?: string;
   exit_code?: number;
+  timedOut?: boolean;
   job?: Job;
   how?: string;
   execution?: CommandExecution;
@@ -201,7 +215,17 @@ function readHead(
     const fd = openSync(path, 'r');
     try {
       const size = statSync(path).size;
-      const data = Buffer.alloc(Math.min(size, limit + MAX_SECRET));
+      const extra = secretByteLookaheadOf(shown);
+      const maxRead =
+        extra === undefined
+          ? size
+          : extra === 0
+            ? limit
+            : Math.min(
+                size,
+                limit + Math.max(SECRET_BOUNDARY_LOOKAHEAD, extra),
+              );
+      const data = Buffer.alloc(Math.min(size, maxRead));
       const read = readSync(fd, data, 0, data.length, 0);
       const cutEnd = size > read;
       const text = decodeOutput(data.subarray(0, read), { cutEnd });
@@ -219,26 +243,6 @@ function readHead(
   } catch {
     return '';
   }
-}
-/** A foreground command that starts by sleeping this long or longer is refused. */
-export const LONG_SLEEP_SECONDS = 25;
-const LEADING_SLEEP =
-  /^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|"']+)\s*(?:&&|;)\s*)*(sleep\s+(\d+(?:\.\d*)?))[ \t]*(?:(?:&&|;|\|\||\n)\s*([\s\S]*?))?\s*$/;
-/**
- * The sleep a command starts with, after any `cd <folder> &&`, and what it goes on to run.
- * Its time is a plain number of seconds. A sleep put in the background (`sleep 30 &`) or
- * piped is not one: the command does not wait for it.
- */
-export function leadingSleep(
-  command: string,
-): { seconds: number; sleep: string; rest: string } | undefined {
-  const match = LEADING_SLEEP.exec(command);
-  if (!match) return undefined;
-  return {
-    seconds: Number(match[2]),
-    sleep: match[1]!.replace(/\s+/g, ' '),
-    rest: (match[3] ?? '').trim(),
-  };
 }
 export function elapsed(job: Job): string {
   const seconds = Math.floor(((job.ended ?? Date.now()) - job.started) / 1000);
@@ -336,19 +340,23 @@ export function commandAnswer(
 }
 const RESULT_NOTICE_BYTES = 32_768;
 export const REPORT_NOTICE_CHARS = 8_192;
-const REPORT_KEPT_CHARS = 65_536;
 const AGENT_TAIL_BYTES = 4_096;
 /** What the model's notice starts with: the job's line and, when agents of a workflow's run gave no result, how many. */
+function agentJobLine(job: Job): string {
+  return job.kind === 'agent' && job.agent && !job.workflow
+    ? `${jobLine(job)} · agent ${job.agent}`
+    : jobLine(job);
+}
 function noticeHead(job: Job): string {
   const { returned, without } = job.workflow?.agents ?? {};
   return without
-    ? `${jobLine(job)}\nSubagents: ${returned} handed back a result, ${without} ended without one. /workflow_runs/${job.workflow!.run}/run.json has each one's state and error.`
-    : jobLine(job);
+    ? `${agentJobLine(job)}\nSubagents: ${returned} handed back a result, ${without} ended without one. /workflow_runs/${job.workflow!.run}/run.json has each one's state and error.`
+    : agentJobLine(job);
 }
-/** `mask`: what the model may read of an output. Saved secrets first: the generic mask can cut one in two. */
+/** `mask`: what the model may read of an output (saved secrets only; raw text stays verbatim). */
 export function jobNotice(
   job: Job,
-  mask: (text: string) => string = redact,
+  mask: (text: string) => string = identityShown,
 ): string {
   if (job.workflow?.result && job.status === 'done')
     try {
@@ -365,7 +373,7 @@ export function jobNotice(
   if (job.kind === 'agent' && job.report !== undefined) {
     const report = job.report.trimEnd();
     const chars = Array.from(report);
-    return `${jobLine(job)}\nReport:\n${
+    return `${agentJobLine(job)}\nReport:\n${
       chars.length > REPORT_NOTICE_CHARS
         ? chars.slice(0, REPORT_NOTICE_CHARS).join('') +
           `\n… the report goes on; the whole of it ends ${job.virtualPath}`
@@ -384,7 +392,14 @@ export function jobNotice(
       (job.kind === 'call'
         ? mask(plainJobOutput(readFileSync(job.outputPath, 'utf8')).trimEnd())
         : shownEnd(
-            outputTail(job.outputPath, tail + MAX_SECRET),
+            outputTail(
+              job.outputPath,
+              (() => {
+                const extra = secretByteLookaheadOf(mask);
+                if (extra === undefined) return statSync(job.outputPath).size;
+                return tail + Math.max(SECRET_BOUNDARY_LOOKAHEAD, extra);
+              })(),
+            ),
             tail,
             mask,
           )) || '(empty)';
@@ -430,7 +445,7 @@ export class JobRegistry {
     own?: readonly string[],
     screen?: ScreenRows,
     redacted?: (one: Redacted) => void,
-  ) => string = (text) => text;
+  ) => string = identityShown;
   private entries = new Set<Entry>();
   private jobs = new Map<string, Entry>();
   private executions = new Map<string, Entry>();
@@ -449,6 +464,11 @@ export class JobRegistry {
   private ended: { sequence: number; job: Job }[] = [];
   private run = 0;
   private closed = false;
+  private activeSlots = 0;
+  private slotWaiters: Array<{
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  }> = [];
   private monitor: NodeJS.Timeout;
   readonly folder: string;
   /**
@@ -466,9 +486,11 @@ export class JobRegistry {
       job: Job,
     ) => void = () => {},
     readonly maxRunning = 16,
-    readonly outputLimit = JobRegistry.outputLimit(),
+    readonly outputLimit = Infinity,
     private readonly processOptions: JobProcessOptions = {},
   ) {
+    if (!Number.isSafeInteger(maxRunning) || maxRunning < 1)
+      throw new Error('maxRunning must be a positive integer');
     if (process.platform === 'win32' && !processOptions.commandTree) {
       this.processOptions = { ...processOptions, commandTree: windowsTree };
       void loadChildrenApi().catch(() => {});
@@ -500,23 +522,17 @@ export class JobRegistry {
       return undefined;
     }
   }
-  static outputLimit(): number {
-    const value = Number(process.env.CIRCLE_JOB_OUTPUT_LIMIT_MB);
-    return (Number.isFinite(value) && value > 0 ? value : 1024) * 1024 * 1024;
-  }
   private tick(): void {
     for (const entry of this.entries) {
       if (entry.finished) continue;
       if (!entry.stopPromise) {
-        let size = 0;
         try {
-          size = statSync(entry.path).size;
+          statSync(entry.path);
         } catch {
           void this.stopEntry(entry, 'output unavailable');
           continue;
         }
-        if (size > this.outputLimit) void this.stopEntry(entry, 'output limit');
-        else if (entry.deadline && Date.now() >= entry.deadline)
+        if (entry.deadline && Date.now() >= entry.deadline)
           void this.stopEntry(entry, 'timeout');
         // A custom transport owns its output closure and descendant observation.
         // PID disappearance cannot prove that its final log has flushed.
@@ -525,38 +541,97 @@ export class JobRegistry {
       }
     }
   }
-  private checkCapacity(kind: Job['kind']): void {
+  private releaseSlot(): void {
+    const next = this.slotWaiters.shift();
+    if (next) {
+      next.resolve();
+      return;
+    }
+    if (this.activeSlots > 0) this.activeSlots--;
+  }
+  /**
+   * Acquires one non-agent concurrency slot. When `maxRunning` slots are busy, waits FIFO
+   * until a slot frees up instead of rejecting or dropping jobs.
+   */
+  private acquireSlot(signal?: AbortSignal): Promise<() => void> {
+    if (this.closed)
+      return Promise.reject(new Error('background jobs are closed'));
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      this.releaseSlot();
+    };
+    if (this.activeSlots < this.maxRunning) {
+      this.activeSlots++;
+      return Promise.resolve(release);
+    }
+    return new Promise<() => void>((resolve, reject) => {
+      const onAbort = () => {
+        const index = this.slotWaiters.indexOf(waiter);
+        if (index >= 0) this.slotWaiters.splice(index, 1);
+        reject(signal!.reason);
+      };
+      const waiter = {
+        resolve: () => {
+          signal?.removeEventListener('abort', onAbort);
+          if (this.closed) {
+            this.releaseSlot();
+            reject(new Error('background jobs are closed'));
+            return;
+          }
+          if (signal?.aborted) {
+            this.releaseSlot();
+            reject(signal.reason);
+            return;
+          }
+          resolve(release);
+        },
+        reject: (error: unknown) => {
+          signal?.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      };
+      this.slotWaiters.push(waiter);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+  private assertOpen(): void {
     if (this.closed) throw new Error('background jobs are closed');
-    if (kind === 'agent') return;
-    const count = [...this.entries].filter(
-      (entry) =>
-        !entry.finished &&
-        ((entry.job && entry.job.kind !== 'agent') || entry.reserved),
-    ).length;
-    if (count >= this.maxRunning)
-      throw new Error(`${this.maxRunning} background jobs are already running`);
   }
   /** The output of what still runs, whose files are watched, and of what is still to be told. */
   private neededOutput(): Set<string> {
     return new Set(
       [
-        ...[...this.entries, ...this.leftovers].map((entry) => entry.path),
+        ...[...this.entries, ...this.leftovers].flatMap((entry) =>
+          entry.stderrPath ? [entry.path, entry.stderrPath] : [entry.path],
+        ),
         ...[...this.notices.values()].flat().map((job) => job.outputPath),
       ].map((path) => basename(path)),
     );
   }
-  private entry(command: string, owner: JobOwner): Entry {
+  private entry(
+    command: string,
+    owner: JobOwner,
+    separateStderr = false,
+  ): Entry {
     let settle!: () => void;
     const settled = new Promise<void>((resolve) => {
       settle = resolve;
     });
     const path = outputFile(this.folder, ++this.run, owner.sessionId);
     writeFileSync(path, '', { mode: 0o600 });
+    const stderrPath = separateStderr
+      ? path.replace(/\.log$/, '.stderr.log')
+      : undefined;
+    if (stderrPath) writeFileSync(stderrPath, '', { mode: 0o600 });
     const entry: Entry = {
       command,
       started: Date.now(),
       owner: structuredClone(owner),
       path,
+      ...(stderrPath ? { stderrPath, separateStderr: true } : {}),
       controller: new AbortController(),
       settled,
       settle,
@@ -587,10 +662,11 @@ export class JobRegistry {
       ...entry.owner,
       id,
       kind,
-      title: (origin?.description?.trim() || command || 'command')
-        .replace(/\s+/g, ' ')
-        .slice(0, 160),
-      ...(command ? { command: command.slice(0, 4000) } : {}),
+      title: (origin?.description?.trim() || command || 'command').replace(
+        /\s+/g,
+        ' ',
+      ),
+      ...(command ? { command } : {}),
       status: 'running',
       reason: '',
       started: entry.started,
@@ -611,23 +687,17 @@ export class JobRegistry {
     this.emit('job_started', job);
     return job;
   }
-  /** What a command printed first, as its call answers with it: raw, and no saved secret in it is cut in two. */
+  /** What a command printed first, as its call answers with it: raw device/host output without secret masking. */
   private head(entry: Entry): string {
-    const { origin, sessionId } = entry.owner;
-    return readHead(entry.path, RESULT_BYTES, (text) =>
-      this.redact(text, origin?.executionSessionId ?? sessionId),
-    );
+    return readHead(entry.path, RESULT_BYTES, identityShown);
   }
-  /** Saved secrets first: the generic mask can cut one in two, and the rest is not recognised. */
+  /** Saved secrets only: raw model-facing job output is not heuristically masked. */
   private masked(text: string, sessionId: string): string {
-    return redact(this.redact(text, sessionId));
+    return this.redact(text, sessionId);
   }
   /** The last line of what a job says is what its row shows. */
   private said(job: Job, text: string): void {
-    job.detail = this.masked(text, job.sessionId)
-      .split('\n')
-      .at(-1)
-      ?.slice(0, 200);
+    job.detail = this.masked(text, job.sessionId).split('\n').at(-1);
     this.emit('job_updated', job);
   }
   private emit(
@@ -735,7 +805,6 @@ export class JobRegistry {
           if ((start === 0 || first > 0) && end > first) {
             const safe = workflowOutputPreview(
               mask(plainJobOutput(text.slice(first, end))),
-              entry.command,
             );
             view.output = safe.trimEnd();
           }
@@ -807,6 +876,7 @@ export class JobRegistry {
       // Its output is kept for a time from now on, also when it was quiet before
       const now = new Date();
       utimesSync(entry.path, now, now);
+      if (entry.stderrPath) utimesSync(entry.stderrPath, now, now);
     } catch {
       /* The output is gone. */
     }
@@ -831,10 +901,7 @@ export class JobRegistry {
     if (job) {
       job.ended = Date.now();
       if (entry.report !== undefined)
-        job.report = this.masked(entry.report, job.sessionId).slice(
-          0,
-          REPORT_KEPT_CHARS,
-        );
+        job.report = this.masked(entry.report, job.sessionId);
       job.reason = entry.reason ?? 'exit';
       job.exitCode = entry.exitCode;
       job.status = [
@@ -856,6 +923,9 @@ export class JobRegistry {
       this.emit('job_ended', job);
     }
     if (!this.leftovers.has(entry) && !entry.stopPromise) entry.tree?.dispose();
+    const releaseSlot = entry.releaseSlot;
+    entry.releaseSlot = undefined;
+    releaseSlot?.();
     entry.settle();
     this.changes.emit('change');
   }
@@ -970,6 +1040,7 @@ export class JobRegistry {
     command: string,
     owner: JobOwner,
     given?: NodeJS.ProcessEnv,
+    separateStderr = false,
   ): Entry {
     if (owner.origin?.toolCallId && owner.origin.userShellId)
       throw new Error('a command cannot have both tool and human origins');
@@ -991,7 +1062,17 @@ export class JobRegistry {
         ? privateCommand(command)
         : undefined;
     const env = given ?? shellEnvironment();
-    const entry = this.entry(command, owner);
+    const extraWorkflowEnv = owner.origin?.identity?.workflowExecutionId
+      ? this.processOptions.workflowEnv?.(
+          owner.origin.identity.workflowExecutionId,
+        )
+      : undefined;
+    const childEnv: NodeJS.ProcessEnv = {
+      ...env,
+      ...identityEnvironment(owner.origin?.identity),
+      ...(extraWorkflowEnv ?? {}),
+    };
+    const entry = this.entry(command, owner, separateStderr);
     owner = entry.owner;
     const execution: CommandExecution = {
       executionId: randomUUID(),
@@ -1031,10 +1112,7 @@ export class JobRegistry {
             },
             command,
             cwd: this.sandbox.workspace,
-            env: {
-              ...env,
-              ...identityEnvironment(owner.origin?.identity),
-            },
+            env: childEnv,
             outputPath: entry.path,
             signal: entry.controller.signal,
           });
@@ -1108,26 +1186,36 @@ export class JobRegistry {
       confined = confinement?.wrap({
         ...shellProgram(command),
         ...(hidden ? { args: hidden.args } : {}),
-        env: { ...given, ...identityEnvironment(owner.origin?.identity) },
+        env: {
+          ...given,
+          ...identityEnvironment(owner.origin?.identity),
+          ...(extraWorkflowEnv ?? {}),
+        },
         cwd: this.sandbox.workspace,
-        streams: [entry.path],
+        streams: entry.stderrPath
+          ? [entry.path, entry.stderrPath]
+          : [entry.path],
       });
     } catch (error) {
       this.entries.delete(entry);
       rmSync(entry.path, { force: true });
+      if (entry.stderrPath) rmSync(entry.stderrPath, { force: true });
       throw error;
     }
     const fd = openSync(entry.path, 'a', 0o600);
+    const errFd = entry.stderrPath
+      ? openSync(entry.stderrPath, 'a', 0o600)
+      : undefined;
     try {
       const stdio: StdioOptions = [
         'ignore',
         fd,
-        fd,
+        errFd ?? fd,
         ...(hidden ? (['pipe'] as const) : []),
       ];
       const own = {
         cwd: this.sandbox.workspace,
-        env: { ...env, ...identityEnvironment(owner.origin?.identity) },
+        env: childEnv,
         detached: process.platform !== 'win32',
         stdio,
       };
@@ -1157,7 +1245,7 @@ export class JobRegistry {
       execution.status = 'running';
       this.executionChanged(entry);
       child.once('error', (error) => {
-        writeFileSync(entry.path, redact(error.message), { flag: 'a' });
+        writeFileSync(entry.path, error.message, { flag: 'a' });
         // A command that never started has no `exit`, and a stop under way waits for one
         entry.shellExited = true;
         entry.reason = 'spawn error';
@@ -1185,6 +1273,7 @@ export class JobRegistry {
       throw error;
     } finally {
       closeSync(fd);
+      if (errFd !== undefined) closeSync(errFd);
     }
     return entry;
   }
@@ -1196,13 +1285,21 @@ export class JobRegistry {
     env?: NodeJS.ProcessEnv,
   ): Promise<Job> {
     signal?.throwIfAborted();
-    this.checkCapacity('shell');
-    if (
-      timeout !== undefined &&
-      (!Number.isFinite(timeout) || timeout < 0 || timeout > 86_400)
-    )
-      throw new Error('background timeout must be between 0 and 86400 seconds');
-    const entry = this.launch(command, owner, env);
+    if (timeout !== undefined && (!Number.isFinite(timeout) || timeout < 0))
+      throw new Error(
+        'background timeout must be a non-negative number of seconds',
+      );
+    const releaseSlot = await this.acquireSlot(signal);
+    let entry: Entry;
+    try {
+      this.assertOpen();
+      signal?.throwIfAborted();
+      entry = this.launch(command, owner, env);
+    } catch (error) {
+      releaseSlot();
+      throw error;
+    }
+    entry.releaseSlot = releaseSlot;
     entry.reserved = true;
     if (timeout) entry.deadline = Date.now() + timeout * 1000;
     this.publish(entry, 'shell');
@@ -1234,18 +1331,32 @@ export class JobRegistry {
     timeout?: number,
     defaultTimeout = 120_000,
     env?: NodeJS.ProcessEnv,
+    options?: { wholeOutput?: boolean; separateStderr?: boolean },
   ): Promise<ExecuteResult> {
     if (this.closed) throw new Error('background jobs are closed');
+    /** Node.js 32-bit signed millisecond timer ceiling in whole seconds. */
+    const maxSeconds = Math.floor(2_147_483_647 / 1000);
     if (
       timeout !== undefined &&
-      (!Number.isFinite(timeout) || timeout <= 0 || timeout > 600)
+      (!Number.isFinite(timeout) || timeout <= 0 || timeout > maxSeconds)
     )
       throw new Error(
-        'foreground timeout must be positive and at most 600 seconds',
+        `foreground timeout must be positive and at most ${maxSeconds} seconds`,
       );
     signal.throwIfAborted();
-    if (this.processOptions.commandLauncher) this.checkCapacity('shell');
-    const entry = this.launch(command, owner, env);
+    const releaseSlot = this.processOptions.commandLauncher
+      ? await this.acquireSlot(signal)
+      : undefined;
+    let entry: Entry;
+    try {
+      this.assertOpen();
+      signal.throwIfAborted();
+      entry = this.launch(command, owner, env, options?.separateStderr);
+    } catch (error) {
+      releaseSlot?.();
+      throw error;
+    }
+    if (releaseSlot) entry.releaseSlot = releaseSlot;
     const sequence = this.endSequence;
     let awakened: Job[] = [];
     const sleeping = /^\s*sleep\s+\d+(?:\.\d+)?[smhd]?\s*$/.test(command);
@@ -1315,6 +1426,15 @@ export class JobRegistry {
             `\nCommand continues in background: ${jobLine(entry.job)}. A notice will arrive when it ends; do not poll or sleep.`,
         };
       }
+      const whole = options?.wholeOutput === true;
+      const readWhole = (filePath: string): string => {
+        try {
+          return decodeOutput(readFileSync(filePath));
+        } catch {
+          return '';
+        }
+      };
+      const stderr = entry.stderrPath ? readWhole(entry.stderrPath) : undefined;
       const { size } = statSync(entry.path);
       return {
         execution: entry.execution
@@ -1323,12 +1443,16 @@ export class JobRegistry {
         output:
           (awakened.length
             ? `Stopped waiting because background jobs ended: ${awakened.map((job) => `${job.id} ${job.status}`).join(', ')}. Their notices reach the next model request.`
-            : this.head(entry)) +
-          (size > RESULT_BYTES
+            : whole
+              ? readWhole(entry.path)
+              : this.head(entry)) +
+          (!whole && size > RESULT_BYTES
             ? `\nOutput continues in /background_jobs/${this.runName}/${entry.path.split(/[\\/]/).at(-1)}`
             : '') +
           (entry.reason ? `\nCommand ended: ${entry.reason}` : ''),
+        ...(stderr !== undefined ? { stderr } : {}),
         exit_code: awakened.length ? 0 : (entry.exitCode ?? 130),
+        ...(entry.reason === 'timeout' ? { timedOut: true } : {}),
       };
     } catch (error) {
       if (entry.failure) {
@@ -1379,7 +1503,7 @@ export class JobRegistry {
     agent?: string,
     options: { workflow?: Job['workflow']; failure?: string } = {},
   ): Job {
-    this.checkCapacity('agent');
+    this.assertOpen();
     const entry = this.entry(title, owner);
     const job = this.publish(entry, 'agent', undefined, agent);
     if (options.workflow) job.workflow = { ...options.workflow };
@@ -1415,7 +1539,7 @@ export class JobRegistry {
     owner: JobOwner,
     run: (signal: AbortSignal, log: (text: string) => void) => Promise<string>,
   ): Job {
-    this.checkCapacity('call');
+    this.assertOpen();
     const entry = this.entry(title, owner);
     const job = this.publish(entry, 'call');
     const log = (text: string): void => {
@@ -1423,6 +1547,8 @@ export class JobRegistry {
     };
     void Promise.resolve()
       .then(async () => {
+        entry.releaseSlot = await this.acquireSlot(entry.controller.signal);
+        this.assertOpen();
         entry.controller.signal.throwIfAborted();
         const text = await run(entry.controller.signal, log);
         writeFileSync(entry.path, this.masked(text, job.sessionId) + '\n', {
@@ -1430,7 +1556,7 @@ export class JobRegistry {
         });
       })
       .catch((error: unknown) => {
-        if (!entry.controller.signal.aborted) {
+        if (!entry.controller.signal.aborted && !this.closed) {
           entry.reason = 'call error';
           writeFileSync(
             entry.path,
@@ -1446,14 +1572,18 @@ export class JobRegistry {
     return { ...job };
   }
   startWatch(watch: Watch, owner: JobOwner, source = ''): Job {
-    this.checkCapacity('watch');
+    this.assertOpen();
     const entry = this.entry(watch.title, owner);
     entry.watch = watch;
     entry.deadline = Date.now() + watch.deadline;
     const job = this.publish(entry, 'watch');
     job.source = source;
-    void pollWatch(watch, entry.controller.signal)
-      .then((result) => {
+    void Promise.resolve()
+      .then(async () => {
+        entry.releaseSlot = await this.acquireSlot(entry.controller.signal);
+        this.assertOpen();
+        entry.controller.signal.throwIfAborted();
+        const result = await pollWatch(watch, entry.controller.signal);
         if (!entry.controller.signal.aborted && !entry.finished) {
           const text =
             typeof result === 'string' ? result : JSON.stringify(result);
@@ -1463,7 +1593,7 @@ export class JobRegistry {
         }
       })
       .catch((error: unknown) => {
-        if (!entry.controller.signal.aborted) {
+        if (!entry.controller.signal.aborted && !this.closed) {
           entry.reason = 'watch error';
           writeFileSync(
             entry.path,
@@ -1627,22 +1757,51 @@ export class JobRegistry {
       pending.filter((job) => !taken.includes(job)),
     );
     if (!taken.length) return [];
-    const mask = (text: string) => this.masked(text, sessionId);
+    const mask = withSecretLookahead(
+      (text: string) => this.masked(text, sessionId),
+      () => secretLookahead(this.redact),
+      () => secretByteLookaheadOf(this.redact),
+    );
+    const noticeMaskFor = (job: Job) =>
+      job.kind === 'shell' ? identityShown : mask;
+    const numbered = taken.filter(
+      (j) => j.workflow?.line || j.workflow?.lineZh,
+    );
+    const details = numbered
+      .map((j) => j.report || jobNotice(j, noticeMaskFor(j)))
+      .join('\n');
+    const resultLine =
+      taken.some((j) => j.workflow?.line) &&
+      taken.map((j) => j.workflow?.line ?? noticeLine(j)).join('\n');
+    const resultLineZh =
+      taken.some((j) => j.workflow?.lineZh) &&
+      taken
+        .map((j) => j.workflow?.lineZh ?? j.workflow?.line ?? noticeLine(j))
+        .join('\n');
     const commandExecutions = taken.flatMap((job) => {
       const receipt = commandExecutionReceipt(job.execution);
       return receipt ? [receipt] : [];
     });
+    const reminderBody = `<system-reminder data-source="circle-jobs">\n${taken
+      .map((job) => {
+        const notice = escapeReminder(jobNotice(job, noticeMaskFor(job)));
+        return job.kind === 'shell' ? notice : this.redact(notice, sessionId);
+      })
+      .join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`;
     return [
       {
         id: randomUUID(),
         role: 'user',
-        content: this.redact(
-          // What a job printed or reported is not Circle's: it cannot end the notice early
-          `<system-reminder data-source="circle-jobs">\n${taken.map((job) => escapeReminder(jobNotice(job, mask))).join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`,
-          sessionId,
-        ),
+        content: reminderBody,
         display: this.redact(taken.map(noticeLine).join('\n'), sessionId),
         internal: 'job_notice',
+        ...(resultLine || resultLineZh
+          ? {
+              ...(resultLine ? { resultLine: mask(resultLine) } : {}),
+              ...(resultLineZh ? { resultLineZh: mask(resultLineZh) } : {}),
+              jobDetails: mask(details),
+            }
+          : {}),
         ...(commandExecutions.length ? { commandExecutions } : {}),
       },
     ];
@@ -1654,7 +1813,7 @@ export class JobRegistry {
   ): Promise<Job[]> {
     const known = ids.filter((id) => this.jobs.has(id));
     if (!known.length) throw new Error('none of these jobs exist');
-    const deadline = Date.now() + Math.max(1, Math.min(600, timeout)) * 1000;
+    const deadline = Date.now() + Math.max(1, timeout) * 1000;
     while (Date.now() < deadline) {
       signal.throwIfAborted();
       const jobs = known.map((id) => this.get(id)!).filter(Boolean);
@@ -1665,6 +1824,10 @@ export class JobRegistry {
   }
   async close(): Promise<Job[]> {
     this.closed = true;
+    const closedError = new Error('background jobs are closed');
+    while (this.slotWaiters.length) {
+      this.slotWaiters.shift()!.reject(closedError);
+    }
     const running = this.list().filter((job) => job.status === 'running');
     await Promise.all(
       [...this.entries].map((entry) => this.stopEntry(entry, 'exit')),

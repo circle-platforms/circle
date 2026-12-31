@@ -1,5 +1,5 @@
 import { homedir } from 'node:os';
-import { join, sep } from 'node:path';
+import { sep } from 'node:path';
 
 /**
  * Plan mode's plan: one Markdown file for each conversation, in the project's data folder
@@ -9,8 +9,6 @@ import { join, sep } from 'node:path';
 export const PLAN_FOLDER = 'session_plans';
 export const planFile = (sessionId: string): string =>
   `/${PLAN_FOLDER}/${sessionId}.md`;
-export const planPath = (dataDir: string, sessionId: string): string =>
-  join(dataDir, PLAN_FOLDER, `${sessionId}.md`);
 /** The session whose plan a path the model wrote names, as the model wrote it. */
 export function planSession(path: string): string | undefined {
   return new RegExp(`^/*${PLAN_FOLDER}[\\\\/]([\\w-]+)\\.md$`).exec(path)?.[1];

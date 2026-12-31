@@ -4,9 +4,6 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import { projectDataDir } from '../../../src/paths.js';
 import { PLAN_FOLDER } from '../../../src/plan_file.js';
 
-/** Larger than any plan or note; a file past it is not one Circle wrote to be read here. */
-export const PLAN_FOLDER_MAX_BYTES = 2 * 1024 * 1024;
-
 /**
  * A file of a conversation's plan folder, named as the model names it
  * (`/session_plans/<name>`), read for the window to show. The folder is Circle's, in its
@@ -17,7 +14,7 @@ export async function readPlanFolderFile(
   workspace: string,
   home: string,
   file: string,
-  maxBytes = PLAN_FOLDER_MAX_BYTES,
+  maxBytes = Infinity,
 ): Promise<{ file: string; text: string; updatedAt: string }> {
   const name = new RegExp(`^/*${PLAN_FOLDER}[\\\\/]([^\\\\/]+)$`).exec(
     file,

@@ -141,7 +141,7 @@ jobs:
         timeout-minutes: 5
       - name: Verify native developer tool resources
         timeout-minutes: 5
-        run: node --test apps/desktop/test/developer-toolchain.test.mjs apps/desktop/test/journey-platform.test.mjs
+        run: node apps/desktop/scripts/runtime-tests.mjs --prepare-only
       - run: npm --prefix apps/desktop run test:runtime
         # Bound leaked native handles without forcing tests to report success.
         timeout-minutes: 20
@@ -334,7 +334,10 @@ jobs:
         with:
           path: apps/desktop/dist/tools
           key: developer-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/scripts/developer-toolchain.mjs') }}
-      - run: npm --prefix apps/desktop run test:runtime
+      - name: Verify native developer tool resources
+        timeout-minutes: 5
+        run: node apps/desktop/scripts/runtime-tests.mjs --prepare-only
+      - run: node apps/desktop/scripts/runtime-tests.mjs --rows
         # Bound leaked native handles without forcing tests to report success.
         timeout-minutes: 20
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -390,7 +393,7 @@ jobs:
           & "$env:USERPROFILE\.dotnet\tools\wix.exe" extension add --global WixToolset.UI.wixext/5.0.2
       - name: Verify native developer tool resources
         timeout-minutes: 5
-        run: node --test apps/desktop/test/developer-toolchain.test.mjs apps/desktop/test/journey-platform.test.mjs
+        run: node apps/desktop/scripts/runtime-tests.mjs --prepare-only
       - run: npm --prefix apps/desktop run package
       - run: node apps/desktop/test/developer-toolchain-smoke.mjs
       - name: Exercise the development application on Windows
@@ -435,6 +438,84 @@ jobs:
         run: npm --prefix apps/desktop run package:msi
       - name: Inspect the compiled MSI
         run: npm --prefix apps/desktop run test:msi
+      # Issue #738: verify in-place upgrade from released 1.28.2 MSI preserves user data and SQLite schema
+      - name: Upgrade from released 1.28.2 MSI and verify data preservation
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (node -p "require('./package.json').version").Trim()
+          $newMsi = Join-Path $env:GITHUB_WORKSPACE "apps/desktop/out/circle-desktop-$version-windows-x64.msi"
+          $oldMsi = Join-Path $env:RUNNER_TEMP 'circle-desktop-1.28.2-windows-x64.msi'
+          $oldSha = Join-Path $env:RUNNER_TEMP 'circle-desktop-1.28.2-windows-x64.msi.sha256'
+          $oldUrl = '${{ github.server_url }}/${{ github.repository }}/releases/download/v1.28.2/circle-desktop-1.28.2-windows-x64.msi'
+          Invoke-WebRequest -Uri $oldUrl -OutFile $oldMsi
+          Invoke-WebRequest -Uri "$oldUrl.sha256" -OutFile $oldSha
+          $expectedHash = ((Get-Content $oldSha -Raw).Trim() -split '\s+')[0].ToLowerInvariant()
+          $actualHash = (Get-FileHash $oldMsi -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualHash -ne $expectedHash) { throw "1.28.2 MSI sha256 mismatch: $actualHash != $expectedHash" }
+
+          $dataDir = Join-Path $env:APPDATA 'Circle'
+          $runtimeHome = Join-Path $dataDir 'runtime-home'
+          $dbPath = Join-Path $runtimeHome 'circle.sqlite'
+          $installLog1 = Join-Path $env:RUNNER_TEMP 'msi-install-1.28.2.log'
+          $upgradeLog = Join-Path $env:RUNNER_TEMP 'msi-upgrade-from-1.28.2.log'
+          $removeLog = Join-Path $env:RUNNER_TEMP 'msi-remove-after-1.28.2-upgrade.log'
+
+          try {
+            $p1 = Start-Process msiexec.exe -ArgumentList @('/i', $oldMsi, '/qn', '/norestart', '/l*v', $installLog1) -Wait -PassThru
+            if ($p1.ExitCode -ne 0) { throw "1.28.2 MSI install exited with $($p1.ExitCode)" }
+            if (-not (Test-Path "$env:ProgramFiles\Circle\Circle.exe")) { throw '1.28.2 Circle.exe missing after install' }
+
+            New-Item -ItemType Directory -Force -Path $runtimeHome | Out-Null
+            $seedScript = Join-Path $env:RUNNER_TEMP 'seed-1282.cjs'
+            @'
+          const { DatabaseSync } = require('node:sqlite');
+          const db = new DatabaseSync(process.argv[2]);
+          db.exec('PRAGMA user_version = 5; CREATE TABLE sessions (id TEXT PRIMARY KEY, workspace TEXT NOT NULL, title TEXT NOT NULL, model TEXT NOT NULL, head TEXT, created REAL NOT NULL, updated REAL NOT NULL, origin_workspace TEXT, parent_id TEXT, agent_summary TEXT, agent_origin TEXT, title_locked INTEGER NOT NULL DEFAULT 0); CREATE TABLE checkpoints (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, parent TEXT, message TEXT NOT NULL, created REAL NOT NULL);');
+          db.prepare('INSERT INTO sessions (id, workspace, title, model, head, created, updated) VALUES (?, ?, ?, ?, ?, ?, ?)').run('s-1282', 'C:\\ws', 'kept-session', 'm', 'cp-1', 1, 1);
+          db.prepare('INSERT INTO checkpoints (id, session_id, parent, message, created) VALUES (?, ?, ?, ?, ?)').run('cp-1', 's-1282', null, JSON.stringify({ id: 'm1', role: 'user', content: 'kept-from-1.28.2' }), 1);
+          db.close();
+          '@ | Set-Content -Path $seedScript -Encoding utf8
+            node $seedScript $dbPath
+            if ($LASTEXITCODE -ne 0) { throw "seed-1282.cjs failed with exit code $LASTEXITCODE" }
+            $beforeDbHash = (Get-FileHash $dbPath -Algorithm SHA256).Hash
+
+            $p2 = Start-Process msiexec.exe -ArgumentList @('/i', $newMsi, '/qn', '/norestart', '/l*v', $upgradeLog) -Wait -PassThru
+            if ($p2.ExitCode -ne 0) { throw "Upgrade MSI exited with $($p2.ExitCode)" }
+
+            $exeHashInstalled = (Get-FileHash "$env:ProgramFiles\Circle\Circle.exe" -Algorithm SHA256).Hash
+            $exeHashStaged = (Get-FileHash (Join-Path $env:GITHUB_WORKSPACE 'apps/desktop/out/Circle-win32-x64/Circle.exe') -Algorithm SHA256).Hash
+            if ($exeHashInstalled -ne $exeHashStaged) { throw 'Circle.exe hash does not match new build after upgrade' }
+
+            $newStartShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Circle\Circle.lnk'
+            $oldStartShortcut = Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Circle.lnk'
+            $desktopShortcut = Join-Path $env:PUBLIC 'Desktop\Circle.lnk'
+            if (-not (Test-Path $newStartShortcut)) { throw 'New Start Menu shortcut missing after upgrade' }
+            if (Test-Path $oldStartShortcut) { throw 'Old 1.28.2 Start Menu shortcut was not removed by upgrade' }
+            if (-not (Test-Path $desktopShortcut)) { throw 'Desktop shortcut missing after upgrade' }
+
+            $afterDbHash = (Get-FileHash $dbPath -Algorithm SHA256).Hash
+            if ($afterDbHash -ne $beforeDbHash) { throw 'User circle.sqlite bytes changed during MSI upgrade' }
+            $verifyScript = Join-Path $env:RUNNER_TEMP 'verify-1282.mjs'
+            @'
+          import { pathToFileURL } from 'node:url';
+          const { CheckpointStore } = await import(pathToFileURL(process.argv[3]).href);
+          const store = new CheckpointStore(process.argv[2]);
+          const s = store.get('s-1282');
+          if (!s || s.title !== 'kept-session') throw new Error('session missing after upgrade');
+          const msgs = store.messages('s-1282');
+          if (msgs.length !== 1 || msgs[0].content !== 'kept-from-1.28.2') throw new Error('checkpoint missing after upgrade');
+          store.close();
+          '@ | Set-Content -Path $verifyScript -Encoding utf8
+            npx tsx $verifyScript $runtimeHome (Join-Path $env:GITHUB_WORKSPACE 'src/checkpoint_store.ts')
+            if ($LASTEXITCODE -ne 0) { throw "verify-1282.mjs failed with exit code $LASTEXITCODE" }
+          } finally {
+            Start-Process msiexec.exe -ArgumentList @('/x', $newMsi, '/qn', '/norestart', '/l*v', $removeLog) -Wait | Out-Null
+            if (Test-Path $oldMsi) { Start-Process msiexec.exe -ArgumentList @('/x', $oldMsi, '/qn', '/norestart') -Wait | Out-Null }
+            Remove-Item -Force -ErrorAction SilentlyContinue $seedScript, $verifyScript
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $dataDir
+          }
       # The installed MSI updates itself to a newer MSI through the application
       - name: Update the installed application
         timeout-minutes: 15

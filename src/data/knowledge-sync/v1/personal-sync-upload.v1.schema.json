@@ -13,7 +13,7 @@
     },
     "operation_id": {
       "type": "string",
-      "pattern": "^[a-zA-Z0-9_-]{1,128}$"
+      "pattern": "^[a-zA-Z0-9_-]+$"
     },
     "objects": {
       "minItems": 1,
@@ -27,8 +27,7 @@
             "pattern": "^[0-9a-f]{64}$"
           },
           "bytes_base64": {
-            "type": "string",
-            "maxLength": 12582912
+            "type": "string"
           }
         },
         "required": [

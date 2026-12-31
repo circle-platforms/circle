@@ -9,8 +9,6 @@ import {
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { localRealPath } from './instruction_access.js';
-/** Instruction and memory files stop here, with a note when the rest was left out. */
-export const CONTEXT_FILE_CAP = 24_000;
 /**
  * A Markdown text without its block comments: an HTML comment that begins a line, up to the `-->`
  * that ends it. Such a comment is a note for the people who keep the file, and what it holds is
@@ -74,26 +72,22 @@ export function stripBlockComments(text: string, partial = false): string {
   }
   return kept.join('\n');
 }
-/** A file as the prompt has it: its text, how many bytes it would be whole, and whether it was cut at the cap. */
+/** A file as the prompt has it: its text, its byte length, and whether a caller-supplied readLimit stopped the read. */
 export interface CappedText {
   text: string;
   bytes: number;
   truncated: boolean;
 }
-/**
- * No more of a file than this is read. Its comments are taken out before the cap is counted, so
- * more than the cap has to be read; but a file is looked for in every folder above the workspace,
- * and what somebody left in one of them is not read into memory whole.
- */
-const READ_LIMIT = 1_048_576;
+/** Reads a file whole when `limit` is omitted; `limit` exists only for callers that pass one explicitly. */
 export function readStart(
   path: string,
-  limit: number,
+  limit?: number,
 ): { text: string; size: number; truncated: boolean } {
   const file = openSync(path, 'r');
   try {
     const size = fstatSync(file).size;
-    const buffer = Buffer.alloc(Math.min(size, limit));
+    const cap = limit === undefined ? size : Math.min(size, limit);
+    const buffer = Buffer.alloc(cap);
     let read = 0;
     while (read < buffer.length) {
       const count = readSync(file, buffer, read, buffer.length - read, read);
@@ -119,29 +113,25 @@ export interface ReadShape {
 }
 export function readCapped(
   path: string,
-  readLimit = READ_LIMIT,
+  readLimit?: number,
   shape: ReadShape = {},
 ): CappedText {
   const start = readStart(path, readLimit);
-  // The cap counts what goes in: a file whose comments alone take it over the cap is read whole
   const raw = Buffer.from(
     stripBlockComments(
       shape.body ? shape.body(start.text, start.truncated) : start.text,
       start.truncated,
     ),
   );
-  const text = raw.subarray(0, CONTEXT_FILE_CAP).toString('utf8').trim();
-  const truncated = start.truncated || raw.length > CONTEXT_FILE_CAP;
+  const text = raw.toString('utf8').trim();
+  const truncated = start.truncated;
   return {
     text: truncated
-      ? `${text}\n\n${shape.cut ?? `[truncated: instruction file exceeds ${CONTEXT_FILE_CAP} bytes]`}`
+      ? `${text}\n\n${shape.cut ?? '[truncated: instruction file was only partially read; use read_file]'}`
       : text,
     bytes: start.truncated ? start.size : raw.length,
     truncated,
   };
-}
-export function readCappedText(path: string): string {
-  return readCapped(path).text;
 }
 // As bigints: a Windows file id is 64 bits, and as a number neighbouring files' ids can round
 // to the same value, so one would be taken for a copy of the other
@@ -270,17 +260,6 @@ export function workspaceSourcePaths(
   return workspaceSources(workspace, seen, excluded).map(
     (source) => source.path,
   );
-}
-export function memorySourcePaths(
-  workspace: string,
-  home?: string,
-  userHome = homedir(),
-): string[] {
-  const seen = new Set<string>();
-  return [
-    ...personalSourcePaths(home, userHome, seen),
-    ...workspaceSourcePaths(workspace, seen),
-  ];
 }
 /** The names `--no-context-files` leaves out wherever they are: instructions, where MEMORY.md is memory. */
 const INSTRUCTION_NAMES = [

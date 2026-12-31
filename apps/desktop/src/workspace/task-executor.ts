@@ -85,7 +85,7 @@ async function git(
   return (
     await exec('git', ['-C', workspace, ...args], {
       encoding: 'buffer',
-      maxBuffer: 64 * 1024 * 1024,
+      maxBuffer: Infinity,
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env },
     })
   ).stdout;
@@ -312,11 +312,10 @@ export function createAgentTaskExecutor(
             type: 'object',
             additionalProperties: false,
             properties: {
-              operationId: { type: 'string', minLength: 1, maxLength: 256 },
+              operationId: { type: 'string', minLength: 1 },
               tasks: {
                 type: 'array',
                 minItems: 1,
-                maxItems: 100,
                 items: {
                   type: 'object',
                   additionalProperties: false,
@@ -324,7 +323,6 @@ export function createAgentTaskExecutor(
                     key: {
                       type: 'string',
                       pattern: '^[a-zA-Z0-9][a-zA-Z0-9._-]*$',
-                      maxLength: 128,
                     },
                     prompt: { type: 'string', minLength: 1 },
                     access: { enum: ['write', 'readonly'] },

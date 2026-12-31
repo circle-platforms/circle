@@ -13,8 +13,7 @@
             "pattern": "^[0-9a-f]{64}$"
           },
           "bytes_base64": {
-            "type": "string",
-            "maxLength": 12582912
+            "type": "string"
           }
         },
         "required": [

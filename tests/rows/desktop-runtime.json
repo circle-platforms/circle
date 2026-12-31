@@ -1,0 +1,1871 @@
+[
+  {
+    "module": "apps/desktop/src/attention.ts",
+    "export": "attention",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "attention-goal"
+    },
+    "output": {
+      "runEndGoalTells": [],
+      "runErrorGoalTells": [],
+      "reviewed": [],
+      "endedComplete": [["Goal complete", "port the parser · the tests pass"]],
+      "endedImpossibleZh": [
+        ["目标无法达成", "port the parser · the tests pass"]
+      ],
+      "pausedError": [["Goal paused", "port the parser · 429 quota"]],
+      "pausedBudgetZh": [["目标已暂停", "port the parser · 已达到 token 预算"]],
+      "pausedByPerson": [[], [], [], [], []]
+    },
+    "cell": "desktop | goal-notifications | exact",
+    "why": "Every turn of a goal sent 'Circle finished' while the goal went on, and its end sent no notice."
+  },
+  {
+    "module": "apps/desktop/src/workspace/collaboration.ts",
+    "export": "CollaborationScheduler",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "collaboration-lease"
+    },
+    "output": {
+      "liveError": {
+        "has": "already open"
+      },
+      "staleOpened": true
+    },
+    "cell": "desktop | collaboration-lease-heartbeat | stale-reclaimed",
+    "why": "A lease left by a dead process blocked its folder when its pid was reused; heartbeat decides ownership."
+  },
+  {
+    "module": "apps/desktop/src/menu-shortcuts.ts",
+    "export": "windowContextMenu",
+    "input": [
+      {
+        "isEditable": true,
+        "selectionText": "",
+        "editFlags": {
+          "canCut": false,
+          "canCopy": false,
+          "canPaste": true,
+          "canSelectAll": false
+        }
+      }
+    ],
+    "output": [
+      {
+        "command": "cut",
+        "label": "Cut",
+        "enabled": false
+      },
+      {
+        "command": "copy",
+        "label": "Copy",
+        "enabled": false
+      },
+      {
+        "command": "paste",
+        "label": "Paste",
+        "enabled": true
+      },
+      "separator",
+      {
+        "command": "selectAll",
+        "label": "Select All",
+        "enabled": false
+      }
+    ],
+    "cell": "desktop | context-menu-editable | edit-items",
+    "why": "Text fields in the desktop window had no right-click menu."
+  },
+  {
+    "module": "apps/desktop/src/menu-shortcuts.ts",
+    "export": "windowContextMenu",
+    "input": [
+      {
+        "isEditable": false,
+        "selectionText": "x",
+        "editFlags": {
+          "canCut": false,
+          "canCopy": true,
+          "canPaste": false,
+          "canSelectAll": false
+        }
+      }
+    ],
+    "output": [
+      {
+        "command": "copy",
+        "label": "Copy",
+        "enabled": true
+      }
+    ],
+    "cell": "desktop | context-menu-selection | copy-only",
+    "why": "Selected text in the desktop window had no right-click Copy menu."
+  },
+  {
+    "module": "apps/desktop/src/menu-shortcuts.ts",
+    "export": "windowContextMenu",
+    "input": [
+      {
+        "isEditable": false,
+        "selectionText": "",
+        "editFlags": {
+          "canCut": false,
+          "canCopy": false,
+          "canPaste": false,
+          "canSelectAll": false
+        }
+      }
+    ],
+    "output": [],
+    "cell": "desktop | context-menu-empty | no-menu",
+    "why": "Right-clicking outside a field with no selection opens no menu."
+  },
+  {
+    "module": "apps/desktop/src/folder-dialog.ts",
+    "export": "selectedFolder",
+    "input": [
+      {
+        "canceled": false,
+        "filePaths": ["/w/p"]
+      }
+    ],
+    "output": "/w/p",
+    "cell": "desktop | folder-dialog-confirmed | path",
+    "why": "Confirmed folder dialog returns selected path."
+  },
+  {
+    "module": "apps/desktop/src/folder-dialog.ts",
+    "export": "selectedFolder",
+    "input": [
+      {
+        "canceled": true,
+        "filePaths": []
+      }
+    ],
+    "output": null,
+    "cell": "desktop | folder-dialog-canceled | null",
+    "why": "Canceled folder dialog returns null."
+  },
+  {
+    "module": "apps/desktop/src/folder-dialog.ts",
+    "export": "selectedFolder",
+    "input": [
+      {
+        "canceled": false,
+        "filePaths": ["", "  "]
+      }
+    ],
+    "output": {
+      "throws": "folder could not be opened"
+    },
+    "cell": "desktop | folder-dialog-empty-confirm | refused",
+    "why": "Linux folder dialogs returning no path on confirm must fail with an explicit error."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "github-busy-command"
+    },
+    "output": {
+      "bundled": {
+        "statusOk": true,
+        "connectOk": true,
+        "calls": ["status", "status", "connect"],
+        "stillBusy": true
+      },
+      "userExt": {
+        "ok": false,
+        "error": {
+          "has": "a turn is running"
+        }
+      }
+    },
+    "cell": "desktop | github-command-while-busy | bundled-allowed-user-blocked",
+    "why": "Bundled GitHub connection verbs failed with 'a turn is running' while a conversation was busy."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "hub-extension-disable-before-init"
+    },
+    "output": {
+      "ok": true,
+      "before": true,
+      "after": false
+    },
+    "cell": "desktop | hub-extension-toggle-before-init | updated",
+    "why": "Disabling Hub extension before runtime initialization left the snapshot enabled."
+  },
+  {
+    "module": "apps/desktop/src/local-terminals.ts",
+    "export": "LocalTerminals",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "local-terminal-wait-prompt",
+      "prompt": "❯ "
+    },
+    "output": {
+      "atPrompt": {
+        "has": "quiet for 0.3s"
+      },
+      "whileSleeping": {
+        "has": "still going after 2s"
+      },
+      "afterInterrupt": {
+        "has": "quiet for 0.3s"
+      }
+    },
+    "cell": "desktop | local-terminal-wait-unicode-prompt | prompt-and-sleep",
+    "why": "Wait ended on quiet screen during sleep or missed a ❯ prompt."
+  },
+  {
+    "module": "apps/desktop/src/local-terminals.ts",
+    "export": "LocalTerminals",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "local-terminal-wait-prompt",
+      "prompt": "➜  proj git:(main) ✗ "
+    },
+    "output": {
+      "atPrompt": {
+        "has": "quiet for 0.3s"
+      },
+      "whileSleeping": {
+        "has": "still going after 2s"
+      },
+      "afterInterrupt": {
+        "has": "quiet for 0.3s"
+      }
+    },
+    "cell": "desktop | local-terminal-wait-cross-prompt | prompt-and-sleep",
+    "why": "Wait did not recognize a ✗ prompt or ended while sleep held the terminal."
+  },
+  {
+    "module": "apps/desktop/src/workspace/foreground.ts",
+    "export": "shellInForeground",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "shell-in-foreground"
+    },
+    "output": {
+      "linuxSame": true,
+      "linuxOther": false,
+      "linuxError": null,
+      "darwinSame": true,
+      "darwinOther": false,
+      "darwinZero": null,
+      "win32": null,
+      "zeroPid": null
+    },
+    "cell": "desktop | shell-in-foreground | tpgid-check",
+    "why": "Whether a wait ends could not be determined from prompt text alone."
+  },
+  {
+    "module": "apps/desktop/src/local-terminals.ts",
+    "export": "LocalTerminals.typed",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "local-terminal-typed-during-wait"
+    },
+    "output": {
+      "text": {
+        "has": "your wait ended there"
+      },
+      "held": "attach",
+      "otherRows": 0
+    },
+    "cell": "desktop | local-terminal-typed-takeover | own-tab-held",
+    "why": "Typing with another conversation id did not take over a terminal tab during a wait."
+  },
+  {
+    "module": "apps/desktop/src/local-terminals.ts",
+    "export": "LocalTerminals",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "local-terminal-send-exited"
+    },
+    "output": {
+      "exited": true,
+      "command": "echo hi",
+      "restartedMatchesLastWrite": true,
+      "newTyped": {
+        "has": "echo hi\r"
+      },
+      "oldTyped": "",
+      "afterHasOld": false,
+      "afterText": {
+        "has": "terminal 1"
+      }
+    },
+    "cell": "desktop | local-terminal-send-exited | restarted-same-number",
+    "why": "Sending to an exited tab failed or lost its tab number."
+  },
+  {
+    "module": "apps/desktop/src/local-terminals.ts",
+    "export": "LocalTerminals.control",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "local-terminal-control-return"
+    },
+    "output": {
+      "waitText": {
+        "has": "your wait ended there"
+      },
+      "stateAfterReturn1": "operating",
+      "notes1": [
+        {
+          "name": "terminal 1",
+          "resume": true
+        }
+      ],
+      "settled1": "idle",
+      "stateAfterReturn2": "operating",
+      "notes2": [
+        {
+          "name": "terminal 1",
+          "resume": false
+        }
+      ],
+      "settled2": "idle"
+    },
+    "cell": "desktop | local-terminal-give-back | resumed-once",
+    "why": "Giving a taken-over terminal tab back did not resume Circle or settle cleanly."
+  },
+  {
+    "module": "apps/desktop/src/menu-shortcuts.ts",
+    "export": "selectAllMenuItem",
+    "input": ["Select All"],
+    "output": {
+      "label": "Select All"
+    },
+    "cell": "desktop | select-all-menu-item | no-accelerator",
+    "why": "Edit menu Select All registered Ctrl/Cmd+A and intercepted focused input fields."
+  },
+  {
+    "module": "apps/desktop/src/files.ts",
+    "export": "WorkspaceGrants.open",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "workspace-grants-unreadable-subdir"
+    },
+    "output": {
+      "hasNote": true,
+      "hasSecretWhenNonRoot": false
+    },
+    "cell": "desktop | workspace-grants-unreadable-dir | partial-open",
+    "why": "One unreadable subdirectory rejected opening the entire selected folder."
+  },
+  {
+    "module": "apps/desktop/src/policy.ts",
+    "export": "windowFile",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "window-file-stalled-async"
+    },
+    "output": {
+      "scriptBody": "export {}",
+      "scriptType": "text/javascript; charset=utf-8",
+      "rootBody": "<script type=module>",
+      "dir": null,
+      "missing": null
+    },
+    "cell": "desktop | window-file-sync-read | serves-without-async",
+    "why": "Stalled asynchronous archive reads prevented serving the window's own files."
+  },
+  {
+    "module": "apps/desktop/src/quit.ts",
+    "export": "closeForQuit",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "close-for-quit"
+    },
+    "output": {
+      "stalledMessage": {
+        "has": "closing did not finish in time"
+      },
+      "bounded": true,
+      "failedMessage": {
+        "has": "the browser is stuck"
+      }
+    },
+    "cell": "desktop | close-for-quit | bounded-and-error-returned",
+    "why": "A stalled runtime close blocked quit indefinitely during desktop updates."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-begin-session-slow-init"
+    },
+    "output": {
+      "ok": true,
+      "activeMatches": true,
+      "requests": 1
+    },
+    "cell": "desktop | begin-session-slow-init | opens-and-sends",
+    "why": "begin-session failed after 8 seconds when connecting outlasted the first-message wait."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-external-skill-files"
+    },
+    "output": {
+      "m1": {
+        "has": "2\tsecond line"
+      },
+      "c1": {
+        "has": "2\tsecond line"
+      },
+      "scriptContent": "print(2)\n",
+      "c3": {
+        "has": "1\tprint(1)"
+      },
+      "c5": {
+        "has": "notes.md"
+      },
+      "c6": {
+        "has": "granted text"
+      },
+      "c7": {
+        "has": "sibling text"
+      },
+      "c8": {
+        "has": "lacks an exact-file grant"
+      },
+      "notesAfter": "first line\nsecond line\n",
+      "c9": {
+        "has": "private application files cannot be granted"
+      }
+    },
+    "cell": "desktop | external-skill-files | subagent-read-and-boundaries",
+    "why": "Subagents in the desktop could not read installed skill files or write run scratch files."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-external-auto-text-only"
+    },
+    "output": {
+      "plain": {
+        "has": "1\tplain text"
+      },
+      "large": {
+        "has": "1\ta line of the manual"
+      },
+      "keys": {
+        "has": "cannot be granted"
+      },
+      "own": {
+        "has": "cannot be granted"
+      },
+      "alias": {
+        "has": "cannot be granted"
+      },
+      "picture": {
+        "has": "existing text files only"
+      },
+      "folder": {
+        "has": "existing text files only"
+      },
+      "ls": {
+        "has": "lacks an exact-file grant"
+      },
+      "edit": {
+        "has": "lacks an exact-file grant"
+      },
+      "manualCall": {
+        "has": "lacks an exact-file grant"
+      },
+      "plainAfter": "plain text\n"
+    },
+    "cell": "desktop | external-auto-mode | plain-text-read-only",
+    "why": "Auto mode must allow plain text read_file outside workspace and block private files, images, folders, ls, edits, and manual mode."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-external-large-edit-limit"
+    },
+    "output": {
+      "readText": "120001\tline 120001 of the manual\n120002\tline 120002 of the manual",
+      "editError": {
+        "has": "Edited "
+      },
+      "unchanged": false
+    },
+    "cell": "desktop | large-file-read-and-edit-limit | read-and-edit-allowed",
+    "why": "Files over 4 MB now read and edit directly without the removed default size cap."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-clear-or-new",
+      "how": "clear"
+    },
+    "output": {
+      "requests": 3,
+      "text": {
+        "has": "waits for your message"
+      }
+    },
+    "cell": "desktop | goal-cleared-background-job | no-wake",
+    "why": "After clearing a goal, finished background jobs still woke the model."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-clear-or-new",
+      "how": "/new"
+    },
+    "output": {
+      "requests": 3,
+      "text": {
+        "has": "goal cleared · build the parts"
+      },
+      "newText": {
+        "has": "goal cleared · build the parts one after another"
+      }
+    },
+    "cell": "desktop | goal-left-with-new-background-job | no-wake",
+    "why": "After leaving a goal with /new, finished background jobs still woke the model."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-occupied",
+      "mode": "release-regains-goal"
+    },
+    "output": {
+      "whileHeld": true,
+      "afterRelease": {
+        "occupied": false,
+        "status": "paused",
+        "objective": "set in the terminal"
+      },
+      "requests": 1
+    },
+    "cell": "desktop | goal-occupied-release | window-regains-goal",
+    "why": "A conversation released by another Circle stayed unusable in the desktop window."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-occupied",
+      "mode": "takeover-keeps-prompt"
+    },
+    "output": {
+      "sentOk": false,
+      "occupiedAfter": false,
+      "statusAfter": "active",
+      "requests": 2
+    },
+    "cell": "desktop | goal-occupied-takeover | refused-then-resumed",
+    "why": "A prompt sent to a conversation taken over by another Circle vanished silently."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-occupied",
+      "mode": "view-only-hides-goal"
+    },
+    "output": {
+      "whileOccupied": {
+        "occupied": true,
+        "hasGoal": false
+      },
+      "promptOk": false,
+      "promptError": {
+        "has": "open in another"
+      },
+      "pauseError": {
+        "has": "open in another"
+      },
+      "occupiedAfter": false
+    },
+    "cell": "desktop | goal-occupied-view-only | goal-hidden-actions-refused",
+    "why": "A view-only window offered goal controls and dropped prompts silently."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-select-branch"
+    },
+    "output": {
+      "ok": true,
+      "loops": ["look at the queue"],
+      "pauseBy": "branch"
+    },
+    "cell": "desktop | goal-select-branch | keeps-loops-pauses-goal",
+    "why": "Selecting another branch dropped loops and mislabeled the goal pause."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-goal-wait-job-abort"
+    },
+    "output": {
+      "jobs": ["j1 the long check"],
+      "nextInWindow": true,
+      "statusAfterAbort": "active",
+      "waitsAfterAbort": true,
+      "statusAfterPause": "paused",
+      "waitsAfterPause": false
+    },
+    "cell": "desktop | goal-wait-job-abort | stays-waiting",
+    "why": "Abort paused a waiting goal and the UI lacked job name/next check time."
+  },
+  {
+    "module": "apps/desktop/src/goal-state.ts",
+    "export": "afterRuntime",
+    "input": [
+      {
+        "goal": {
+          "id": "g1",
+          "objective": "port the parser",
+          "title": "port the parser",
+          "status": "active",
+          "since": 1000,
+          "ms": 60000
+        },
+        "loops": [
+          {
+            "id": "a",
+            "prompt": "b",
+            "next": 9
+          }
+        ]
+      },
+      "closed"
+    ],
+    "output": {
+      "goal": {
+        "id": "g1",
+        "objective": "port the parser",
+        "title": "port the parser",
+        "status": "paused",
+        "pause": {
+          "by": "closed",
+          "reason": "Circle was closed"
+        },
+        "ms": 60000
+      }
+    },
+    "cell": "desktop | goal-after-runtime-closed | paused-no-loops",
+    "why": "Closed runtime must pause active goal with 'closed' and drop loops."
+  },
+  {
+    "module": "apps/desktop/src/goal-state.ts",
+    "export": "afterRuntime",
+    "input": [
+      {
+        "goal": {
+          "id": "g1",
+          "objective": "port the parser",
+          "title": "port the parser",
+          "status": "active",
+          "since": 1000,
+          "ms": 60000
+        },
+        "loops": [
+          {
+            "id": "a",
+            "prompt": "b",
+            "next": 9
+          }
+        ]
+      },
+      "crashed"
+    ],
+    "output": {
+      "goal": {
+        "id": "g1",
+        "objective": "port the parser",
+        "title": "port the parser",
+        "status": "paused",
+        "pause": {
+          "by": "crashed",
+          "reason": "Circle ended unexpectedly"
+        },
+        "ms": 60000
+      }
+    },
+    "cell": "desktop | goal-after-runtime-crashed | paused-crashed",
+    "why": "A goal left by a killed Circle was shown as closed by the person."
+  },
+  {
+    "module": "apps/desktop/src/goal-state.ts",
+    "export": "afterRuntime",
+    "input": [
+      {
+        "goal": {
+          "id": "g1",
+          "objective": "port the parser",
+          "title": "port the parser",
+          "status": "paused",
+          "pause": {
+            "by": "user",
+            "reason": "paused"
+          },
+          "ms": 60000
+        },
+        "loops": [
+          {
+            "id": "a",
+            "prompt": "b",
+            "next": 9
+          }
+        ]
+      },
+      "crashed"
+    ],
+    "output": {
+      "goal": {
+        "id": "g1",
+        "objective": "port the parser",
+        "title": "port the parser",
+        "status": "paused",
+        "pause": {
+          "by": "user",
+          "reason": "paused"
+        },
+        "ms": 60000
+      }
+    },
+    "cell": "desktop | goal-after-runtime-already-paused | unchanged",
+    "why": "An already paused goal keeps its original pause reason after runtime stops."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [4294930435],
+    "output": {
+      "reason": "crashed",
+      "code": "4294930435 (0xFFFF7003)",
+      "message": "Circle runtime crashed (4294930435 (0xFFFF7003))",
+      "detail": {
+        "has": "no crash handler is connected"
+      }
+    },
+    "cell": "desktop | runtime-exit-crashpad-unsigned | crashed",
+    "why": "Windows runtime exit 4294930435 gave no explanation."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [-36861],
+    "output": {
+      "reason": "crashed",
+      "code": "4294930435 (0xFFFF7003)",
+      "message": "Circle runtime crashed (4294930435 (0xFFFF7003))",
+      "detail": {
+        "has": "no crash handler is connected"
+      }
+    },
+    "cell": "desktop | runtime-exit-crashpad-signed | crashed",
+    "why": "Signed -36861 maps to crashpad code 0xFFFF7003."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [
+      4294930435,
+      "[39663:1019/020233.186686:ERROR:electron/shell/common/node_bindings.cc:195] OOM error in V8: MarkCompactCollector: young object promotion failed Allocation failed - JavaScript heap out of memory\n"
+    ],
+    "output": {
+      "reason": "out-of-memory",
+      "code": "4294930435 (0xFFFF7003)",
+      "message": "Circle runtime ran out of memory (4294930435 (0xFFFF7003))",
+      "detail": {
+        "has": "no crash handler is connected"
+      }
+    },
+    "cell": "desktop | runtime-exit-crashpad-oom | out-of-memory",
+    "why": "V8 OOM stderr classifies exit 4294930435 as out-of-memory."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [
+      5,
+      "[39663:1019/020233.186686:ERROR:electron/shell/common/node_bindings.cc:195] OOM error in V8: MarkCompactCollector: young object promotion failed Allocation failed - JavaScript heap out of memory\n"
+    ],
+    "output": {
+      "reason": "out-of-memory",
+      "code": "5",
+      "message": "Circle runtime ran out of memory (5)"
+    },
+    "cell": "desktop | runtime-exit-code5-oom | out-of-memory",
+    "why": "macOS Electron OOM exit code 5 reports out-of-memory."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [3758096392],
+    "output": {
+      "reason": "out-of-memory",
+      "code": "3758096392 (0xE0000008)",
+      "message": "Circle runtime ran out of memory (3758096392 (0xE0000008))",
+      "detail": "Chromium's out-of-memory exception"
+    },
+    "cell": "desktop | runtime-exit-0xe0000008 | out-of-memory",
+    "why": "Windows 0xE0000008 reports Chromium out-of-memory."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [3221225477],
+    "output": {
+      "reason": "crashed",
+      "code": "3221225477 (0xC0000005)",
+      "message": "Circle runtime crashed (3221225477 (0xC0000005))",
+      "detail": "STATUS_ACCESS_VIOLATION"
+    },
+    "cell": "desktop | runtime-exit-0xc0000005 | crashed",
+    "why": "Windows 0xC0000005 reports access violation crash."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [9],
+    "output": {
+      "reason": "exited",
+      "code": "9",
+      "message": "Circle runtime exited (9)"
+    },
+    "cell": "desktop | runtime-exit-plain | exited",
+    "why": "Plain numeric exit code formats as exited."
+  },
+  {
+    "module": "apps/desktop/src/runtime-exit.ts",
+    "export": "describeRuntimeExit",
+    "input": [null],
+    "output": {
+      "reason": "exited",
+      "code": "unknown",
+      "message": "Circle runtime exited (unknown)"
+    },
+    "cell": "desktop | runtime-exit-null | unknown",
+    "why": "Null exit code reports unknown."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "deleted"
+    },
+    "output": {
+      "problem": "missing",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-deleted | recoverable",
+    "why": "Deleted workspace folder blocked nearly every command including logout."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "renamed"
+    },
+    "output": {
+      "problem": "missing",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-renamed | recoverable",
+    "why": "Renamed workspace folder blocked commands and deletion."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "replaced-by-file"
+    },
+    "output": {
+      "problem": "not-a-folder",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-replaced-by-file | recoverable",
+    "why": "Folder replaced by a file must report not-a-folder and stay recoverable."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "parent-is-file"
+    },
+    "output": {
+      "problem": "missing",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-parent-is-file | recoverable",
+    "why": "Parent replaced by a file must report missing and stay recoverable."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "closed"
+    },
+    "output": {
+      "problem": "unreadable",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-closed | recoverable",
+    "why": "Unreadable folder must report unreadable and allow window commands."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-workspace-folder-states",
+      "state": "parent-closed"
+    },
+    "output": {
+      "problem": "unreadable",
+      "allAllowedOk": true,
+      "refusedAllMatch": true,
+      "problemAfterBack": null,
+      "recoveredText": "back",
+      "logoutOk": true,
+      "restartSelectOk": true,
+      "restartDeleteOk": true
+    },
+    "cell": "desktop | workspace-folder-parent-closed | recoverable",
+    "why": "Unreadable parent folder must report unreadable and allow window commands."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-worktree-deleted",
+      "when": "open"
+    },
+    "output": {
+      "replyText": "in the project",
+      "sameConversation": true,
+      "inProject": true,
+      "folderProblem": null,
+      "printsProject": true,
+      "modelToldCount": 1,
+      "windowNoticeCount": 1
+    },
+    "cell": "desktop | worktree-deleted-open | falls-back-to-project",
+    "why": "Conversation whose worktree was deleted while open could not continue."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-worktree-deleted",
+      "when": "after-restart"
+    },
+    "output": {
+      "replyText": "in the project",
+      "sameConversation": true,
+      "inProject": true,
+      "folderProblem": null,
+      "printsProject": true,
+      "modelToldCount": 1,
+      "windowNoticeCount": 1
+    },
+    "cell": "desktop | worktree-deleted-after-restart | falls-back-to-project",
+    "why": "Conversation whose worktree was deleted after restart could not continue."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-worktree-deleted",
+      "when": "while-closed"
+    },
+    "output": {
+      "replyText": "in the project",
+      "sameConversation": true,
+      "inProject": true,
+      "folderProblem": null,
+      "printsProject": true,
+      "modelToldCount": 1,
+      "windowNoticeCount": 1
+    },
+    "cell": "desktop | worktree-deleted-while-closed | falls-back-to-project",
+    "why": "Conversation whose worktree was deleted while closed could not continue."
+  },
+  {
+    "module": "apps/desktop/src/workspace/scan-pacer.ts",
+    "export": "ScanPacer",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "scan-pacer"
+    },
+    "output": {
+      "rest": [1, 1, 2],
+      "coalesce": [2, 2],
+      "duringScan": [1, 1, 2]
+    },
+    "cell": "desktop | scan-pacer-rest-and-coalesce | 9x-rest",
+    "why": "Workspace file scan saturated a CPU core while idle."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "auto-ok"
+    },
+    "output": {
+      "compactionStatus": "succeeded",
+      "toolOut": {
+        "has": "ok"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": "printf ok\r"
+    },
+    "cell": "desktop | terminal-compaction-auto-ok | terminal-kept",
+    "why": "Auto compaction must not release open device terminals."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "auto-fail"
+    },
+    "output": {
+      "compactionStatus": "failed",
+      "toolOut": {
+        "has": "t1"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": ""
+    },
+    "cell": "desktop | terminal-compaction-auto-fail | terminal-kept",
+    "why": "Failed auto compaction must not release open device terminals."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "tool"
+    },
+    "output": {
+      "compactionStatus": "succeeded",
+      "toolOut": {
+        "has": "ok"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": "printf ok\r"
+    },
+    "cell": "desktop | terminal-compaction-tool | terminal-kept",
+    "why": "compact_conversation tool must not release open device terminals."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "abort"
+    },
+    "output": {
+      "compactionStatus": "cancelled",
+      "toolOut": {
+        "has": "ok"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": "printf ok\r"
+    },
+    "cell": "desktop | terminal-compaction-abort | terminal-kept",
+    "why": "Aborted compaction must not release open device terminals."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "other-session"
+    },
+    "output": {
+      "compactionStatus": "succeeded",
+      "toolOut": {
+        "has": "ok"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": "printf ok\r"
+    },
+    "cell": "desktop | terminal-compaction-other-session | terminal-kept",
+    "why": "Compaction while another session is active must not release t1."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.dispatch",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-compaction",
+      "mode": "restart"
+    },
+    "output": {
+      "compactionStatus": {
+        "lacks": "running"
+      },
+      "toolOut": {
+        "has": "t1"
+      },
+      "views": ["t1"],
+      "badReleases": [],
+      "cut": 0,
+      "typed": ""
+    },
+    "cell": "desktop | terminal-compaction-restart | terminal-kept",
+    "why": "Runtime restart mid-compaction must preserve open device terminals."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.agent",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-reopen"
+    },
+    "output": {
+      "firstConnect": {
+        "has": "Connected: t1 · rack"
+      },
+      "sessionsText": {
+        "has": "closed: Circle was closed or started again since it was connected"
+      },
+      "sendError": {
+        "has": "closed: Circle was closed or started again since it was connected"
+      },
+      "deviceReceivedClock": false,
+      "secondConnect": {
+        "has": "Connected: t2 · rack"
+      }
+    },
+    "cell": "desktop | terminal-host-reopen | closed-notice-new-id",
+    "why": "After reopening a window, ended consoles were not reported and ids were reused."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.disconnect",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-disconnect-held"
+    },
+    "output": {
+      "state": "closed",
+      "held": "",
+      "parkedError": {
+        "has": "is closed; connect again with terminal_connect"
+      },
+      "reachedDevice": false,
+      "readText": {
+        "has": "the user disconnected the terminal"
+      }
+    },
+    "cell": "desktop | terminal-host-disconnect-held | immediate-close",
+    "why": "Disconnecting a held console queued behind model actions and did not close."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.connect",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-profile-names"
+    },
+    "output": {
+      "connected": ["ready", "ready", "ready"],
+      "invalidErrors": [
+        {
+          "has": "invalid terminal profile"
+        },
+        {
+          "has": "invalid terminal profile"
+        },
+        {
+          "has": "invalid terminal profile"
+        },
+        {
+          "has": "no saved profile xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        },
+        {
+          "has": "invalid terminal profile"
+        }
+      ]
+    },
+    "cell": "desktop | terminal-host-profile-names | valid-and-refused",
+    "why": "Desktop terminal panel rejected saved profile names with spaces, Unicode, or length 100."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.hostKey",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-ssh-host-key",
+      "mode": "once-twice"
+    },
+    "output": {
+      "authedBefore": [],
+      "openedMatches": true,
+      "secondError": {
+        "has": "no longer open"
+      },
+      "authedAfter": ["operator"],
+      "leaked": false
+    },
+    "cell": "desktop | terminal-host-ssh-key-once | signs-in-once-no-leak",
+    "why": "Host key confirmation did nothing, left dead buttons, or failed to show the opened console."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.hostKey",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-ssh-host-key",
+      "mode": "stopped-keeps-question"
+    },
+    "output": {
+      "hasOnceError": true,
+      "keptHostMatches": true,
+      "afterReject": null
+    },
+    "cell": "desktop | terminal-host-ssh-key-stopped | keeps-question",
+    "why": "A failed host key retry cleared the question before the user could reject it."
+  },
+  {
+    "module": "apps/desktop/src/terminal.ts",
+    "export": "TerminalPanelHost.connect",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-host-connect-timing"
+    },
+    "output": {
+      "opened": "t1",
+      "state": "ready",
+      "panelHasChatter10": false,
+      "modelHasChatter10": true
+    },
+    "cell": "desktop | terminal-host-connect-timing | person-immediate-model-waits",
+    "why": "A person's new console waited seconds for screen settle before appearing."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "Updater.check",
+    "adapter": "updater",
+    "input": {
+      "case": "late-daily-check"
+    },
+    "output": {
+      "userCheck": {
+        "phase": "available",
+        "version": "1.1.0"
+      },
+      "downloaded": {
+        "phase": "ready",
+        "version": "1.1.0"
+      },
+      "lateResult": {
+        "phase": "ready",
+        "version": "1.1.0"
+      },
+      "state": {
+        "phase": "ready",
+        "version": "1.1.0"
+      },
+      "lastSeen": "ready",
+      "asked": 2
+    },
+    "cell": "desktop | updater-late-daily-check | stays-ready",
+    "why": "A daily check answering late replaced a ready download with 'available'."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "Updater.start",
+    "adapter": "updater",
+    "input": {
+      "case": "leftover-ebusy"
+    },
+    "output": {
+      "brief": {
+        "result": {
+          "phase": "current",
+          "updated": "1.1.0"
+        },
+        "errTries": 3,
+        "pendingTries": 1,
+        "files": ["install.log"]
+      },
+      "held": {
+        "result": {
+          "phase": "current",
+          "updated": "1.1.0"
+        },
+        "errTries": 12,
+        "pendingTries": 1,
+        "files": ["install.json.err", "install.log"]
+      },
+      "denied": {
+        "result": {
+          "phase": "current",
+          "updated": "1.1.0"
+        },
+        "errTries": 1,
+        "pendingTries": 1,
+        "files": ["install.json.err", "install.log"]
+      }
+    },
+    "cell": "desktop | updater-leftover-ebusy | reported-and-retried",
+    "why": "EBUSY on Windows installer output files hid completed updates."
+  },
+  {
+    "module": "apps/desktop/src/circle-version.ts",
+    "export": "circleAppVersion",
+    "input": [false, "0.1.0"],
+    "output": "1.30.0",
+    "cell": "desktop | circle-app-version-checkout | uses-version",
+    "why": "Checkout package version 0.1.0 caused updater to offer its own version."
+  },
+  {
+    "module": "apps/desktop/src/circle-version.ts",
+    "export": "circleAppVersion",
+    "input": [true, "1.7.4"],
+    "output": "1.7.4",
+    "cell": "desktop | circle-app-version-packaged | keeps-app-version",
+    "why": "Packaged app keeps its valid version."
+  },
+  {
+    "module": "apps/desktop/src/circle-version.ts",
+    "export": "circleAppVersion",
+    "input": [true, "not-a-version"],
+    "output": "1.30.0",
+    "cell": "desktop | circle-app-version-invalid | falls-back-to-version",
+    "why": "Invalid packaged version falls back to Circle VERSION."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "Updater.check",
+    "adapter": "updater",
+    "input": {
+      "case": "version-check-equal-or-newer",
+      "latest": "1.7.4",
+      "versions": ["1.7.4", "1.8.0"]
+    },
+    "output": [
+      {
+        "phase": "current"
+      },
+      {
+        "phase": "current"
+      }
+    ],
+    "cell": "desktop | updater-equal-or-newer | current",
+    "why": "Equal or newer local version must not be offered as an update."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "detachImage",
+    "adapter": "updater",
+    "input": {
+      "case": "detach-image",
+      "mode": "plain"
+    },
+    "output": {
+      "calls": [["detach", "/staged/mount"]],
+      "mounted": false
+    },
+    "cell": "desktop | updater-detach-image-plain | unmounted-despite-error",
+    "why": "Busy image that unmounted anyway was reported as a detach failure."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "detachImage",
+    "adapter": "updater",
+    "input": {
+      "case": "detach-image",
+      "mode": "force"
+    },
+    "output": {
+      "calls": [
+        ["detach", "/staged/mount"],
+        ["detach", "-force", "/staged/mount"]
+      ],
+      "mounted": false
+    },
+    "cell": "desktop | updater-detach-image-force | unmounted-after-force",
+    "why": "Detach retries with -force and checks mount state instead of exit code."
+  },
+  {
+    "module": "apps/desktop/src/updater.ts",
+    "export": "detachImage",
+    "adapter": "updater",
+    "input": {
+      "case": "detach-image",
+      "mode": "stuck"
+    },
+    "output": {
+      "throws": "Resource busy"
+    },
+    "cell": "desktop | updater-detach-image-stuck | throws",
+    "why": "Volume that stays mounted still rejects with Resource busy."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.snapshot",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "upgrade-notice-interrupted"
+    },
+    "output": {
+      "stoppedMarked": true,
+      "stoppedHasNotice": false,
+      "crashedHasMarker": true,
+      "crashedLeaksInternal": false,
+      "cleanInterrupted": false
+    },
+    "cell": "desktop | interrupted-session-markers | exact",
+    "why": "Reopened stopped/crashed replies showed wrong or missing interrupted marks."
+  },
+  {
+    "module": "apps/desktop/src/runtime-supervisor.ts",
+    "export": "RuntimeSupervisor.command",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "runtime-supervisor-reload-timeout"
+    },
+    "output": {
+      "ok": true,
+      "sawReload": true
+    },
+    "cell": "desktop | runtime-supervisor-slow-reload | no-timeout",
+    "why": "Reload timed out at commandTimeoutMs while a slow MCP local tool list reloaded."
+  },
+  {
+    "module": "apps/desktop/src/runtime-controller.ts",
+    "export": "RuntimeController.snapshot",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "workflow-projection-since"
+    },
+    "output": {
+      "jobHasNumericSince": true,
+      "agentsSinceMatchesRunning": true
+    },
+    "cell": "desktop | workflow-projection-since | numeric-start-time",
+    "why": "Elapsed time of running workflow steps stayed at '0 s' without numeric since."
+  },
+  {
+    "module": "apps/desktop/src/workspace/command-terminal.ts",
+    "export": "createTerminalCommandLauncher",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "command-terminal-secret-argv"
+    },
+    "output": {
+      "exitCode": 4,
+      "output": "terminal",
+      "receivedMatches": true,
+      "argsHasSh": true,
+      "argsLeaksSecret": false
+    },
+    "cell": "desktop | command-terminal-secret-argv | hidden-from-ps",
+    "why": "Secret values inside commands appeared in shell argv readable via ps."
+  },
+  {
+    "module": "apps/desktop/src/workspace/command-terminal.ts",
+    "export": "createTerminalCommandLauncher",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "command-terminal-private-argv"
+    },
+    "output": {
+      "receivedMatches": true,
+      "displayKeepsPlaceholder": true,
+      "leaksInStates": false,
+      "leaksInModel": false,
+      "leaksInMessages": false,
+      "leaksInTerminal": false,
+      "leaksInMeta": false,
+      "leaksInEvents": false
+    },
+    "cell": "desktop | command-terminal-private-argv | redacted-everywhere",
+    "why": "Expanded secret leaked into job title, model requests, messages, and terminal logs."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.readLarge",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-read-large"
+    },
+    "output": {
+      "readWholeMatches": true,
+      "readGrowingMatches": true,
+      "short": null,
+      "missing": null,
+      "readErr": {
+        "has": "too large to edit: 400005 bytes, and the limit is 8 bytes"
+      },
+      "badChecks": {
+        "binary.txt": true,
+        "zero.txt": true,
+        "link.txt": true,
+        "second-name.txt": true,
+        ".env": true,
+        "../outside.txt": true
+      }
+    },
+    "cell": "desktop | documents-read-large | bounded-snapshot-and-checks",
+    "why": "Reading a large manual was refused under the edit size limit."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.read",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-symlink-swap"
+    },
+    "output": {
+      "textRestored": {
+        "message": {
+          "has": "changed while"
+        },
+        "isPathError": false
+      },
+      "imgRestored": {
+        "message": {
+          "has": "changed while"
+        },
+        "isPathError": false
+      },
+      "textLeft": {
+        "message": {
+          "has": "moved outside"
+        },
+        "isPathError": true
+      }
+    },
+    "cell": "desktop | documents-symlink-swap | refused",
+    "why": "Swapping a folder for a symlink during open leaked external contents."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.read",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-torn-read"
+    },
+    "output": {
+      "content": "whole new file\n",
+      "okReads": 3,
+      "failReads": 5,
+      "err": {
+        "has": "file changed while reading: main.ts; read it again"
+      }
+    },
+    "cell": "desktop | documents-torn-read | retries-then-fails",
+    "why": "A write landing during a read failed immediately instead of retrying."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.save",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-save-after-external-write"
+    },
+    "output": {
+      "savedContent": "ours\n",
+      "revisionsDiffer": true,
+      "conflict": true,
+      "diskContent": "external\n"
+    },
+    "cell": "desktop | documents-save-race | conflict-on-next-save",
+    "why": "An external write right after save was reported as the save's revision."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.save",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-windows-held-save"
+    },
+    "output": {
+      "retryResult": {
+        "saveContent": "ours\n",
+        "batchStatus": "applied",
+        "attempts": 6,
+        "files": ["main.ts"]
+      },
+      "extResult": {
+        "conflict": true,
+        "attempts": 1,
+        "disk": "external\n",
+        "files": ["main.ts"]
+      },
+      "heldResults": {
+        "win32": {
+          "code": "EBUSY",
+          "retried": true,
+          "disk": "original\n"
+        },
+        "linux": {
+          "code": "EBUSY",
+          "attempts": 1,
+          "disk": "original\n"
+        }
+      },
+      "unknownResults": {
+        "win32": {
+          "code": "OK",
+          "attempts": 3,
+          "disk": "ours\n",
+          "files": ["main.ts"]
+        },
+        "linux": {
+          "code": "UNKNOWN",
+          "attempts": 1,
+          "disk": "original\n",
+          "files": ["main.ts"]
+        }
+      }
+    },
+    "cell": "desktop | documents-windows-held-save | win32-retry-only",
+    "why": "Windows saves failed on EBUSY/EPERM/EACCES/UNKNOWN held files."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.refresh",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-linked-worktree-filter"
+    },
+    "output": {
+      "hasWorktree": false,
+      "hasSubmoduleFile": true
+    },
+    "cell": "desktop | documents-linked-worktree | excluded-submodule-kept",
+    "why": "Scanning linked worktrees wasted CPU; submodules must remain listed."
+  },
+  {
+    "module": "apps/desktop/src/workspace/event-stream.ts",
+    "export": "leaseDatabaseName",
+    "input": ["/data/a b/#1 100%/x.sqlite", "darwin"],
+    "output": "file:///data/a%20b/%231%20100%25/x.sqlite?vfs=unix-posix",
+    "cell": "desktop | event-stream-lease-name-darwin | unix-posix-uri",
+    "why": "On macOS SQLite could fall back to a .lock file so two writers took the lease."
+  },
+  {
+    "module": "apps/desktop/src/workspace/event-stream.ts",
+    "export": "leaseDatabaseName",
+    "input": ["/data/a b/x.sqlite", "linux"],
+    "output": "/data/a b/x.sqlite",
+    "cell": "desktop | event-stream-lease-name-linux | unchanged",
+    "why": "linux lease path passes through unchanged."
+  },
+  {
+    "module": "apps/desktop/src/workspace/event-stream.ts",
+    "export": "leaseDatabaseName",
+    "input": ["C:\\data\\x.sqlite", "win32"],
+    "output": "C:\\data\\x.sqlite",
+    "cell": "desktop | event-stream-lease-name-win32 | unchanged",
+    "why": "win32 lease path passes through unchanged."
+  },
+  {
+    "module": "apps/desktop/src/workspace/event-stream.ts",
+    "export": "WorkspaceEventStream.open",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "event-stream-cross-process-lease"
+    },
+    "output": {
+      "secondErr": {
+        "has": "active writer"
+      },
+      "firstText": "crash survivor",
+      "secondSeq": 2
+    },
+    "cell": "desktop | event-stream-cross-process-lease | exclusive-then-recovered",
+    "why": "Two writers could open one journal; killed owner must release the lease."
+  },
+  {
+    "module": "apps/desktop/src/workspace/documents.ts",
+    "export": "WorkspaceDocuments.readImage",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "documents-picture-and-binary"
+    },
+    "output": {
+      "img": {
+        "path": "designs/a-light.png",
+        "mime": "image/png",
+        "dataMatches": true,
+        "size": 71
+      },
+      "fakeErr": {
+        "has": "not the picture its name says"
+      },
+      "blobIsNotText": true,
+      "pngIsNotText": true,
+      "located": {
+        "path": "designs/a-light.png"
+      }
+    },
+    "cell": "desktop | documents-picture-and-binary | verified-and-typed",
+    "why": "Linked picture failed to load and binary files threw raw decoder errors."
+  },
+  {
+    "module": "apps/desktop/src/workspace/git.ts",
+    "export": "GitWorkspaceService.call",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "git-changes-mtime-only"
+    },
+    "output": {
+      "letters": {
+        "b.txt": "M",
+        "gone.txt": "M"
+      },
+      "allEmptyDiffs": true,
+      "indexUnchanged": true
+    },
+    "cell": "desktop | git-changes-mtime-only | ignored-no-index-write",
+    "why": "Files with only mtime changed appeared as modified in git changes."
+  },
+  {
+    "module": "apps/desktop/src/workspace/terminal.ts",
+    "export": "TerminalManager.replay",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-manager-replay-unicode-and-truncated"
+    },
+    "output": {
+      "fullMatches": true,
+      "truncatedChecks": [true, true]
+    },
+    "cell": "desktop | terminal-replay-unicode-truncated | whole-and-bounded",
+    "why": "Terminal log replay broke on Unicode line separators or truncated last lines."
+  },
+  {
+    "module": "apps/desktop/src/workspace/terminal.ts",
+    "export": "TerminalManager.restart",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-manager-tab-numbers"
+    },
+    "output": {
+      "restartCheck": {
+        "r1Num": 1,
+        "r2Num": 2,
+        "oldHidden": true,
+        "mapR1": 1,
+        "mapR2": 2,
+        "hasOld1": false,
+        "hasOld2": false
+      },
+      "afterHide1": 2,
+      "freedNum": 1
+    },
+    "cell": "desktop | terminal-tab-numbers | preserved-and-freed",
+    "why": "Restarted tabs lost their number and closed tabs did not free numbers."
+  },
+  {
+    "module": "apps/desktop/src/workspace/terminal.ts",
+    "export": "TerminalManager.resize",
+    "adapter": "desktop-runtime",
+    "input": {
+      "case": "terminal-manager-resize-exited"
+    },
+    "output": {
+      "status": "exited",
+      "colsUnchanged": true,
+      "writeErr": {
+        "has": "terminal is not running"
+      }
+    },
+    "cell": "desktop | terminal-resize-exited | quiet-exited",
+    "why": "Resizing an exited shell failed loudly instead of returning exited status."
+  }
+]

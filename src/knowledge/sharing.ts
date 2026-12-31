@@ -3,7 +3,6 @@ import { KnowledgeService } from './service.js';
 import type { KnowledgeConnection } from './connection.js';
 import { isObjectId } from './protocol.js';
 import { confirmationOf } from './sync-http.js';
-import { requireClean } from './verification.js';
 import { wellFormedText } from './unicode.js';
 import type { KnowledgeShareRefusal } from './desktop-contract.js';
 
@@ -32,7 +31,6 @@ function refusalOf(candidates: unknown[]): KnowledgeShareRefusal | undefined {
     const message = text(error?.message);
     if (!message) continue;
     const fix = text(error?.fix) ?? '';
-    requireClean(Buffer.from(message + '\n' + fix));
     const confirmation = confirmationOf(error);
     return {
       code:
@@ -125,7 +123,6 @@ export async function prepareKnowledgeShare(options: {
       options.teamPath.split('/').some((p) => p === '..' || p === '.')
     )
       return fail('knowledge-unavailable');
-    requireClean(Buffer.from(options.teamPath));
   }
   const selected = service.withStore((store) => {
     if (store.head !== snapshot) return fail('knowledge-changed');

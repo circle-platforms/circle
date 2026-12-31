@@ -77,9 +77,6 @@ export type LocalTerminalControl = 'take' | 'return' | 'stop';
 
 // How much of a tab's recent output its screen is drawn from when Circle first looks
 const RECENT_OUTPUT = 256_000;
-const MAX_TEXT = 65_536;
-// The most of Circle's handoff reason the window's state carries
-const MAX_REASON = 2_000;
 // What xterm answers by itself and the window passes on as input: cursor position and
 // device attribute reports, focus changes, colour, mode and status reports. None of it
 // is the person typing.
@@ -397,11 +394,7 @@ export class LocalTerminals implements TerminalTabFacts {
         const id = terminalTabSession(snapshot.id);
         const held = this.tabs.get(key(conversation, snapshot.id))?.session
           .held;
-        const given = own?.handoffs.get(snapshot.id)?.reason;
-        const reason =
-          given && given.length > MAX_REASON
-            ? given.slice(0, MAX_REASON - 1) + '…'
-            : given;
+        const reason = own?.handoffs.get(snapshot.id)?.reason;
         const name = terminalTabName(snapshot);
         return {
           id,
@@ -919,10 +912,6 @@ export class LocalTerminals implements TerminalTabFacts {
 }
 
 function checkText(text: string): void {
-  if (text.length > MAX_TEXT)
-    throw Error(
-      `text for a terminal tab is at most ${MAX_TEXT} characters at a time`,
-    );
   if (CONTROL.test(text))
     throw Error(
       'text for a terminal tab takes no control characters or tabs; press keys with terminal_press',

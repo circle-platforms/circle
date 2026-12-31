@@ -1,17 +1,14 @@
 // knowledgeTokens follows Circle Hub hub/records/space-index.ts; normalization is for search only.
 import { wellFormedText } from './unicode.js';
-export const MAX_INDEX_BYTES = 1024 * 1024;
 /** Adjacent Unicode letters/numbers in each word; an isolated character retains its own token. */
-export function knowledgeTokens(
-  text: string,
-  byteLimit = MAX_INDEX_BYTES,
-): string[] {
+export function knowledgeTokens(text: string, byteLimit?: number): string[] {
   const out = new Set<string>();
   let bytes = 64;
   const add = (token: string) => {
     if (out.has(token)) return;
     bytes += Buffer.byteLength(token) + 4;
-    if (bytes > byteLimit) throw new RangeError('knowledge search index limit');
+    if (byteLimit !== undefined && bytes > byteLimit)
+      throw new RangeError('knowledge search index limit');
     out.add(token);
   };
   for (const word of text
@@ -35,16 +32,15 @@ export function knowledgeTokens(
 export const indexTerms = (tokens: string[]): string =>
   tokens.map((token) => 't' + Buffer.from(token).toString('hex')).join(' ');
 export function searchExpression(query: string): string | null {
-  if (!wellFormedText(query) || Buffer.byteLength(query) > 4096)
-    throw new RangeError('knowledge query limit');
-  const tokens = knowledgeTokens(query, 16_384);
+  if (!wellFormedText(query)) throw new RangeError('knowledge query invalid');
+  const tokens = knowledgeTokens(query);
   return tokens.length ? indexTerms(tokens).split(' ').join(' AND ') : null;
 }
 
 /** Extracts search-normalized token frequencies using the unified Unicode bigram/term rules. */
 export function lexicalTermFrequencies(
   text: string,
-  byteLimit = MAX_INDEX_BYTES,
+  byteLimit?: number,
 ): { counts: Map<string, number>; length: number } {
   const counts = new Map<string, number>();
   let bytes = 64;
@@ -52,7 +48,7 @@ export function lexicalTermFrequencies(
   const add = (token: string) => {
     if (!counts.has(token)) {
       bytes += Buffer.byteLength(token) + 4;
-      if (bytes > byteLimit)
+      if (byteLimit !== undefined && bytes > byteLimit)
         throw new RangeError('knowledge search index limit');
     }
     counts.set(token, (counts.get(token) ?? 0) + 1);

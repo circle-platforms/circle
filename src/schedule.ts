@@ -23,14 +23,10 @@ import { UsageError } from './usage_error.js';
 
 export const MIN_EVERY_MS = 60_000;
 export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
-/** How long a prompt may be. A schedule is a short standing instruction, not a document. */
-export const PROMPT_MAX = 8000;
 /** A run that passes this is stopped. */
 export const RUN_LIMIT_MS = 4 * 60 * 60_000;
 /** Failures in a row before a schedule is paused and left for its owner to notice. */
 export const FAILURE_PAUSE_AFTER = 3;
-/** Run records kept in history.jsonl per schedule. */
-export const HISTORY_KEEP = 50;
 /** How far ahead a cron trigger is scanned before it is called impossible. */
 const CRON_SCAN_DAYS = 1465;
 
@@ -299,8 +295,7 @@ export function scheduleSlug(name: string): string {
   return name
     .trim()
     .replace(/[^A-Za-z0-9._-]+/g, '-')
-    .replace(/^[-.]+|[-.]+$/g, '')
-    .slice(0, 48);
+    .replace(/^[-.]+|[-.]+$/g, '');
 }
 export function scheduleDir(name: string, home = circleHome()): string {
   const slug = scheduleSlug(name);
@@ -425,10 +420,6 @@ export function addSchedule(input: AddInput): ScheduleRecord {
   const now = input.now ?? Date.now();
   const prompt = input.prompt.trim();
   if (!prompt) throw new UsageError('the schedule needs a prompt');
-  if (prompt.length > PROMPT_MAX)
-    throw new UsageError(
-      `the prompt is too long (max ${PROMPT_MAX} characters)`,
-    );
   const file = scheduleFile(input.name, home);
   if (existsSync(file))
     throw new UsageError(`schedule ${scheduleSlug(input.name)} already exists`);
@@ -534,7 +525,7 @@ export function appendHistory(
     /* the first run */
   }
   lines.push(JSON.stringify(entry));
-  writeFileSync(path, lines.slice(-HISTORY_KEEP).join('\n') + '\n');
+  writeFileSync(path, lines.join('\n') + '\n');
 }
 export function readHistory(name: string, home: string): RunRecord[] {
   let lines: string[] = [];

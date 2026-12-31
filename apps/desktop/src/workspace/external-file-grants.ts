@@ -39,6 +39,15 @@ export interface ExternalFileGrantOptions {
   protectedRoots?: string[];
   maxBytes?: number;
 }
+// Extra credential/key files kept closed for ungranted reads in auto mode only.
+const AUTO_READ_CLOSED_FILES = [
+  'auth.json',
+  '.credentials.json',
+  '*.key',
+  '.npmrc',
+  '.pypirc',
+];
+const AUTO_READ_CLOSED_FOLDERS = ['.kube'];
 const inside = (root: string, path: string) => {
   const rel = relative(root, path);
   return (
@@ -224,8 +233,11 @@ export class ExternalFileGrants {
         checkFile: (path, identity) => {
           this.check(entry, path);
           if (identity !== entry.identity)
-            throw new DocumentPathError(
-              'external file identity changed; select the file again',
+            throw Object.assign(
+              new DocumentPathError(
+                'external file identity changed; select the file again',
+              ),
+              { errorNumber: 2001, errorLevel: 'error' as const },
             );
         },
         committed: (path, identity) => {
@@ -310,12 +322,26 @@ export class ExternalFileGrants {
   checkPath(path: string): void {
     this.credentials(path);
   }
-  /** The folder of a file that is read without a grant, for the host whose mode allows it: the paths no grant can cover stay closed. */
+  /** The folder of a file that is read without a grant, for the host whose mode allows it: the paths no grant can cover stay closed, as do key and credential files kept closed in auto mode. */
   ungranted(path: string): WorkspaceDocuments {
     this.credentials(path);
+    const parts = path.split(sep).map((part) => part.toLowerCase());
+    if (
+      parts.some(
+        (part) =>
+          AUTO_READ_CLOSED_FOLDERS.includes(part) ||
+          AUTO_READ_CLOSED_FILES.some((pattern) => wildcard(pattern, part)),
+      )
+    )
+      throw new DocumentPathError(
+        'credential or key files cannot be read without a grant',
+      );
     const parent = dirname(path);
     const documents = new WorkspaceDocuments(parent, {
-      credentialFiles: this.options.credentialFiles,
+      credentialFiles: [
+        ...(this.options.credentialFiles ?? []),
+        ...AUTO_READ_CLOSED_FILES,
+      ],
       maxBytes: this.options.maxBytes,
     });
     if (documents.root !== parent)

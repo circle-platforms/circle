@@ -3,8 +3,15 @@ import type { JobRegistry, Job, ExecuteResult } from './jobs.js';
 import { outputTail, shownEnd } from './jobs.js';
 import type { Message } from './types.js';
 import type { CheckpointStore } from './checkpoint_store.js';
-import { redact } from './redact.js';
-import { MAX_SECRET, restoreSecrets } from './secrets.js';
+import {
+  SECRET_BOUNDARY_LOOKAHEAD,
+  maxSecretByteLength,
+  maxSecretValueLength,
+  restoreSecrets,
+  secretByteLookaheadOf,
+  secretLookahead,
+  withSecretLookahead,
+} from './secrets.js';
 import { titleSource } from './session_title.js';
 import {
   commandExecutionReceipt,
@@ -219,7 +226,7 @@ export class UserShells {
         output: this.shown(view, printed.output),
       };
       if (result.execution) view.execution = result.execution;
-      view.output = redact(result.output);
+      view.output = result.output;
       view.exitCode = result.exit_code;
       if (result.job && result.exit_code === undefined) {
         view.status = 'background';
@@ -240,7 +247,7 @@ export class UserShells {
     } catch (error) {
       const said = error instanceof Error ? error.message : String(error);
       view.status = controller.signal.aborted ? 'stopped' : 'error';
-      view.output = redact(this.shown(view, said));
+      view.output = this.shown(view, said);
       // The interface says it once more beside the conversation, where /share takes it along
       if (error instanceof Error)
         error.message = this.registry.redact(said, sessionId);
@@ -266,11 +273,38 @@ export class UserShells {
           : 'error';
     view.exitCode = job.exitCode;
     try {
-      view.output = redact(
-        shownEnd(
-          outputTail(job.outputPath, 80_000 + MAX_SECRET, 2000),
-          80_000,
-          (text) => this.shown(view, text),
+      const secrets = this.hooks.secrets();
+      const byteLookahead = view.quiet
+        ? 0
+        : secretByteLookaheadOf(this.registry.redact);
+      const extra = view.quiet
+        ? 0
+        : byteLookahead === undefined
+          ? Infinity
+          : Math.max(
+              SECRET_BOUNDARY_LOOKAHEAD,
+              byteLookahead,
+              maxSecretByteLength(secrets),
+            );
+      view.output = shownEnd(
+        outputTail(job.outputPath, 80_000 + extra, 2000),
+        80_000,
+        withSecretLookahead(
+          (text: string) => this.shown(view, text),
+          () => {
+            if (view.quiet) return 0;
+            const look = secretLookahead(this.registry.redact);
+            return look === undefined
+              ? undefined
+              : Math.max(look, maxSecretValueLength(secrets));
+          },
+          () => {
+            if (view.quiet) return 0;
+            const byteLook = secretByteLookaheadOf(this.registry.redact);
+            return byteLook === undefined
+              ? undefined
+              : Math.max(byteLook, maxSecretByteLength(secrets));
+          },
         ),
       );
       view.output += '\nFull output: ' + job.virtualPath;

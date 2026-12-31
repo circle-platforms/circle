@@ -30,6 +30,8 @@ export class TurnStatus {
   private compactionOutput = new Map<string, number>();
   // The model request being tried again (`timeout 3/10`), until it answers or the turn ends
   retry?: string;
+  // Connected MCP servers whose local tools list is still being read before the turn sends
+  localToolsSyncing: string[] = [];
   readonly usage: Record<string, TurnUsage> = {};
   readonly thinking: Record<string, number> = {};
   private live?: number;
@@ -146,6 +148,14 @@ export class TurnStatus {
       this.agentThought(String(event.tags.subagent), event, now);
       return;
     }
+    if (
+      event.kind === 'info' &&
+      Array.isArray(event.payload.local_tools_syncing)
+    ) {
+      this.localToolsSyncing = event.payload.local_tools_syncing.filter(
+        (name): name is string => typeof name === 'string' && Boolean(name),
+      );
+    }
     const notice = event.payload.model_notice as
       Record<string, unknown> | undefined;
     if (event.kind === 'info' && notice?.event === 'retry') {
@@ -175,6 +185,7 @@ export class TurnStatus {
       this.turn = { started: now, waited: 0, input: 0, output: 0, cost: 0 };
       this.thinkingFrom = this.live = undefined;
     } else if (event.kind === 'llm_start') {
+      this.localToolsSyncing = [];
       this.thinkingFrom = this.live = undefined;
       this.liveChars = 0;
     } else if (event.kind === 'llm_token') {
@@ -213,6 +224,7 @@ export class TurnStatus {
           ...(turn.unreported ? { unreported: true } : {}),
         };
       this.liveChars = 0;
+      this.localToolsSyncing = [];
       this.turn = undefined;
     }
   }
@@ -257,6 +269,9 @@ export class TurnStatus {
     state.busyVerb = this.verb;
     state.busyTokens = this.tokens + this.pendingOutput;
     state.busyRetry = this.retry;
+    state.busyLocalTools = this.localToolsSyncing.length
+      ? [...this.localToolsSyncing]
+      : undefined;
     state.turnUsage = this.usage;
     state.thinkingSeconds = this.thinking;
     state.liveThinkingSeconds = this.live;

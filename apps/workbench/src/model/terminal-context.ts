@@ -4,10 +4,6 @@ import type { Attachment, RuntimePort } from './types';
 import { t } from '../i18n';
 import { addDraftAttachment, type AddToDraft } from './draft-attachments';
 
-// The desktop text-file limit. Kept renderer-local to avoid importing Node path
-// utilities from policy.ts; a contract test pins these two values together.
-export const MAX_TERMINAL_SELECTION_BYTES = 4_000_000;
-
 /** A user capture, never a file grant or a verified command receipt. */
 export interface TerminalSelectionCapture {
   operationId: string;
@@ -68,11 +64,6 @@ export async function appendTerminalSelection(
     return;
   }
   if (!capture.text) throw Error(t('select terminal output first'));
-  if (
-    new TextEncoder().encode(capture.text).byteLength >
-    MAX_TERMINAL_SELECTION_BYTES
-  )
-    throw Error(t('terminal selection is over 4 MB'));
   let departed = false;
   const unsubscribe = runtime.subscribe(() => {
     if (runtime.getSnapshot().activeSessionId !== capture.sourceSessionId)
@@ -132,8 +123,6 @@ export async function appendTerminalSelection(
     };
     const content = selectionFile(capture.text, metadata);
     const size = new TextEncoder().encode(content).byteLength;
-    if (size > MAX_TERMINAL_SELECTION_BYTES)
-      throw Error(t('terminal selection is over 4 MB'));
     const attachment: Attachment = {
       id,
       kind: 'file',

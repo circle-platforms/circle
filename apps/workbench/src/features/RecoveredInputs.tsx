@@ -7,6 +7,7 @@ import type { WorkspaceService } from '../../../desktop/src/workspace-protocol';
 import { workspaceCall } from '../model/workspace-client';
 import { recoveredDraft, type RecoveredInput } from '../model/recovered-input';
 import { useRuntime } from '../app/context';
+import { pickNoticeLine } from '../model/indexed-line';
 import { Button, TechDetails, TECH_PRE } from '../components/common';
 import { t, tn, dateLocale } from '../i18n';
 import './task-panel.css';
@@ -20,9 +21,13 @@ interface Resolution extends Recovery {
   action: string;
 }
 export function RecoveredInputs({ sessionId }: { sessionId: string }) {
-  const { runtime } = useRuntime();
+  const { runtime, snapshot } = useRuntime();
   const [recovery, setRecovery] = useState<Recovery | null>(null);
-  const [error, setError] = useState('');
+  const [{ error, unsaved }, report] = useState({ error: '', unsaved: false });
+  const setError = (error: string, unsaved = false) =>
+    report({ error, unsaved });
+  const line =
+    unsaved && pickNoticeLine(snapshot.runtime, 'changes_may_be_lost');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string[]>([]);
@@ -99,7 +104,10 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
         setCopied((current) => [...current, input.id]);
         if (!persisted) {
           setMemoryOnly((current) => [...current, input.id]);
-          setError(t('added to the message box, but it could not be saved'));
+          setError(
+            t('added to the message box, but it could not be saved'),
+            true,
+          );
         } else
           setNotice(
             t(
@@ -134,7 +142,8 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       setMemoryOnly([]);
       setError('');
       setNotice(t('message box saved'));
-    } else setError(t('added to the message box, but it could not be saved'));
+    } else
+      setError(t('added to the message box, but it could not be saved'), true);
   }
   if (recovery?.items.length === 0 && !error && !notice) return null;
   return (
@@ -152,14 +161,15 @@ export function RecoveredInputs({ sessionId }: { sessionId: string }) {
       </p>
       {error && (
         <div role="alert">
-          <p className={FIELD_PARTS.error}>
-            {error.includes(
-              t('added to the message box, but it could not be saved'),
-            )
-              ? error
-              : t('could not restore unsent messages')}
-          </p>
-          <TechDetails className="task-technical" summary={t('details')}>
+          {!line && (
+            <p className={FIELD_PARTS.error}>
+              {unsaved ? error : t('could not restore unsent messages')}
+            </p>
+          )}
+          <TechDetails
+            className="task-technical"
+            summary={line || t('details')}
+          >
             <pre className={TECH_PRE}>{error}</pre>
           </TechDetails>
         </div>

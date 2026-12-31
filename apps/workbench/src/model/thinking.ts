@@ -26,7 +26,7 @@ export function thinkingHeadline(text: string | undefined): string {
     .split('\n')
     .filter((line) => line.trim());
   const heading = [...lines].reverse().find((line) => HEADING.test(line));
-  return plainLine(heading ?? lines[0] ?? '').slice(0, 120);
+  return plainLine(heading ?? lines[0] ?? '');
 }
 
 /** Whether there is prose besides the headings, worth opening. */

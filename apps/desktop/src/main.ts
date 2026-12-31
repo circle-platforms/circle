@@ -3,11 +3,7 @@ import {
   runBotTransferEnvelope,
   unwrapBotTransferReply,
 } from './bot-transfer-envelope';
-import {
-  OwnerOnlyCredentialStore,
-  migrateEncryptedCredentials,
-  credentialsAfter,
-} from './private-credentials';
+import { OwnerOnlyCredentialStore } from './private-credentials';
 import { nativeHttpsUrl } from './native-links';
 import { appendDiagnosticLog } from './diagnostic-log';
 import { createWindowDiagnostics } from './window-diagnostics';
@@ -20,6 +16,7 @@ import {
 import { TerminalPanelHost } from './terminal';
 import { loadSecrets } from '../../../src/secrets.js';
 import { RuntimeSupervisor } from './runtime-supervisor';
+import { encodeDesktopErrorEnvelope } from './desktop-error';
 import { validateRuntimeCommand } from './runtime-protocol';
 import {
   app,
@@ -36,7 +33,6 @@ import {
   protocol,
   shell,
   session,
-  safeStorage,
   Tray,
 } from 'electron';
 import type {
@@ -64,9 +60,6 @@ import {
 } from './native-text';
 import {
   windowFile,
-  boundedText,
-  MAX_EXPORT_BYTES,
-  MAX_FILE_BYTES,
   safeExternalUrl,
   trustedAppUrl,
   parseImageDataUrl,
@@ -1056,24 +1049,11 @@ app
         },
       );
       // Private credentials are an owner-only file in the runtime home, as in the
-      // terminal. What the earlier encrypted store held is moved there once; safeStorage
-      // is used only to read it.
+      // terminal.
       const credentials = new OwnerOnlyCredentialStore(
         join(dataPath, 'runtime-home'),
       );
-      runtime.onCredentials(
-        credentialsAfter(
-          credentials,
-          migrateEncryptedCredentials(
-            join(dataPath, 'private-credentials'),
-            credentials,
-            {
-              isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-              decryptString: (value) => safeStorage.decryptString(value),
-            },
-          ),
-        ),
-      );
+      runtime.onCredentials(credentials);
       runtime.onCommandWait((wait) => broadcast('circle:runtime-wait', wait));
       runtime.onWorkspaceEvent((event) =>
         broadcast('circle:workspace-event', event),
@@ -1183,7 +1163,13 @@ app
         throw Error('use the application quit action');
       // A message to Circle hands back the browser the person had
       if (command.name === 'prompt') browsers?.personWrote(command.sessionId);
-      return runtime.command(command);
+      try {
+        return await runtime.command(command);
+      } catch (error) {
+        const envelope = encodeDesktopErrorEnvelope(error);
+        if (envelope) return envelope;
+        throw error;
+      }
     });
     handle('circle:request-external-file-grant', async (sessionId, access) => {
       if (!runtime || !window) throw Error('runtime not enabled');
@@ -1358,20 +1344,7 @@ app
                   ],
           })
         ).filePaths;
-      return Promise.all(
-        paths
-          .slice(0, 16)
-          .map((path) =>
-            nativeFile(
-              path,
-              purpose === 'import'
-                ? MAX_FILE_BYTES
-                : purpose === 'source'
-                  ? 1_000_000
-                  : 256_000,
-            ),
-          ),
-      );
+      return Promise.all(paths.map((path) => nativeFile(path)));
     });
     handle('circle:choose-workspace', async () => {
       if (fixtureProfile?.workspace) {
@@ -1509,7 +1482,9 @@ app
         throw Error('invalid export');
       const options = value as Record<string, unknown>;
       const name = validSaveName(options.name);
-      const content = boundedText(options.content, MAX_EXPORT_BYTES);
+      if (typeof options.content !== 'string')
+        throw Error('invalid export content');
+      const content = options.content;
       const result = fixtureProfile?.exportPath
         ? { canceled: false, filePath: fixtureProfile.exportPath }
         : await dialog.showSaveDialog(window!, {
@@ -1525,7 +1500,8 @@ app
       return { saved: true, name: basename(result.filePath) };
     });
     handle('circle:copy-text', (value) => {
-      return clipboard.writeText(boundedText(value, MAX_EXPORT_BYTES));
+      if (typeof value !== 'string') throw Error('invalid text');
+      return clipboard.writeText(value);
     });
     handle('circle:copy-image', async (value) => {
       const image = nativeImage.createFromBuffer(
@@ -1690,10 +1666,7 @@ app
             : undefined;
         // Only the window the attachment was given to answers for it.
         if (!pending || pending.to !== event.sender) return;
-        pending.answer(
-          saved === true,
-          typeof error === 'string' ? error.slice(0, 300) : '',
-        );
+        pending.answer(saved === true, typeof error === 'string' ? error : '');
       },
     );
     handle('circle:browser-capture', (id) => {

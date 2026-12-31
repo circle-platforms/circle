@@ -3,6 +3,12 @@ import type { RuntimeReply } from './runtime-protocol';
 export function unwrapBotTransferReply(result: RuntimeReply): unknown {
   if (!result.ok) {
     throw Object.assign(Error(result.error ?? 'file transfer failed'), {
+      ...(result.errorNumber !== undefined
+        ? { errorNumber: result.errorNumber }
+        : {}),
+      ...(result.errorLevel !== undefined
+        ? { errorLevel: result.errorLevel }
+        : {}),
       ...(result.errorStatus !== undefined
         ? { status: result.errorStatus }
         : {}),
@@ -33,6 +39,8 @@ export async function runBotTransferEnvelope(run: () => Promise<unknown>) {
     const meta =
       error && typeof error === 'object'
         ? (error as {
+            errorNumber?: unknown;
+            errorLevel?: unknown;
             status?: unknown;
             code?: unknown;
             detail?: unknown;
@@ -47,6 +55,16 @@ export async function runBotTransferEnvelope(run: () => Promise<unknown>) {
     return {
       ok: false as const,
       error: error instanceof Error ? error.message : String(error),
+      ...(typeof meta?.errorNumber === 'number' &&
+      Number.isInteger(meta.errorNumber)
+        ? {
+            errorNumber: meta.errorNumber,
+            errorLevel:
+              meta.errorLevel === 'warn' || meta.errorLevel === 'info'
+                ? meta.errorLevel
+                : ('error' as const),
+          }
+        : {}),
       ...(typeof meta?.status === 'number' ? { errorStatus: meta.status } : {}),
       ...(typeof meta?.code === 'string' ? { errorCode: meta.code } : {}),
       ...(typeof meta?.detail === 'string'

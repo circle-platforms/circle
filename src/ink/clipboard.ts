@@ -105,7 +105,7 @@ export const runOutput: OutputRunner = (command, args, options) =>
     );
     child.stdout?.on('data', (chunk: Buffer) => {
       size += chunk.length;
-      if (size > (options.limit ?? 1 << 20)) {
+      if (options.limit !== undefined && size > options.limit) {
         child.kill();
         finish(-1);
       } else chunks.push(chunk);
@@ -155,7 +155,6 @@ const WINDOWS_IMAGE = [
   '$image.Save($env:CIRCLE_CLIPBOARD_IMAGE, [Drawing.Imaging.ImageFormat]::Png)',
   "'png'",
 ].join('; ');
-const MAX_IMAGE = 64 << 20;
 
 /** OSC 52: the terminal puts the text on the system clipboard, also over ssh. */
 export function osc52(text: string): string {
@@ -278,8 +277,8 @@ export class Clipboard {
           'xclip',
           (type) => ['-selection', 'clipboard', '-t', type || 'TARGETS', '-o'],
         ];
-    const read = (type: string, limit = 1 << 20) =>
-      this.output(tool[0], tool[1](type), { timeout: 5000, limit });
+    const read = (type: string) =>
+      this.output(tool[0], tool[1](type), { timeout: 5000 });
     const types = await read('');
     if (types.code !== 0) return undefined;
     const offered = lines(types.stdout);
@@ -295,7 +294,7 @@ export class Clipboard {
       if (code === 0 && files.length) return { files };
     }
     if (!offered.includes('image/png')) return undefined;
-    const { code, stdout } = await read('image/png', MAX_IMAGE);
+    const { code, stdout } = await read('image/png');
     if (code !== 0 || !stdout.length) return undefined;
     writeFileSync(target, stdout, { mode: 0o600 });
     return { png: target };

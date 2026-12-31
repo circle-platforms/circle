@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { fileNotice } from './file_notice.js';
+import { IndexedError, installedMessages } from './message_index.js';
 import { connectionKey } from './chatgpt_plan.js';
 import {
   existsSync,
@@ -61,8 +63,6 @@ export interface CliOptions {
   yolo: boolean;
   /** Trust this folder for this run and remember it, including when nobody is at a terminal. */
   trust: boolean;
-  /** Approve the folder's project hooks files as they are now, without a card. */
-  approveHooks: boolean;
   extensions: boolean;
   verbose: boolean;
   continue: boolean;
@@ -100,7 +100,6 @@ const FLAGS: Record<
   '--init': 'init',
   '--yolo': 'yolo',
   '--trust': 'trust',
-  '--approve-hooks': 'approveHooks',
   '--extensions': 'extensions',
   '--verbose': 'verbose',
   '--no-session': 'no-session',
@@ -140,7 +139,6 @@ export function parseCli(argv: string[], cwd?: string): CliOptions {
     mode: 'text',
     yolo: false,
     trust: false,
-    approveHooks: false,
     extensions: false,
     verbose: false,
     continue: false,
@@ -289,11 +287,9 @@ export function parseCli(argv: string[], cwd?: string): CliOptions {
   if (problem) throw new UsageError(problem);
   return options;
 }
-// `-n`: spaces collapsed and cut to 80 characters, as /name does.
+// `-n`: spaces collapsed, as /name does.
 function sessionName(value: string): string {
-  return Array.from(value.split(/\s+/).filter(Boolean).join(' '))
-    .slice(0, 80)
-    .join('');
+  return value.split(/\s+/).filter(Boolean).join(' ');
 }
 // Options that cannot go together, as a message, or ''.
 function conflict(
@@ -357,7 +353,6 @@ const HELP_ROWS: [string, string][] = [
   ['--no-tools', 'No tools except compaction'],
   ['--yolo', 'Auto mode for print or line'],
   ['--trust', 'Trust this folder and remember it'],
-  ['--approve-hooks', 'No longer needed: a trusted folder runs its hooks'],
   [
     '--extensions',
     'Load extensions and MCP servers in print, line or rpc mode',
@@ -476,11 +471,13 @@ export function fileBlocks(
         .replace(/\r\n?/g, '\n');
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
-      if (code === 'ENOENT') throw new UsageError(`no such file: ${name}`);
+      if (code === 'ENOENT')
+        throw new UsageError(`no such file: ${name}`, 'invalid_file_input');
       if (error instanceof TypeError)
-        throw new UsageError(`${name} is not a text file`);
+        throw new UsageError(`${name} is not a text file`, fileNotice(error));
       throw new UsageError(
         `cannot read ${name}: ${code === 'EISDIR' ? 'Is a directory' : error instanceof Error ? error.message : String(error)}`,
+        fileNotice(error),
       );
     }
     if (body.trim())
@@ -531,13 +528,14 @@ async function listModels(search: string, home: string): Promise<number> {
     ? await availableModels(settings.auth, key, undefined, home)
     : undefined;
   const models = found?.models ?? [];
-  if (!models.length)
-    throw new Error(
+  if (found?.status === 'failed' && !models.length)
+    throw new IndexedError(
+      'model_discovery_failed',
       `${settings.auth.base_url} did not list its models` +
-        (found?.status === 'failed' && found.detail
-          ? ` (${found.detail})`
-          : ''),
+        (found.detail ? ` (${found.detail})` : ''),
     );
+  if (!models.length)
+    throw new Error(`${settings.auth.base_url} did not list its models`);
   const words = search.toLowerCase().split(/\s+/).filter(Boolean);
   const name = (model: string): string => {
     const { label } = modelRow(model, found?.named);
@@ -605,19 +603,6 @@ async function headlessSettings(
   if (options.model) settings.auth.model = options.model;
   return settings;
 }
-/**
- * Hooks run in a trusted folder without a file of their own to approve. `--approve-hooks` is still taken, so a
- * script that passes it keeps working, and says once that it does nothing.
- */
-export function reportProjectHooks(
-  approve: boolean,
-  write: (text: string) => void = (text) => process.stderr.write(text),
-): void {
-  if (approve)
-    write(
-      'circle: --approve-hooks is no longer needed: a trusted folder runs its hooks\n',
-    );
-}
 /** What the program prints of itself and exits: no request is made, and the data folder is neither read nor written. */
 const OF_ITSELF = new Set([
   '-v',
@@ -631,6 +616,7 @@ let networkConfigured = false;
 export async function main(argv = process.argv.slice(2)): Promise<number> {
   let runtime: import('./runtime.js').AgentRuntime | undefined;
   let offSignals: (() => void) | undefined;
+  let parsing = false;
   try {
     // HTTPS_PROXY, NO_PROXY, SSL_CERT_FILE and SSL_CERT_DIR, and trust_cert_files from
     // settings, before the first request (the update check and `circle update` need them too)
@@ -658,7 +644,9 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       const { runSchedule } = await import('./schedule_cli.js');
       return await runSchedule(argv.slice(1));
     }
+    parsing = true;
     const options = parseCli(argv);
+    parsing = false;
     if (options.version) {
       // The version alone: the installers of every release compare it with the release they install
       process.stdout.write(VERSION + '\n');
@@ -825,7 +813,6 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     // full-screen interface; their tools reach the model from the first turn.
     if (options.extensions) await runtime.initialize();
     offSignals = installExitGuard(runtime);
-    reportProjectHooks(options.approveHooks);
     // Only --yolo turns auto on here; without it a saved default_mode stays.
     if (options.yolo) runtime.policy.setYolo(runtime.session.id, true);
     if (options.mode === 'rpc') {
@@ -869,10 +856,21 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     });
   } catch (error) {
     // Setup and the trust question have said why already.
-    if (!(error instanceof Declined))
-      process.stderr.write(
-        `✖ ${error instanceof Error ? error.message : String(error)}\n`,
-      );
+    if (!(error instanceof Declined)) {
+      let line;
+      const event =
+        error instanceof IndexedError ||
+        (error instanceof UsageError && error.event)
+          ? error.event
+          : parsing && error instanceof UsageError
+            ? 'invalid_command'
+            : undefined;
+      if (event && process.stderr.isTTY && !argv.includes('--verbose')) {
+        line = installedMessages()?.('circle.' + event);
+      }
+      const text = error instanceof Error ? error.message : String(error);
+      process.stderr.write((line ? `${line}\n✖ ${text}` : '✖ ' + text) + '\n');
+    }
     return error instanceof UsageError ? 2 : 1;
   } finally {
     offSignals?.();

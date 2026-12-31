@@ -48,7 +48,7 @@ function sayState(
         [
           `Hub saved: ${endpoint}. Sign in on this page: ${state.signIn}`,
           ...(state.code ? [`and type this code there: ${state.code}`] : []),
-          "Use the invite code from the Hub's administrator, or sign in to the Hub's console in that browser first. /mcp shows the Hub's tools once you have signed in.",
+          "Sign in on that page with your Hub user name and password, or be signed in to the Hub console in that browser, then confirm. /mcp shows the Hub's tools once you have signed in.",
         ].join('\n'),
       );
     return;

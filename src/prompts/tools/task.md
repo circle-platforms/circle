@@ -6,9 +6,15 @@ explore and plan only read: explore finds things, plan researches how the code w
 before a plan is written. A definition that replaces one of them does what its own
 description says.
 
-Use description and subagent_type for each call. Include the needed context, the
-allowed work, and the expected result in description: a subagent does not see this
-conversation or your memory. It starts with the project's instruction files (explore,
+Use description and subagent_type to start a new subagent. Include the needed context,
+the allowed work, and the expected result in description: a subagent does not see this
+conversation or your memory. Each non-workflow subagent returns its agent_id (in
+foreground results as `agent_id: ...`, and in background launches and notices as
+`agent ...`). Pass `resume` with that agent_id (and your follow-up in description;
+subagent_type is optional) to continue a finished, partial, stopped, or errored
+subagent of this conversation with its prior context, role, and system prompt prefix.
+If a subagent is still running in the background, use send_to_job instead.
+It starts with the project's instruction files (explore,
 plan, and a definition that sets omitInstructions start without them, so restate a rule
 they must keep), and with the skills its own definition names, not those you have loaded
 (unless its definition sets sessionPrompt: true, which gives it the conversation's prompt

@@ -144,20 +144,14 @@ class LineWindow {
       return `System reminder: no characters were read because char_offset ${charOffset} is at or past the end of the selected lines (longest line is ${this.maxLineChars} characters). Valid zero-based char_offset values are 0..${Math.max(0, this.maxLineChars - 1)}; retry from a smaller char_offset.`;
     const answer = [...this.lines];
     if (truncated.length) {
-      const details = truncated.slice(0, 5).map((entry) => {
+      const details = truncated.map((entry) => {
         const more =
           entry.end < entry.total
             ? `; pass char_offset=${entry.end} (with char_limit=${charLimit}) to continue`
             : '';
         return `line ${entry.lineNumber} chars ${entry.start}..${entry.end} of ${entry.total}${more}`;
       });
-      const rest =
-        truncated.length > 5
-          ? ` (+${truncated.length - 5} more sliced/truncated lines)`
-          : '';
-      answer.push(
-        `System reminder: long line window (${details.join('; ')}${rest}).`,
-      );
+      answer.push(`System reminder: long line window (${details.join('; ')}).`);
     }
     // A window the call asked for ends where it said. Any other end is a limit of the tool's.
     const end = this.offset + this.lines.length;

@@ -36,9 +36,6 @@ export function globRegExp(pattern: string): RegExp {
   return new RegExp(`${source}$`);
 }
 
-/** What a rule's whole list of patterns may come to once its braces are written out. */
-export const RULE_PATTERN_BUDGET = { patterns: 1000, bytes: 4 * 1024 * 1024 };
-
 /**
  * The first group of braces that holds a choice: where it starts and ends, and its parts. Read
  * in one pass over the pattern, whatever it is: a brace that nothing closes is a character.
@@ -74,12 +71,11 @@ function braceGroup(
 
 /**
  * A pattern with each choice in braces written out: `src/*.{ts,tsx}` is two patterns, and
- * `{a,b}/{c,d}` four. Nothing when that would be more than `room` patterns or bytes: the caller
- * keeps the pattern as it is written.
+ * `{a,b}/{c,d}` four. Nothing when a caller-supplied `room` is exceeded.
  */
 export function expandBraces(
   pattern: string,
-  room: { patterns: number; bytes: number } = RULE_PATTERN_BUDGET,
+  room?: { patterns: number; bytes: number },
 ): string[] | undefined {
   const done: string[] = [];
   const open = [pattern];
@@ -90,7 +86,8 @@ export function expandBraces(
     if (!group) {
       bytes += Buffer.byteLength(next);
       done.push(next);
-      if (done.length > room.patterns || bytes > room.bytes) return undefined;
+      if (room && (done.length > room.patterns || bytes > room.bytes))
+        return undefined;
       continue;
     }
     // Last first, so that what is taken from the end comes out in the order written
@@ -100,39 +97,22 @@ export function expandBraces(
           group.parts[i]! +
           next.slice(group.end + 1),
       );
-    if (open.length + done.length > room.patterns) return undefined;
+    if (room && open.length + done.length > room.patterns) return undefined;
   }
   return done;
 }
 
 /**
- * A rule's patterns with their braces written out, within the one budget the whole list shares.
- * A pattern without braces takes nothing of it; one that would go over it stays as it is
- * written, and its braces then stand for themselves, in the name of no file.
+ * A rule's patterns with their braces written out.
  */
 export function expandRulePatterns(patterns: readonly string[]): string[] {
-  const room = { ...RULE_PATTERN_BUDGET };
   const out: string[] = [];
-  // Writing out a pattern that does not fit is work done for nothing, as much as the budget
-  // allows each time: after a few such patterns the rest are taken as written
-  let misfits = 0;
   for (const pattern of patterns) {
-    if (misfits >= 4 || !braceGroup(pattern)) {
+    if (!braceGroup(pattern)) {
       out.push(pattern);
       continue;
     }
-    const expanded = expandBraces(pattern, room);
-    if (!expanded) {
-      misfits++;
-      out.push(pattern);
-      continue;
-    }
-    room.patterns -= expanded.length;
-    room.bytes -= expanded.reduce(
-      (sum, item) => sum + Buffer.byteLength(item),
-      0,
-    );
-    out.push(...expanded);
+    out.push(...(expandBraces(pattern) ?? [pattern]));
   }
   return out;
 }

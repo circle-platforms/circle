@@ -87,15 +87,15 @@ export async function authorizeSearch(
  * backend a workspace file is also refused as read_file's text reads there refuse it: under
  * `.git` or `.circle`, a credential name in any case where the file system ignores case, or
  * a file with other names on disk (a hard link, whose other name could be one the model may
- * not read). Only a regular file of at most `limit` bytes is read, as it is when read: one
- * that grows past the limit while it is read is refused.
+ * not read). Only a regular file is read (of at most `limit` bytes when a caller passes `limit`),
+ * as it is when read: one that grows past the limit while it is read is refused.
  */
 export async function readFileBytes(
   sandbox: Sandbox,
   mutations: FileMutationTools | undefined,
   raw: string,
   context: ToolContext,
-  limit: number,
+  limit?: number,
 ): Promise<{ path: string; bytes: Buffer }> {
   context.signal.throwIfAborted();
   const path = sandbox.resolvePath(raw);
@@ -117,7 +117,7 @@ export async function readFileBytes(
     throw error.code === 'ENOENT' ? new Error(`no such file: ${raw}`) : error;
   });
   if (!found.isFile()) throw notFile();
-  if (found.size > limit) throw tooLarge(found.size);
+  if (limit !== undefined && found.size > limit) throw tooLarge(found.size);
   // Not blocking, and checked again once open: a path changed to a FIFO in between is refused
   // instead of waiting for a writer. In the workspace with a native backend, a path changed
   // to a symbolic link is not followed either, as that backend does not follow one.
@@ -132,16 +132,18 @@ export async function readFileBytes(
     if (!info.isFile()) throw notFile();
     if (workspace && info.nlink > 1)
       throw new Error('hard-linked files were not granted');
-    if (info.size > limit) throw tooLarge(info.size);
+    if (limit !== undefined && info.size > limit) throw tooLarge(info.size);
     const chunks: Buffer[] = [];
-    const chunk = Buffer.allocUnsafe(Math.min(1 << 20, limit + 1));
+    const chunk = Buffer.allocUnsafe(
+      limit === undefined ? 1 << 20 : Math.min(1 << 20, limit + 1),
+    );
     let size = 0;
     for (;;) {
       context.signal.throwIfAborted();
       const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
       if (!bytesRead) break;
       size += bytesRead;
-      if (size > limit) throw tooLarge(size);
+      if (limit !== undefined && size > limit) throw tooLarge(size);
       chunks.push(Buffer.from(chunk.subarray(0, bytesRead)));
     }
     return { path, bytes: Buffer.concat(chunks, size) };

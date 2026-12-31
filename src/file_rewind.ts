@@ -5,6 +5,9 @@ import type {
   FileMutationRestore,
 } from './file_mutations.js';
 
+/** A changed revision stopped the restore before any write. */
+export class RestoreConflict extends Error {}
+
 export interface RewindEntry {
   before: FileMutationSnapshot;
   after: FileMutationSnapshot;
@@ -204,7 +207,7 @@ export class FileRewindJournal {
     for (const entry of preview.entries) {
       const current = await this.backend.read(entry.after.path, signal);
       if (current.revision !== entry.after.revision)
-        throw Error(
+        throw new RestoreConflict(
           `file changed after the turn: ${entry.after.path}; no files restored`,
         );
       changes.push({

@@ -6,8 +6,6 @@ import { agentMemorySection, type AgentMemoryScope } from './agent_memory.js';
 import {
   AUTO_MEMORY_FOLDER,
   AUTO_MEMORY_INDEX,
-  INDEX_BYTES,
-  INDEX_LINES,
   type MemoryIndex,
 } from './auto_memory.js';
 import { currentBranch } from './git_info.js';
@@ -175,7 +173,7 @@ export function autoMemorySection(
   shared = false,
 ): string {
   const shown = index
-    ? `<auto_memory path="/${AUTO_MEMORY_FOLDER}/${AUTO_MEMORY_INDEX}">\n${index.text}${index.truncated ? `\n[the index goes on: a session reads its first ${INDEX_LINES} lines or ${INDEX_BYTES.toLocaleString('en-US')} bytes. Shorten it]` : ''}\n</auto_memory>\n\n`
+    ? `<auto_memory path="/${AUTO_MEMORY_FOLDER}/${AUTO_MEMORY_INDEX}">\n${index.text}\n</auto_memory>\n\n`
     : '';
   return (
     shown +
@@ -227,11 +225,7 @@ export const GITHUB_SETUP =
   '</github>';
 function skillLine(skill: { name: string; description: string }): string {
   const description = skill.description.replace(/\s+/g, ' ').trim();
-  const brief =
-    description.length > 160
-      ? `${description.slice(0, 159).trimEnd()}…`
-      : description;
-  return `- ${skill.name}: ${brief}`;
+  return `- ${skill.name}: ${description}`;
 }
 function environmentSection(
   workspace: string,

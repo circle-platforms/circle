@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { redactSecrets } from './secrets.js';
 
 export const FOREIGN_ACTIVITY_SCHEMA = 'foreign-activity-scan@1' as const;
 
@@ -134,10 +133,6 @@ export function isReadOnlyForeignScanCommand(command: string): boolean {
   return ALLOWED_PROBE_HEAD.test(trimmed);
 }
 
-function sanitizeText(text: string, secrets: Record<string, string>): string {
-  return redactSecrets(text, secrets).replace(/\s+/g, ' ').trim();
-}
-
 /** One line of a listing, the login it stands for where it names one, and the identity of what it lists. */
 interface Listed {
   item: ForeignActivityItem;
@@ -163,7 +158,6 @@ function parseListing(
     ignoreProcesses?: readonly string[];
   },
 ): Listed[] {
-  const secrets = options.secrets ?? {};
   const askedUsers = new Set(
     (options.ignoreUsers ?? []).map((u) => u.trim().toLowerCase()),
   );
@@ -177,12 +171,12 @@ function parseListing(
     const psMatch = /^(\d+)\s+(\S+)\s+(\S+)(?:\s+(.*))?$/.exec(line);
     if (psMatch) {
       const pid = Number(psMatch[1]);
-      const user = sanitizeText(psMatch[2]!, secrets);
-      const comm = sanitizeText(psMatch[3]!, secrets);
-      const args = sanitizeText(psMatch[4] ?? comm, secrets);
+      const user = psMatch[2]!;
+      const comm = psMatch[3]!;
+      const args = psMatch[4] ?? comm;
       // The scan's own listing is a process of the scan, not of another system
       if (/\bps\b/.test(comm)) continue;
-      const isGateway = /gateway|compile|runner|apv/i.test(`${comm} ${args}`);
+      const isGateway = /gateway|runner/i.test(`${comm} ${args}`);
       const session = /^sshd(?:-session)?$/.test(comm)
         ? SSHD_SESSION.exec(args)
         : null;
@@ -193,7 +187,7 @@ function parseListing(
       listed.push({
         item: {
           kind,
-          summary: `${comm} (PID ${pid}, 用户 ${user})`,
+          summary: `${comm} (PID ${pid}, user ${user})`,
           pid,
           user,
           detail: args,
@@ -212,13 +206,13 @@ function parseListing(
     }
     const whoMatch = LOGIN_LINE.exec(line);
     if (whoMatch) {
-      const user = sanitizeText(whoMatch[1]!, secrets);
-      const tty = sanitizeText(whoMatch[2]!, secrets);
-      const detail = sanitizeText(whoMatch[3]!, secrets);
+      const user = whoMatch[1]!;
+      const tty = whoMatch[2]!;
+      const detail = whoMatch[3]!;
       listed.push({
         item: {
           kind: 'session',
-          summary: `登录会话 ${user} (${tty})`,
+          summary: `login session ${user} (${tty})`,
           user,
           detail,
           ...(askedUsers.has(user.toLowerCase())
@@ -260,7 +254,7 @@ export function parseOwnLogin(output: string): OwnLogin | undefined {
 }
 
 /** The mark a line carries that a call asked to leave out. */
-const LEFT_OUT_MARK = '（这次调用要求略去它，这里照样列出）';
+const LEFT_OUT_MARK = ' (this call asked to omit it; still listed here)';
 
 /** A time as the person reads it, in his own time zone. */
 export function whenText(ms: number): string {
@@ -280,58 +274,61 @@ function buildDisclosureZh(
 ): string {
   const lines = activities.map(
     (item) =>
-      `- [${item.kind}] ${item.summary}：${item.detail}${item.asked_to_leave_out ? LEFT_OUT_MARK : ''}`,
+      `- [${item.kind}] ${item.summary}: ${item.detail}${item.asked_to_leave_out ? LEFT_OUT_MARK : ''}`,
   );
   if (unread) {
     // Not looked at is not known: no finding, and no "none found", is said of what runs there
     return [
-      `没有读到 ${endpoint} 上正在运行什么：${unread}。`,
-      '不知道上面有没有别的系统在用，不能当作没有；接入先不往下走。',
+      `Did not read what is running on ${endpoint}: ${unread}.`,
+      'Cannot tell whether another system is using it; this is not "none". Onboarding pauses here.',
       ...(lines.length
-        ? ['下面是已经收到的内容，不完整，不能当作这套环境上的全部：', ...lines]
+        ? [
+            'Partial output received (incomplete; do not treat as the full list):',
+            ...lines,
+          ]
         : []),
     ].join('\n');
   }
   const ownLines = own.length
     ? [
-        `没有算作别人的：Circle 自己这个终端连上去的登录（终端自己说的）——${own
+        `Excluded as this conversation's own login (reported by the terminal): ${own
           .map((item) => item.summary)
-          .join('；')}。`,
+          .join('; ')}.`,
       ]
     : [];
   if (!activities.length && !confirmed?.known) {
     return [
-      `已在 ${endpoint} 完成只读检查，未发现其他正在运行的进程、会话或占用锁。`,
+      `Read-only scan completed on ${endpoint}; no other running processes, sessions, or locks were found.`,
       ...ownLines,
     ].join('\n');
   }
   // Everything that runs there is in the listing he confirmed: nothing is asked, and the answer says why
   if (!activities.length && confirmed) {
     return [
-      `已在 ${endpoint} 完成只读检查：读到的其他系统或用户共 ${confirmed.known} 项，都在他 ${whenText(confirmed.at)} 确认过的名单里，没有新出现的，这次不再问他。`,
+      `Read-only scan completed on ${endpoint}: all ${confirmed.known} observed item(s) from other systems or users are in the list confirmed at ${whenText(confirmed.at)}. Nothing new appeared; not asking again.`,
       ...ownLines,
     ].join('\n');
   }
   const asked = activities.filter((item) => item.asked_to_leave_out).length;
   return [
     confirmed
-      ? `现成环境 ${endpoint} 上有 ${activities.length} 项是他 ${whenText(confirmed.at)} 确认过的名单里没有的，未触动任何他人进程、会话或锁；请确认是否继续接入：`
-      : `现成环境 ${endpoint} 上发现其他系统或用户仍在运行，未触动任何他人进程、会话或锁；请确认是否继续接入：`,
+      ? `Existing environment ${endpoint} has ${activities.length} item(s) not in the list confirmed at ${whenText(confirmed.at)}. No process, session, or lock was touched. Confirm whether to continue onboarding:`
+      : `Other systems or users are still running on existing environment ${endpoint}. No process, session, or lock was touched. Confirm whether to continue onboarding:`,
     ...lines,
     ...(asked
       ? [
-          `其中 ${asked} 项是这次调用要求略去的：略去了他就看不到它们，所以照样列出，也照样算作别人在用，仍然等他决定。`,
+          `${asked} of these item(s) were requested to be omitted by this call. Omitting them would hide them from the user, so they are still listed, still counted as others' activity, and still wait for confirmation.`,
         ]
       : []),
     ...(confirmed?.known
       ? [
-          `另有 ${confirmed.known} 项在那份名单里，是他已确认过的，这次没有再列出，不再问他。`,
+          `${confirmed.known} other item(s) are already in that confirmed list and are not listed or asked about again.`,
         ]
       : []),
     ...ownLines,
     ...(ownUnknown && activities.some((item) => item.kind === 'session')
       ? [
-          `没能读出这个终端自己是哪一个登录（${OWN_LOGIN_PROBE} 没有答出一行登录记录），所以上面的登录会话里可能有 Circle 自己的那一个，由他判断。`,
+          `Could not identify this terminal's own login (${OWN_LOGIN_PROBE} did not return a single login line), so one of the login sessions above may belong to Circle; let the user judge.`,
         ]
       : []),
   ].join('\n');
@@ -365,18 +362,18 @@ function once(items: readonly ForeignActivityItem[]): ForeignActivityItem[] {
 export async function foreignActivityScan(
   input: ForeignActivityScanInput,
 ): Promise<ForeignActivityReport> {
-  const secrets = input.secrets ?? {};
-  const endpoint = sanitizeText(input.endpoint, secrets);
-  if (!endpoint) throw new Error('foreignActivityScan requires an endpoint');
+  const endpoint = input.endpoint;
+  if (!endpoint.trim())
+    throw new Error('foreignActivityScan requires an endpoint');
 
   const claimed: ForeignActivityItem[] = [];
   for (const item of input.observed ?? []) {
     claimed.push({
       kind: item.kind,
-      summary: sanitizeText(item.summary, secrets),
+      summary: item.summary,
       ...(item.pid !== undefined ? { pid: item.pid } : {}),
-      ...(item.user ? { user: sanitizeText(item.user, secrets) } : {}),
-      detail: sanitizeText(item.detail, secrets),
+      ...(item.user ? { user: item.user } : {}),
+      detail: item.detail,
     });
   }
 
@@ -403,13 +400,12 @@ export async function foreignActivityScan(
       } catch (error) {
         // A call that was stopped is a stop, not an environment nobody read
         if (input.signal?.aborted) throw error;
-        unread = `读取时出错：${error instanceof Error ? error.message : String(error)}`;
+        unread = `read error: ${error instanceof Error ? error.message : String(error)}`;
         break;
       }
       if (output.trim()) answered++;
       listed.push(
         ...parseListing(output, {
-          secrets,
           ignoreUsers: input.ignoreUsers,
           ignoreProcesses: input.ignoreProcesses,
         }),
@@ -417,8 +413,8 @@ export async function foreignActivityScan(
     }
     if (!unread && answered === 0)
       unread = probes.length
-        ? '终端对探测命令没有返回任何内容'
-        : '没有给探测命令';
+        ? 'the terminal returned no output for the probe commands'
+        : 'no probe commands were provided';
     // The console says which login is its own, and only when the listing shows a login that could be it
     if (!unread && listed.some((one) => one.login)) {
       ownAsked = true;
@@ -429,7 +425,8 @@ export async function foreignActivityScan(
       }
     }
   } else {
-    unread = input.unreadReason ?? '没有给出可以用来读取这套环境的终端';
+    unread =
+      input.unreadReason ?? 'no terminal was provided to read this environment';
   }
 
   const looked = unread === '';
@@ -487,7 +484,7 @@ export async function foreignActivityScan(
       endpoint,
       distinct,
       own,
-      sanitizeText(unread, secrets),
+      unread,
       ownAsked && ownLogin === undefined,
       confirmed
         ? { at: confirmed.confirmed_at, known: known.length }

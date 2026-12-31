@@ -66,8 +66,6 @@ export class WorkspaceStreamConnection {
     this.buffered = [];
   }
   private buffer(event: WorkspaceStreamEvent) {
-    // Durable replay recovers discarded buffered events; never advance the cursor.
-    if (this.buffered.length >= 8192) this.buffered = [];
     this.buffered.push(event);
   }
   private apply(event: WorkspaceStreamEvent) {

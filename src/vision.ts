@@ -35,10 +35,6 @@ const count = (value: unknown): number =>
     ? Math.round(value)
     : 0;
 
-/** How many pictures one description call may carry, as one message's attachments do. */
-export const MAX_VISION_IMAGES = 8;
-const MAX_TOTAL_BASE64 = 28 * 1024 * 1024;
-const MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
 const CACHE_LIMIT = 64;
 const DEFAULT_QUESTION =
   'Describe this picture factually for a coding agent: what it shows, any text in it, and its layout.';
@@ -77,15 +73,13 @@ export function visionConnection(
   const saved = isRecord(settings.vision)
     ? (settings.vision as CircleSettings['vision'])
     : { base_url: '', model: '', api_key_ref: 'vision_key' };
-  const baseUrl = String(env.CIRCLE_VISION_BASE_URL || saved.base_url || '')
-    .trim()
-    .slice(0, 4096);
-  const model = String(env.CIRCLE_VISION_MODEL || saved.model || '')
-    .trim()
-    .slice(0, 200);
+  const baseUrl = String(
+    env.CIRCLE_VISION_BASE_URL || saved.base_url || '',
+  ).trim();
+  const model = String(env.CIRCLE_VISION_MODEL || saved.model || '').trim();
   const apiKey = String(
     env.CIRCLE_VISION_KEY ||
-      credentials[String(saved.api_key_ref || 'vision_key').slice(0, 200)] ||
+      credentials[String(saved.api_key_ref || 'vision_key')] ||
       '',
   ).trim();
   if (!baseUrl || !model || !apiKey) return undefined;
@@ -112,10 +106,6 @@ export class VisionService {
   ): Promise<{ model: string; text: string }> {
     signal.throwIfAborted();
     if (!paths.length) throw new Error('no picture paths given');
-    if (paths.length > MAX_VISION_IMAGES)
-      throw new Error(
-        `at most ${MAX_VISION_IMAGES} pictures go with one description call`,
-      );
     const focus = question.trim();
     const prompt =
       (paths.length > 1
@@ -124,14 +114,8 @@ export class VisionService {
       (focus || DEFAULT_QUESTION) +
       ' Answer with the description only.';
     const media = [];
-    let size = 0;
     for (const path of paths) {
       const { attachment } = await readMedia(path, signal);
-      size += attachment.data.length;
-      if (size > MAX_TOTAL_BASE64)
-        throw new Error(
-          'these pictures together carry more encoded bytes than one description call may',
-        );
       media.push(attachment);
     }
     const key = createHash('sha256')
@@ -212,8 +196,6 @@ export class VisionService {
         { cause: error },
       );
     }
-    if (raw.length > MAX_RESPONSE_CHARS)
-      throw new Error('vision model response exceeds 2 MiB');
     if (!response.ok) {
       // An HTML error page must not become a second failure
       let body: Json = {};
@@ -230,8 +212,7 @@ export class VisionService {
         text(body.message),
       ]
         .filter(Boolean)
-        .join(': ')
-        .slice(0, 1000);
+        .join(': ');
       throw new Error(
         `vision model http ${response.status}${detail ? `: ${detail}` : ''}`.replaceAll(
           connection.apiKey,

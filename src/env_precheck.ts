@@ -1,14 +1,17 @@
-import { redactSecrets } from './secrets.js';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { TerminalProfile } from './terminal/profiles.js';
 
-export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@1' as const;
-export const PRECHECK_CHECKLIST_VERSION = 'infotest-1127-v1' as const;
+export const ENV_PRECHECK_SCHEMA = 'env-precheck-contract@2' as const;
+
+export const DEFAULT_PRECHECK_LAYER = 'pre_run' as const;
 
 export const PRECHECK_SEVERITIES = [
-  '正常',
-  '提示',
-  '警告',
-  '严重问题',
+  'ok',
+  'note',
+  'warning',
+  'problem',
+  'not_read',
 ] as const;
 export type PrecheckSeverity = (typeof PRECHECK_SEVERITIES)[number];
 
@@ -20,12 +23,7 @@ export const PRECHECK_REMEDIATION_KINDS = [
 export type PrecheckRemediationKind =
   (typeof PRECHECK_REMEDIATION_KINDS)[number];
 
-export const PRECHECK_LAYERS = [
-  'pre_compile_19',
-  'pre_dispatch_bed_6',
-  'pre_dispatch_workbook_4',
-] as const;
-export type PrecheckLayer = (typeof PRECHECK_LAYERS)[number];
+export type PrecheckLayer = string;
 
 export const PRECHECK_OWNER_COMPONENTS = [
   'automation_platform',
@@ -34,76 +32,354 @@ export const PRECHECK_OWNER_COMPONENTS = [
 ] as const;
 export type PrecheckOwnerComponent = (typeof PRECHECK_OWNER_COMPONENTS)[number];
 
-/** What an item nobody read is called on screen, in place of a level: it is neither fine nor a failure, it is not known. */
-export const UNKNOWN_LABEL = '未知' as const;
-
-/** Single authoritative Chinese display title table (Rule #8: internal keys stay off screen). */
-export const PRECHECK_ITEM_TITLES: Readonly<Record<string, string>> = {
-  jumphost: '跳板机凭据与主机密钥',
-  framework_mirror: '自动化框架源码镜像',
-  framework_projection: '框架与运行器规则身份',
-  excel_template: '自动化用例运行模板',
-  excel_contract: '自动化用例函数契约',
-  device_env: '设备管理地址与登录凭据',
-  serial_reset_channel: '串口复位通道',
-  web_terminal_env: '网页终端环境（改用本地终端，不适用）',
-  result_channel: '上机结果回读通道',
-  device_version: '设备软件版本核对',
-  residual_config: '设备残留配置检查',
-  workbook_case_preflight: '上机前逐用例配置与连通检查',
-};
-
 export interface AutoFixRegistration {
   action_id: string;
   target: string;
-  summary_zh: string;
+  summary: string;
 }
 
-/** Registry binding every `auto_fix` item to a concrete executable remediation (Rule #5). */
-export const AUTO_FIX_REGISTRY: Readonly<Record<string, AutoFixRegistration>> =
-  {
-    framework_mirror: {
-      action_id: 'sync_framework_mirror',
-      target: 'src/terminal/transfer.ts',
-      summary_zh: '经 scp 或构建目录重新同步自动化运行器镜像',
-    },
-    framework_projection: {
-      action_id: 'refresh_rules_projection',
-      target: 'src/onboarding_checkpoint.ts',
-      summary_zh: '按网关 rules_identity 重新生成派生执行规则投影',
-    },
-    excel_template: {
-      action_id: 'redeploy_excel_template',
-      target: 'automation-platform',
-      summary_zh: '按当前规则身份重新签发并部署 Excel 运行模板',
-    },
-    excel_contract: {
-      action_id: 'regenerate_excel_contract',
-      target: 'automation-platform',
-      summary_zh: '按运行器源码重新生成 Excel 函数契约',
+export interface PrecheckChecklistItem {
+  key: string;
+  name: string;
+  owner_component?: PrecheckOwnerComponent;
+  read_scope?: 'jump_host' | 'device';
+  remediation_kind?: PrecheckRemediationKind;
+  auto_fix?: AutoFixRegistration;
+  what?: string;
+  read_hint?: string;
+}
+
+export interface PrecheckChecklist {
+  schema?: typeof ENV_PRECHECK_SCHEMA;
+  version: string;
+  default_layer?: string;
+  layers: Readonly<Record<string, readonly string[]>>;
+  items: Readonly<Record<string, PrecheckChecklistItem>>;
+}
+
+/** Circle's universal local-environment checks. Pack checklists declare all domain-specific layers and items. */
+export const BUILTIN_PRECHECK_ITEMS: Readonly<
+  Record<'jumphost' | 'device_env' | 'residual_config', PrecheckChecklistItem>
+> = {
+  jumphost: {
+    key: 'jumphost',
+    name: 'Jump host credentials and host key',
+    owner_component: 'automation_platform',
+  },
+  device_env: {
+    key: 'device_env',
+    name: 'Device management address and login credentials',
+    owner_component: 'automation_platform',
+  },
+  residual_config: {
+    key: 'residual_config',
+    name: 'Device residual configuration check',
+    owner_component: 'automation_platform',
+    read_scope: 'device',
+    remediation_kind: 'human_action',
+    what: 'residual configuration on the device',
+  },
+};
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+/** Validates a pack-declared precheck checklist JSON object without inventing defaults or ignoring malformed fields. */
+export function parsePrecheckChecklist(raw: unknown): {
+  checklist?: PrecheckChecklist;
+  error?: string;
+} {
+  if (!isPlainObject(raw)) {
+    return { error: 'precheck checklist must be a JSON object' };
+  }
+  if (raw.schema !== undefined && raw.schema !== ENV_PRECHECK_SCHEMA) {
+    return {
+      error: `unsupported precheck checklist schema "${String(raw.schema)}" (expected "${ENV_PRECHECK_SCHEMA}")`,
+    };
+  }
+  const version = nonEmptyString(raw.version);
+  if (!version) {
+    return { error: 'precheck checklist requires a non-empty string version' };
+  }
+  let defaultLayer: string | undefined;
+  if (raw.default_layer !== undefined) {
+    defaultLayer = nonEmptyString(raw.default_layer);
+    if (!defaultLayer) {
+      return {
+        error: 'precheck checklist default_layer must be a non-empty string',
+      };
+    }
+  }
+  if (!isPlainObject(raw.layers)) {
+    return { error: 'precheck checklist requires a layers object' };
+  }
+  if (!isPlainObject(raw.items)) {
+    return { error: 'precheck checklist requires an items object' };
+  }
+
+  const items: Record<string, PrecheckChecklistItem> = {};
+  for (const [mapKey, entry] of Object.entries(raw.items)) {
+    const key = mapKey.trim();
+    if (!key) {
+      return { error: 'precheck checklist items cannot have an empty key' };
+    }
+    if (!isPlainObject(entry)) {
+      return {
+        error: `precheck checklist item "${key}" must be an object`,
+      };
+    }
+    if (entry.key !== undefined) {
+      const declaredKey = nonEmptyString(entry.key);
+      if (declaredKey !== key) {
+        return {
+          error: `precheck checklist item "${key}" has mismatched key field`,
+        };
+      }
+    }
+    if (Object.hasOwn(entry, 'title_zh') || Object.hasOwn(entry, 'title')) {
+      return {
+        error: `precheck checklist item "${key}" uses unsupported field (use "name" instead of "title" or "title_zh")`,
+      };
+    }
+    const name = nonEmptyString(entry.name);
+    if (!name) {
+      return {
+        error: `precheck checklist item "${key}" requires a non-empty name`,
+      };
+    }
+    let ownerComponent: PrecheckOwnerComponent | undefined;
+    if (entry.owner_component !== undefined) {
+      if (
+        !PRECHECK_OWNER_COMPONENTS.includes(
+          entry.owner_component as PrecheckOwnerComponent,
+        )
+      ) {
+        return {
+          error: `precheck checklist item "${key}" has invalid owner_component`,
+        };
+      }
+      ownerComponent = entry.owner_component as PrecheckOwnerComponent;
+    }
+    let readScope: 'jump_host' | 'device' | undefined;
+    if (entry.read_scope !== undefined) {
+      if (entry.read_scope !== 'jump_host' && entry.read_scope !== 'device') {
+        return {
+          error: `precheck checklist item "${key}" has invalid read_scope (expected "jump_host" or "device")`,
+        };
+      }
+      readScope = entry.read_scope;
+    }
+    let remediationKind: PrecheckRemediationKind | undefined;
+    if (entry.remediation_kind !== undefined) {
+      if (
+        !PRECHECK_REMEDIATION_KINDS.includes(
+          entry.remediation_kind as PrecheckRemediationKind,
+        )
+      ) {
+        return {
+          error: `precheck checklist item "${key}" has invalid remediation_kind`,
+        };
+      }
+      remediationKind = entry.remediation_kind as PrecheckRemediationKind;
+    }
+    let autoFix: AutoFixRegistration | undefined;
+    if (entry.auto_fix !== undefined) {
+      if (!isPlainObject(entry.auto_fix)) {
+        return {
+          error: `precheck checklist item "${key}" auto_fix must be an object`,
+        };
+      }
+      if (Object.hasOwn(entry.auto_fix, 'summary_zh')) {
+        return {
+          error: `precheck checklist item "${key}" auto_fix uses unsupported field "summary_zh" (use "summary")`,
+        };
+      }
+      const actionId = nonEmptyString(entry.auto_fix.action_id);
+      const target = nonEmptyString(entry.auto_fix.target);
+      const summary = nonEmptyString(entry.auto_fix.summary);
+      if (!actionId || !target || !summary) {
+        return {
+          error: `precheck checklist item "${key}" auto_fix requires non-empty action_id, target, and summary`,
+        };
+      }
+      autoFix = { action_id: actionId, target, summary };
+    }
+    if (entry.what !== undefined && typeof entry.what !== 'string') {
+      return {
+        error: `precheck checklist item "${key}" what must be a string`,
+      };
+    }
+    if (entry.read_hint !== undefined && typeof entry.read_hint !== 'string') {
+      return {
+        error: `precheck checklist item "${key}" read_hint must be a string`,
+      };
+    }
+    items[key] = {
+      key,
+      name,
+      ...(ownerComponent ? { owner_component: ownerComponent } : {}),
+      ...(readScope ? { read_scope: readScope } : {}),
+      ...(remediationKind ? { remediation_kind: remediationKind } : {}),
+      ...(autoFix ? { auto_fix: autoFix } : {}),
+      ...(typeof entry.what === 'string' && entry.what.trim()
+        ? { what: entry.what.trim() }
+        : {}),
+      ...(typeof entry.read_hint === 'string' && entry.read_hint.trim()
+        ? { read_hint: entry.read_hint.trim() }
+        : {}),
+    };
+  }
+
+  const layers: Record<string, string[]> = {};
+  for (const [layerKey, rawList] of Object.entries(raw.layers)) {
+    const name = layerKey.trim();
+    if (!name) {
+      return { error: 'precheck checklist layers cannot have an empty name' };
+    }
+    if (!Array.isArray(rawList)) {
+      return {
+        error: `precheck checklist layer "${name}" must be an array of item keys`,
+      };
+    }
+    const keys: string[] = [];
+    for (const rawItem of rawList) {
+      const itemKey = nonEmptyString(rawItem);
+      if (!itemKey) {
+        return {
+          error: `precheck checklist layer "${name}" contains a non-string or empty item key`,
+        };
+      }
+      if (
+        !Object.hasOwn(items, itemKey) &&
+        !Object.hasOwn(BUILTIN_PRECHECK_ITEMS, itemKey)
+      ) {
+        return {
+          error: `precheck checklist layer "${name}" references undeclared item "${itemKey}"`,
+        };
+      }
+      keys.push(itemKey);
+    }
+    layers[name] = keys;
+  }
+
+  if (defaultLayer && !Object.hasOwn(layers, defaultLayer)) {
+    return {
+      error: `precheck checklist default_layer "${defaultLayer}" is not declared in layers`,
+    };
+  }
+
+  return {
+    checklist: {
+      ...(raw.schema === ENV_PRECHECK_SCHEMA
+        ? { schema: ENV_PRECHECK_SCHEMA }
+        : {}),
+      version,
+      ...(defaultLayer ? { default_layer: defaultLayer } : {}),
+      layers,
+      items,
     },
   };
+}
+
+function readChecklistFile(filePath: string): {
+  checklist?: PrecheckChecklist;
+  source: string;
+  error?: string;
+} {
+  let text: string;
+  try {
+    text = readFileSync(filePath, 'utf8');
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      source: filePath,
+      error: `Failed to read precheck checklist at ${filePath}: ${reason}`,
+    };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      source: filePath,
+      error: `Failed to parse precheck checklist JSON at ${filePath}: ${reason}`,
+    };
+  }
+  const checked = parsePrecheckChecklist(parsed);
+  if (checked.error || !checked.checklist) {
+    return {
+      source: filePath,
+      error: `Invalid precheck checklist at ${filePath}: ${checked.error ?? 'validation failed'}`,
+    };
+  }
+  return { checklist: checked.checklist, source: filePath };
+}
+
+/**
+ * Loads the active pack-declared precheck checklist from `checklistPath` or the first
+ * matching file under `<home|workspace>/.agents/skills/<pack>/[references/]precheck-checklist.json`.
+ * Returns `{}` when no pack checklist exists; returns `{ error }` when a file exists or was
+ * explicitly supplied and cannot be read or validated.
+ */
+export function loadPrecheckChecklist(options?: {
+  home?: string;
+  workspace?: string;
+  checklistPath?: string;
+}): { checklist?: PrecheckChecklist; source?: string; error?: string } {
+  const explicit = options?.checklistPath?.trim();
+  if (explicit) {
+    return readChecklistFile(explicit);
+  }
+  const roots = [options?.home, options?.workspace].filter(
+    (value): value is string =>
+      typeof value === 'string' && value.trim().length > 0,
+  );
+  for (const root of roots) {
+    const skillsDir = join(root, '.agents', 'skills');
+    if (!existsSync(skillsDir)) continue;
+    let packs: string[];
+    try {
+      packs = readdirSync(skillsDir).sort();
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'ENOENT' || code === 'ENOTDIR') continue;
+      const reason = error instanceof Error ? error.message : String(error);
+      return {
+        source: skillsDir,
+        error: `Failed to scan skill packs in ${skillsDir}: ${reason}`,
+      };
+    }
+    for (const pack of packs) {
+      const candidates = [
+        join(skillsDir, pack, 'precheck-checklist.json'),
+        join(skillsDir, pack, 'references', 'precheck-checklist.json'),
+      ];
+      for (const candidate of candidates) {
+        if (!existsSync(candidate)) continue;
+        return readChecklistFile(candidate);
+      }
+    }
+  }
+  return {};
+}
 
 export interface EnvPrecheckFinding {
   key: string;
-  title_zh: string;
+  name: string;
   owner_component: PrecheckOwnerComponent;
   device?: string;
   severity: PrecheckSeverity;
   remediation_kind: PrecheckRemediationKind;
   auto_fix_action?: string;
   unknown_from_checker_error?: boolean;
-  /**
-   * Nobody read this item: the call only said how it stands, or nothing was given to read. It is never listed as fine, and a
-   * check that has one is not ready.
-   */
-  not_read?: boolean;
-  /**
-   * What Circle read through a console to judge this item: where, the line it typed and what was printed. The line and the
-   * condition the printout was judged by come from the call, so the verdict rests on a model-given condition on a real reading;
-   * it is never shown as confirmed (已确认).
-   */
-  readings?: PrecheckReading[];
   evidence: string;
   next_action: string;
 }
@@ -114,7 +390,7 @@ export interface PrecheckReading {
   console: string;
   /** The line typed, as the call gave it. */
   line: string;
-  /** What was printed, as far as it is told here (at most the first lines, each cut); `printed_lines` is how many there were. */
+  /** What was printed; `printed_lines` is how many lines there were. */
   printed: string[];
   printed_lines: number;
   /** The text the printout had to contain, as the call gave it. None where the call gave none. */
@@ -122,7 +398,12 @@ export interface PrecheckReading {
   /** Whether the printout met the condition the call set. */
   met: boolean;
   /** The condition is the call's, not Circle's: a verdict on it is not confirmed. */
-  status: '未确认';
+  status: 'unconfirmed';
+}
+
+export interface PrecheckReadingRecord extends PrecheckReading {
+  key: string;
+  device?: string;
 }
 
 export interface ResidualCleanupState {
@@ -133,7 +414,7 @@ export interface ResidualCleanupState {
 }
 
 export interface PerCaseSkipEntry {
-  autoid: string;
+  item_id: string;
   reason: 'config_already_present' | 'no_verify_command';
   detail: string;
 }
@@ -142,10 +423,12 @@ export interface EnvironmentPrecheckReport {
   schema: typeof ENV_PRECHECK_SCHEMA;
   bed_id: string;
   layer: PrecheckLayer;
-  checklist_version: typeof PRECHECK_CHECKLIST_VERSION;
+  checklist_version: string;
+  checklist_source?: string;
   ready: boolean;
   auto_remediation_attempted: boolean;
   findings: EnvPrecheckFinding[];
+  readings?: PrecheckReadingRecord[];
   residual_cleanup: ResidualCleanupState;
   per_case_skips: PerCaseSkipEntry[];
 }
@@ -181,11 +464,7 @@ export interface ResidualDeviceObservation {
 }
 
 export interface AutoFixCandidateInput {
-  key:
-    | 'framework_mirror'
-    | 'framework_projection'
-    | 'excel_template'
-    | 'excel_contract';
+  key: string;
   ok: boolean;
   evidence: string;
 }
@@ -206,23 +485,19 @@ export type AutoFixCheckSpec =
  * reading, and the verdict rests on that condition. `unread` is for a line that was not typed or a read that was not whole.
  */
 export interface ItemReadingInput {
-  key: Exclude<UnreadItemKey, 'serial_reset_channel'>;
-  /** The device a leftovers reading is of. */
+  key: string;
+  /** The device a device-scoped reading is of. */
   device?: string;
   outcome: 'met' | 'not_met' | 'unread';
   /** For `unread`: what stopped it, in words that end with what to do. */
   why?: string;
   readings: readonly PrecheckReading[];
-  /** For `not_met` leftovers: the lines the device printed, each one an item that is left. */
+  /** For `not_met` residual_config readings: the lines the device printed, each one an item that is left. */
   leftovers?: readonly string[];
 }
 
-/** The items a call can ask about that Circle's own check does not read, or reads only where a device was read. */
-export type UnreadItemKey =
-  | AutoFixCandidateInput['key']
-  | 'result_channel'
-  | 'serial_reset_channel'
-  | 'residual_config';
+/** An item key declared by a checklist or built-in local checks. */
+export type UnreadItemKey = string;
 
 /**
  * An item the check was asked about and nobody read: what the call says about it is no reading, so it is listed as not known,
@@ -239,6 +514,9 @@ export interface UnreadItemInput {
 export interface RunEnvPrecheckInput {
   bed_id: string;
   layer?: PrecheckLayer;
+  checklist?: PrecheckChecklist;
+  checklistSource?: string;
+  checklistError?: string;
   jumpHost?: JumpHostCheckConfig;
   devices?: readonly DeviceCheckConfig[];
   profiles?: readonly TerminalProfile[];
@@ -246,7 +524,7 @@ export interface RunEnvPrecheckInput {
   serialResetConfigured?: boolean;
   /** A probe of the result channel the caller runs. A call's claim about the channel goes in `unread`, not here. */
   checkResultChannel?: () => Promise<ResultChannelProbe>;
-  /** Checks the caller runs. A call's claim that an item is in order goes in `unread`, not here. */
+  /** Checks the caller runs against items whose `auto_fix` is declared by the active checklist. */
   autoFixChecks?: readonly AutoFixCheckSpec[];
   /** What was read off the devices: one entry for each device that was read, with no items for one that holds nothing. */
   checkResiduals?: () => Promise<readonly ResidualDeviceObservation[]>;
@@ -264,266 +542,233 @@ export interface RunEnvPrecheckInput {
   secrets?: Record<string, string>;
 }
 
-/**
- * The items of the check each layer lists, whether or not the call asked about them: an item on it that nobody read is not
- * known, never fine. `serial_reset_channel` is not among them: Circle has none, and that it is not configured is a fact it
- * knows, which InfoTest rates a warning that does not stop a compile.
- */
-const LAYER_ITEMS: Record<PrecheckLayer, readonly UnreadItemKey[]> = {
-  pre_compile_19: [
-    'framework_mirror',
-    'framework_projection',
-    'excel_template',
-    'excel_contract',
-    'result_channel',
-    'residual_config',
-  ],
-  pre_dispatch_bed_6: ['residual_config'],
-  pre_dispatch_workbook_4: [],
-};
-
-function titleFor(key: string): string {
-  return PRECHECK_ITEM_TITLES[key] ?? '未知环境检查项';
+function itemDefFor(
+  key: string,
+  checklist?: PrecheckChecklist,
+): PrecheckChecklistItem | undefined {
+  if (checklist && Object.hasOwn(checklist.items, key)) {
+    return checklist.items[key];
+  }
+  if (Object.hasOwn(BUILTIN_PRECHECK_ITEMS, key)) {
+    return BUILTIN_PRECHECK_ITEMS[key as keyof typeof BUILTIN_PRECHECK_ITEMS];
+  }
+  return undefined;
 }
 
-function safeEvidence(text: string, secrets: Record<string, string>): string {
-  return redactSecrets(text, secrets)
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 1000);
+function nameFor(key: string, checklist?: PrecheckChecklist): string {
+  return (
+    itemDefFor(key, checklist)?.name ??
+    `Unknown environment check item (${key})`
+  );
 }
 
-/**
- * How a call reads an item on the jump host: the step that brings it. Circle reads it only through a console of this
- * conversation, with a line its own rules class as read-only, and the line and the text the printout must contain are the
- * call's; the Hub's side of the check (`bed/precheck`) is the other way to get it read.
- */
-const readOnJumpHost = (item: string, hint: string): string =>
-  `经跳板机的终端读它：先用 terminal_connect 连上跳板机，再把 { item: "${item}", terminal_session: <跳板机终端的编号>, command: <一条只读的查看命令，${hint}>, expect: <读出的内容里应当有的文字，可不写> } 写进 reads，重跑环境预检查；也可以由 Hub 一侧自动化环境管理组件的预检查（bed/precheck）来查，查过以后再开始编译`;
+function ownerFor(
+  key: string,
+  checklist?: PrecheckChecklist,
+): PrecheckOwnerComponent {
+  return itemDefFor(key, checklist)?.owner_component ?? 'automation_platform';
+}
 
-/**
- * What each unread item is, and what to do about it. Circle reads these only through a console of this conversation that the
- * call names (`reads`); a call that says how they stand is not a reading of them.
- */
-const UNREAD_COPY: Record<
-  Exclude<UnreadItemKey, 'residual_config'>,
-  { what: string; next: string }
-> = {
-  framework_mirror: {
-    what: '跳板机上自动化运行器的源码镜像',
-    next: readOnJumpHost('framework_mirror', '例如 ls 加运行器源码所在的目录'),
-  },
-  framework_projection: {
-    what: '运行器规则的身份（派生的执行规则和运行器是不是同一个版本）',
-    next: readOnJumpHost(
-      'framework_projection',
-      '例如 cat 记着规则身份的文件，expect 写 Hub 一侧登记的那个摘要',
-    ),
-  },
-  excel_template: {
-    what: '自动化用例的运行模板',
-    next: readOnJumpHost(
-      'excel_template',
-      '例如 ls 加运行模板所在的文件，expect 写模板的名字或摘要',
-    ),
-  },
-  excel_contract: {
-    what: '自动化用例的函数契约',
-    next: readOnJumpHost(
-      'excel_contract',
-      '例如 cat 函数契约文件，expect 写运行器源码的摘要',
-    ),
-  },
-  result_channel: {
-    what: '上机结果的回读通道',
-    next: readOnJumpHost(
-      'result_channel',
-      '例如 cat 网关记着作业状态的文件，读到内容才算通',
-    ),
-  },
-  serial_reset_channel: {
-    what: '串口复位通道',
-    next: 'Circle 里没有串口复位通道可读：调用里不要写这一项，不写就按「未配置」列为警告，不拦编译',
-  },
-};
+const readOnJumpHost = (item: string, hint?: string): string =>
+  `Read it through the jump host terminal: connect with terminal_connect, add { item: "${item}", terminal_session: <jump host terminal id>, command: <read-only command${hint ? `, ${hint}` : ''}>, expect: <optional expected text in output> } to reads, and rerun env_precheck.`;
 
-/** How a leftovers reading of one device is asked for: the view line is the call's, and an empty printout of it means nothing is left. */
-const readOnDevice = (device?: string): string =>
-  `先用 terminal_connect 连上${device ? `设备 ${device}` : '各台设备'}，再把 { item: "residual_config", device: ${device ? `"${device}"` : '<设备名>'}, terminal_session: <它的终端编号>, command: <一条查看命令，以 show 或 display 开头，打出来的内容就是留下的配置，什么都不打就是没有> } 写进 reads，重跑环境预检查`;
+const readOnDevice = (item: string, device?: string, hint?: string): string =>
+  `Connect to ${device ? `device ${device}` : 'each device'} with terminal_connect, add { item: "${item}", device: ${device ? `"${device}"` : '<device name>'}, terminal_session: <its terminal id>, command: <view command starting with show or display${hint ? `, ${hint}` : item === 'residual_config' ? '; output lists residual items, empty output means none' : ''}> } to reads, and rerun env_precheck.`;
 
 /** The finding for an item the check was asked about and nobody read: not known, never fine, and it keeps the check from being ready. */
 function unreadFinding(
   entry: UnreadItemInput,
-  secrets: Record<string, string>,
+  checklist?: PrecheckChecklist,
 ): EnvPrecheckFinding {
-  const said = entry.said ? safeEvidence(entry.said, secrets) : '';
+  const said = entry.said ?? '';
   const called = said
-    ? `；调用里写的是「${said}」，那只是调用的说法，不算检查`
+    ? `; the call claimed "${said}", which is not a check`
     : '';
+  const def = itemDefFor(entry.key, checklist);
+  const name = nameFor(entry.key, checklist);
+  const owner = ownerFor(entry.key, checklist);
   if (entry.key === 'residual_config') {
-    const where = entry.device
-      ? `设备 ${safeEvidence(entry.device, secrets)} 上`
-      : '设备上';
+    const where = entry.device ? `device ${entry.device}` : 'devices';
     return {
       key: 'residual_config',
-      title_zh: titleFor('residual_config'),
-      owner_component: 'automation_platform',
-      ...(entry.device ? { device: safeEvidence(entry.device, secrets) } : {}),
-      severity: '严重问题',
+      name,
+      owner_component: owner,
+      ...(entry.device ? { device: entry.device } : {}),
+      severity: 'not_read',
       remediation_kind: 'human_action',
-      not_read: true,
+      unknown_from_checker_error: true,
       evidence: entry.device
-        ? `没有人读过${where}有没有以前留下的配置：这次调用没有经它的终端读过它，没有对应的查看命令可核对，不当成干净${called}`
-        : `没有人读过${where}有没有以前留下的配置：这次调用没有读任何设备，环境里也没有登记设备${called}`,
+        ? `Nobody read whether ${where} has residual configuration: this call did not read it through its terminal, so there is no view command to check and it is not treated as clean${called}`
+        : `Nobody read whether ${where} have residual configuration: this call read no device and no device is registered in the environment${called}`,
       next_action: entry.device
-        ? readOnDevice(safeEvidence(entry.device, secrets))
-        : `环境里还没有登记设备的，先登记；${readOnDevice()}`,
+        ? readOnDevice('residual_config', entry.device, def?.read_hint)
+        : `Register devices in the environment first; ${readOnDevice('residual_config', undefined, def?.read_hint)}`,
     };
   }
-  const copy = UNREAD_COPY[entry.key];
   const serial = entry.key === 'serial_reset_channel';
+  const what = def?.what ?? name;
+  const device =
+    entry.device ??
+    (def?.read_scope === 'jump_host' && !def.auto_fix
+      ? 'jump-host'
+      : undefined);
+  const next = serial
+    ? 'Circle has no serial reset channel to read: provide a verified serial reset reading or remove serial_reset_channel from the checklist.'
+    : def?.read_scope === 'device'
+      ? readOnDevice(entry.key, device, def.read_hint)
+      : readOnJumpHost(entry.key, def?.read_hint);
   return {
     key: entry.key,
-    title_zh: titleFor(entry.key),
-    owner_component: 'automation_platform',
-    ...(entry.key === 'result_channel' ? { device: 'jump-host' } : {}),
-    severity: serial ? '警告' : '严重问题',
+    name,
+    owner_component: owner,
+    ...(device ? { device } : {}),
+    severity: 'not_read',
     remediation_kind: serial ? 'notify_only' : 'human_action',
-    not_read: true,
+    unknown_from_checker_error: true,
     evidence: serial
-      ? `没有人读过${copy.what}：Circle 里没有它可读${called}`
-      : `没有人读过${copy.what}：这次调用没有经终端读它${called}`,
-    next_action: copy.next,
+      ? `Nobody read ${what}: Circle has none to read${called}`
+      : `Nobody read ${what}: this call did not read it through a terminal${called}`,
+    next_action: next,
   };
 }
 
-/** The first lines a console printed, as far as the answer tells them. */
-const TOLD_LINES = 5;
-
 /** What a reading Circle made is, in words: where it read, the line it typed, what was printed, and the condition it was judged by. */
 function describeReading(reading: PrecheckReading, leftovers: boolean): string {
-  const told = reading.printed.slice(0, TOLD_LINES).join('｜');
+  const told = reading.printed.join(' | ');
   const printed = reading.printed_lines
-    ? `打出 ${reading.printed_lines} 行：${told}${reading.printed_lines > TOLD_LINES ? '…' : ''}`
-    : '没有打出任何内容';
+    ? `printed ${reading.printed_lines} line(s): ${told}`
+    : 'printed nothing';
   const condition = leftovers
     ? reading.printed_lines
-      ? '打出来的每一行都算留下的配置'
-      : '没有留下的配置'
+      ? 'each printed line counts as residual configuration'
+      : 'no residual configuration'
     : reading.expect
-      ? `调用里要求读出的内容含「${reading.expect}」：${reading.met ? '符合' : '不符合'}`
-      : `调用里的条件是读到内容：${reading.met ? '读到了' : '什么都没有读到'}`;
-  return `读了终端 ${reading.console} 上的「${reading.line}」，${printed}；${condition}`;
+      ? `call required output to contain "${reading.expect}": ${reading.met ? 'met' : 'not met'}`
+      : `call required non-empty output: ${reading.met ? 'received' : 'empty'}`;
+  return `read "${reading.line}" on terminal ${reading.console}, ${printed}; ${condition}`;
 }
 
-/** A reading with its words cleaned of secrets, as the answer carries it. */
-function cleanReading(
-  reading: PrecheckReading,
-  secrets: Record<string, string>,
-): PrecheckReading {
+/** A reading kept verbatim as the answer carries it. */
+function cleanReading(reading: PrecheckReading): PrecheckReading {
   return {
-    console: safeEvidence(reading.console, secrets),
-    line: safeEvidence(reading.line, secrets),
-    printed: reading.printed.map((line) => safeEvidence(line, secrets)),
+    console: reading.console,
+    line: reading.line,
+    printed: [...reading.printed],
     printed_lines: reading.printed_lines,
-    ...(reading.expect
-      ? { expect: safeEvidence(reading.expect, secrets) }
-      : {}),
+    ...(reading.expect ? { expect: reading.expect } : {}),
     met: reading.met,
-    status: '未确认',
+    status: 'unconfirmed',
   };
 }
 
 /**
  * The finding for an item Circle read through a console: fine where the printout met the condition the call set, a problem
  * where it did not, and not known where the line was not typed or the read was not whole. The line and the condition are the
- * call's, so the answer says so and never calls the item confirmed (已确认).
+ * call's, so the answer says so and never calls the item confirmed.
  */
 function readingFinding(
   input: ItemReadingInput,
-  secrets: Record<string, string>,
+  checklist?: PrecheckChecklist,
   residualUserConfirmed = false,
-): EnvPrecheckFinding {
-  const device = input.device ? safeEvidence(input.device, secrets) : undefined;
-  const readings = input.readings.map((one) => cleanReading(one, secrets));
+): { finding: EnvPrecheckFinding; readings: PrecheckReadingRecord[] } {
+  const device = input.device;
+  const readings = input.readings.map((one) => cleanReading(one));
   const leftovers = input.key === 'residual_config';
+  const def = itemDefFor(input.key, checklist);
+  const name = nameFor(input.key, checklist);
+  const owner = ownerFor(input.key, checklist);
+  const findingDevice =
+    leftovers || def?.auto_fix
+      ? device
+      : (device ?? (def?.read_scope === 'jump_host' ? 'jump-host' : undefined));
+  const records: PrecheckReadingRecord[] = readings.map((one) => ({
+    key: input.key,
+    ...(findingDevice ? { device: findingDevice } : {}),
+    ...one,
+  }));
   if (input.outcome === 'unread') {
     const base = unreadFinding(
       { key: input.key, ...(device ? { device } : {}) },
-      secrets,
+      checklist,
     );
     const tried = leftovers
-      ? `设备 ${device ?? ''} 上有没有以前留下的配置`
-      : (UNREAD_COPY[input.key as Exclude<UnreadItemKey, 'residual_config'>]
-          ?.what ?? '这一项');
+      ? `whether device ${device ?? ''} has residual configuration`
+      : (def?.what ?? name);
     return {
-      ...base,
-      ...(readings.length ? { readings } : {}),
-      evidence: safeEvidence(
-        `试着读过${tried}，没有读成：${input.why ?? '原因没有说明'}${
-          leftovers ? '；没有对应的查看命令可核对，不当成干净' : ''
+      finding: {
+        ...base,
+        evidence: `Tried to read ${tried}, but could not: ${input.why ?? 'reason not given'}${
+          leftovers
+            ? '; no view command to check, so it is not treated as clean'
+            : ''
         }`,
-        secrets,
-      ),
+      },
+      readings: records,
     };
   }
   const met = input.outcome === 'met';
-  const evidence = safeEvidence(
-    readings.map((one) => describeReading(one, leftovers)).join('；') +
-      '。这个判定条件是调用里给的，状态未确认',
-    secrets,
-  );
-  if (leftovers)
+  const evidence =
+    readings.map((one) => describeReading(one, leftovers)).join('; ') +
+    '. This condition was supplied by the call; status is unconfirmed';
+  if (leftovers) {
     return {
-      key: 'residual_config',
-      title_zh: titleFor('residual_config'),
-      owner_component: 'automation_platform',
-      ...(device ? { device } : {}),
-      severity: met ? '正常' : residualUserConfirmed ? '提示' : '严重问题',
-      remediation_kind: 'human_action',
-      readings,
-      evidence,
-      next_action: met
-        ? '无需处理'
-        : residualUserConfirmed
-          ? '已在确认后进入登记清理流程'
-          : '先向使用者一次列出全部设备的待清理残留清单并取得明确同意后再执行清理',
+      finding: {
+        key: 'residual_config',
+        name,
+        owner_component: owner,
+        ...(device ? { device } : {}),
+        severity: met ? 'ok' : residualUserConfirmed ? 'note' : 'problem',
+        remediation_kind: 'human_action',
+        evidence,
+        next_action: met
+          ? 'No action needed'
+          : residualUserConfirmed
+            ? 'Confirmed; proceed to recorded cleanup flow'
+            : 'List all residual items across all devices at once and get explicit user confirmation before clearing',
+      },
+      readings: records,
     };
-  if (Object.hasOwn(AUTO_FIX_REGISTRY, input.key)) {
-    const reg = AUTO_FIX_REGISTRY[input.key]!;
+  }
+  if (def?.auto_fix) {
     return {
-      key: input.key,
-      title_zh: titleFor(input.key),
-      owner_component: 'automation_platform',
-      severity: met ? '正常' : '严重问题',
-      remediation_kind: 'auto_fix',
-      auto_fix_action: reg.action_id,
-      readings,
-      evidence,
-      next_action: met
-        ? '无需处理'
-        : `执行入口自动修复 ${reg.action_id}：${reg.summary_zh}`,
+      finding: {
+        key: input.key,
+        name,
+        owner_component: owner,
+        ...(device ? { device } : {}),
+        severity: met ? 'ok' : 'problem',
+        remediation_kind: 'auto_fix',
+        auto_fix_action: def.auto_fix.action_id,
+        evidence,
+        next_action: met
+          ? 'No action needed'
+          : `Run registered auto-fix ${def.auto_fix.action_id}: ${def.auto_fix.summary}`,
+      },
+      readings: records,
     };
   }
   return {
-    key: input.key,
-    title_zh: titleFor(input.key),
-    owner_component: 'automation_platform',
-    device: 'jump-host',
-    severity: met ? '正常' : '严重问题',
-    remediation_kind: 'human_action',
-    readings,
-    evidence,
-    next_action: met
-      ? '无需处理'
-      : '检查跳板机到网关结果导出端口与网关运行状态后重跑预检查',
+    finding: {
+      key: input.key,
+      name,
+      owner_component: owner,
+      ...(findingDevice ? { device: findingDevice } : {}),
+      severity: met ? 'ok' : 'problem',
+      remediation_kind: def?.remediation_kind ?? 'human_action',
+      evidence,
+      next_action: met
+        ? 'No action needed'
+        : `Resolve "${name}" and rerun env_precheck`,
+    },
+    readings: records,
   };
 }
 
-/** Whether an item is one nobody read, or one whose probe crashed: either way what it is, is not known. */
+/** Whether an item was not read or its checker errored: either way what it is, is not known. */
 function isUnknown(finding: EnvPrecheckFinding): boolean {
   return (
-    finding.not_read === true || finding.unknown_from_checker_error === true
+    finding.severity === 'not_read' ||
+    finding.unknown_from_checker_error === true
   );
 }
 
@@ -531,18 +776,22 @@ function isUnknown(finding: EnvPrecheckFinding): boolean {
 export function residualItemLine(
   device: string,
   item: string,
-  secrets: Record<string, string> = {},
+  _secrets: Record<string, string> = {},
 ): string {
-  return safeEvidence(`${device}: ${item}`, secrets);
+  return `${device}: ${item}`;
 }
 
-/** Rule #5 guard: every `auto_fix` finding must resolve to a registered action in `AUTO_FIX_REGISTRY`. */
+/** Guard ensuring every `auto_fix` finding resolves to an `auto_fix` declared by the active pack checklist. */
 export function assertAutoFixBindings(
   findings: readonly EnvPrecheckFinding[],
+  checklist?: PrecheckChecklist,
 ): void {
   for (const finding of findings) {
     if (finding.remediation_kind !== 'auto_fix') continue;
-    const registered = AUTO_FIX_REGISTRY[finding.key];
+    const registered =
+      checklist && Object.hasOwn(checklist.items, finding.key)
+        ? checklist.items[finding.key]?.auto_fix
+        : undefined;
     if (
       !registered ||
       !finding.auto_fix_action ||
@@ -559,156 +808,192 @@ async function runCheckerSafely(
   key: string,
   device: string | undefined,
   ownerComponent: PrecheckOwnerComponent,
+  checklist: PrecheckChecklist | undefined,
   fn: () => Promise<EnvPrecheckFinding>,
 ): Promise<EnvPrecheckFinding> {
   try {
     return await fn();
   } catch (error) {
-    // Rules #7 & #9: never echo raw Error.message or stack; treat checker crash as unknown & blocking.
     const errorType =
       error instanceof Error && error.name ? error.name : 'CheckerError';
+    const name = nameFor(key, checklist);
     return {
       key,
-      title_zh: titleFor(key),
+      name,
       owner_component: ownerComponent,
       ...(device ? { device } : {}),
-      severity: '严重问题',
+      severity: 'not_read',
       remediation_kind: 'human_action',
       unknown_from_checker_error: true,
-      evidence: `预检探针状态未知（checker_exception:${errorType}）`,
-      next_action: `核查「${titleFor(key)}」探针可达性与输出格式后重跑环境预检查`,
+      evidence: `Precheck probe status unknown (checker_exception:${errorType})`,
+      next_action: `Check reachability and output format for "${name}" probe, then rerun env_precheck`,
     };
   }
 }
 
 /**
- * Runs Circle's read-only two-layer environment precheck following the 9 InfoTest
- * rules (`briefs/precheck-items-1127.md`) and `env-precheck-contract@1`.
+ * Runs Circle's read-only environment precheck using universal built-in local checks
+ * (`jumphost`, `device_env`, `residual_config`) plus any pack-declared checklist layers and items.
  */
 export async function runEnvPrecheck(
   input: RunEnvPrecheckInput,
 ): Promise<EnvironmentPrecheckReport> {
-  const secrets = input.secrets ?? {};
-  const layer = input.layer ?? 'pre_compile_19';
+  const checklist = input.checklist;
+  const checklistSource = checklist
+    ? (input.checklistSource ?? 'inline')
+    : undefined;
+  const checklistVersion = checklist?.version ?? 'none';
+  const declaredLayers = checklist ? Object.keys(checklist.layers) : [];
+  const requestedLayer = input.layer?.trim() || undefined;
+  const layer: PrecheckLayer = requestedLayer
+    ? requestedLayer
+    : (checklist?.default_layer ?? declaredLayers[0] ?? DEFAULT_PRECHECK_LAYER);
+
   const findings: EnvPrecheckFinding[] = [];
+  const consoleReadings: PrecheckReadingRecord[] = [];
+  if (input.checklistError) {
+    findings.push({
+      key: 'precheck_checklist',
+      name: 'Pack precheck checklist',
+      owner_component: 'automation_platform',
+      severity: 'not_read',
+      remediation_kind: 'human_action',
+      unknown_from_checker_error: true,
+      evidence: `Failed to load pack precheck checklist: ${input.checklistError}`,
+      next_action:
+        'Fix or remove the invalid precheck-checklist.json file, or pass a valid checklist object, then rerun env_precheck',
+    });
+  }
+
+  const devices = input.devices ?? [];
+  const hasDevices = devices.length > 0;
+  let listed: Set<string>;
+  if (requestedLayer && requestedLayer !== DEFAULT_PRECHECK_LAYER) {
+    if (!checklist || !Object.hasOwn(checklist.layers, requestedLayer)) {
+      findings.push({
+        key: 'precheck_layer',
+        name: 'Precheck layer declaration',
+        owner_component: 'automation_platform',
+        severity: 'not_read',
+        remediation_kind: 'human_action',
+        unknown_from_checker_error: true,
+        evidence: checklist
+          ? `Requested precheck layer "${requestedLayer}" is not declared by checklist "${checklist.version}" (declared layers: ${declaredLayers.join(', ') || 'none'})`
+          : `Requested precheck layer "${requestedLayer}" is not declared because no pack precheck checklist was loaded`,
+        next_action:
+          'Pass a layer declared by the installed pack precheck checklist, omit layer to use pre_run, or install the pack providing precheck-checklist.json',
+      });
+      listed = new Set<string>();
+    } else {
+      listed = new Set<string>(checklist.layers[requestedLayer]!);
+    }
+  } else if (checklist && Object.hasOwn(checklist.layers, layer)) {
+    listed = new Set<string>(checklist.layers[layer]!);
+  } else {
+    listed = new Set<string>(hasDevices ? ['residual_config'] : []);
+  }
+
   const profileByName = new Map(
     (input.profiles ?? []).map((p) => [p.name.toLowerCase(), p]),
   );
 
-  // #1 jumphost (local check, no network; serious + human_action)
+  // Built-in local check: jumphost (no network; problem + human_action)
   findings.push(
     await runCheckerSafely(
       'jumphost',
       'jump-host',
-      'automation_platform',
+      ownerFor('jumphost', checklist),
+      checklist,
       async () => {
         const jh = input.jumpHost;
         const missing: string[] = [];
-        if (!jh?.host?.trim()) missing.push('跳板机地址');
-        if (!jh?.user?.trim()) missing.push('登录用户名');
+        if (!jh?.host?.trim()) missing.push('jump host address');
+        if (!jh?.user?.trim()) missing.push('login user name');
         if (!jh?.credentialRef?.trim() && !jh?.keyPath?.trim())
-          missing.push('密钥库凭据名或私钥路径');
-        const keyMissing = '主机密钥指纹确认';
+          missing.push('secret credential name or private key path');
+        const keyMissing = 'host key fingerprint confirmation';
         if (!jh?.hostKeyTrusted) missing.push(keyMissing);
 
         if (missing.length > 0) {
-          // What the call says about the key is no reading: only Circle's own record of keys the person trusted counts
           const claimed =
             jh?.hostKeyClaimed && !jh.hostKeyTrusted
-              ? '；调用里写了「主机密钥已确认」，不算：只认 Circle 自己的信任记录里有没有这台跳板机的密钥，那是他连上去时亲自选了永久信任才会记下的'
+              ? "; the call claimed the host key is confirmed, which does not count: only Circle's own trusted host key record counts, written when the user chooses trust for good while connecting"
               : '';
           return {
             key: 'jumphost',
-            title_zh: titleFor('jumphost'),
-            owner_component: 'automation_platform',
+            name: nameFor('jumphost', checklist),
+            owner_component: ownerFor('jumphost', checklist),
             device: 'jump-host',
-            severity: '严重问题',
+            severity: 'problem',
             remediation_kind: 'human_action',
-            evidence: `跳板机本地检查缺少：${missing.join('、')}${claimed}`,
+            evidence: `Jump host local check is missing: ${missing.join(', ')}${claimed}`,
             next_action:
               missing.length === 1 && missing[0] === keyMissing
-                ? '用 terminal_connect 连一次这台跳板机，让他在主机密钥的卡片上选永久信任（trust for good）：只有本网络内的设备记得住；选 connect once，或者在 auto 模式下连，都不会记下'
-                : '在 Circle 使用 terminal_profile_save 与 /secrets 补齐跳板机地址、凭据名并完成主机指纹确认',
+                ? 'Connect once with terminal_connect and choose "trust for good" on the host key card (only local-network hosts are saved; "connect once" and auto mode do not save it)'
+                : 'Fill in the jump host address, credential name, and host key confirmation with terminal_profile_save and /secrets',
           };
         }
         return {
           key: 'jumphost',
-          title_zh: titleFor('jumphost'),
-          owner_component: 'automation_platform',
+          name: nameFor('jumphost', checklist),
+          owner_component: ownerFor('jumphost', checklist),
           device: 'jump-host',
-          severity: '正常',
+          severity: 'ok',
           remediation_kind: 'human_action',
-          evidence: safeEvidence(
-            `跳板机 ${jh!.host} 登录配置齐全且主机密钥已确认`,
-            secrets,
-          ),
-          next_action: '无需处理',
+          evidence: `Jump host ${jh!.host} login configuration is complete and its host key is confirmed`,
+          next_action: 'No action needed',
         };
       },
     ),
   );
 
-  // Optional auto-fix items (#2..#5) guarded by AUTO_FIX_REGISTRY
+  // Caller-supplied auto_fix probes, validated strictly against the active checklist
   for (const spec of input.autoFixChecks ?? []) {
-    const declaredKey =
-      typeof spec === 'function' ? 'framework_mirror' : spec.key;
+    const declaredKey = typeof spec === 'function' ? 'auto_fix' : spec.key;
     const checkFn = typeof spec === 'function' ? spec : spec.check;
     const candidate = await runCheckerSafely(
       declaredKey,
       undefined,
-      'automation_platform',
+      ownerFor(declaredKey, checklist),
+      checklist,
       async () => {
         const raw = await checkFn();
-        const key = raw.key ?? declaredKey;
-        const reg = AUTO_FIX_REGISTRY[key];
-        if (!reg) {
+        const key = raw.key ?? (typeof spec === 'function' ? '' : spec.key);
+        const reg =
+          key && checklist && Object.hasOwn(checklist.items, key)
+            ? checklist.items[key]?.auto_fix
+            : undefined;
+        if (!key || !reg) {
           throw new Error('UNREGISTERED_AUTO_FIX');
         }
         return {
           key,
-          title_zh: titleFor(key),
-          owner_component: 'automation_platform',
-          severity: raw.ok ? '正常' : '严重问题',
+          name: nameFor(key, checklist),
+          owner_component: ownerFor(key, checklist),
+          severity: raw.ok ? 'ok' : 'problem',
           remediation_kind: 'auto_fix',
           auto_fix_action: reg.action_id,
-          evidence: safeEvidence(raw.evidence, secrets),
+          evidence: raw.evidence,
           next_action: raw.ok
-            ? '无需处理'
-            : `执行入口自动修复 ${reg.action_id}：${reg.summary_zh}`,
+            ? 'No action needed'
+            : `Run registered auto-fix ${reg.action_id}: ${reg.summary}`,
         };
       },
     );
     findings.push(candidate);
   }
-  // The items no check of the caller covered: read through a console, or not known. An item of this layer that nobody read is
-  // never fine, whether or not the call asked about it, and the check is not ready with it.
-  const listed = new Set<UnreadItemKey>(LAYER_ITEMS[layer]);
-  const unreadEntry = (key: UnreadItemKey): UnreadItemInput | undefined =>
-    (input.unread ?? []).find(
-      (entry) => entry.key === key && entry.device === undefined,
-    );
-  for (const key of Object.keys(
-    AUTO_FIX_REGISTRY,
-  ) as AutoFixCandidateInput['key'][]) {
-    if (findings.some((f) => f.key === key)) continue;
-    const reading = (input.readings ?? []).find((one) => one.key === key);
-    if (reading) findings.push(readingFinding(reading, secrets));
-    else if (listed.has(key) || unreadEntry(key))
-      findings.push(unreadFinding(unreadEntry(key) ?? { key }, secrets));
-  }
 
-  // #16 device_env (evaluate all devices non-fail-fast; warning + notify_only)
-  const devices = input.devices ?? [];
+  // Built-in local check: device_env (evaluate all devices non-fail-fast; warning + notify_only)
   if (devices.length === 0) {
     findings.push({
       key: 'device_env',
-      title_zh: titleFor('device_env'),
-      owner_component: 'automation_platform',
-      severity: '警告',
+      name: nameFor('device_env', checklist),
+      owner_component: ownerFor('device_env', checklist),
+      severity: 'warning',
       remediation_kind: 'notify_only',
-      evidence: '环境清单内尚未登记任何目标设备',
+      evidence: 'No target devices are registered in the environment list',
       next_action:
-        '补充目标设备管理地址与 terminal_profile_save 登录条目后再编译',
+        'Add target device management addresses and login profiles via terminal_profile_save before proceeding',
     });
   } else {
     for (const dev of devices) {
@@ -716,7 +1001,8 @@ export async function runEnvPrecheck(
         await runCheckerSafely(
           'device_env',
           dev.name,
-          'automation_platform',
+          ownerFor('device_env', checklist),
+          checklist,
           async () => {
             const profile = dev.profileName
               ? profileByName.get(dev.profileName.toLowerCase())
@@ -728,32 +1014,29 @@ export async function runEnvPrecheck(
               profile?.keyPath,
             );
             const gaps: string[] = [];
-            if (!hasIp) gaps.push('管理地址');
-            if (!hasCred) gaps.push('登录凭据引用');
+            if (!hasIp) gaps.push('management address');
+            if (!hasCred) gaps.push('login credential reference');
             if (gaps.length > 0) {
               return {
                 key: 'device_env',
-                title_zh: titleFor('device_env'),
-                owner_component: 'automation_platform',
+                name: nameFor('device_env', checklist),
+                owner_component: ownerFor('device_env', checklist),
                 device: dev.name,
-                severity: '警告',
+                severity: 'warning',
                 remediation_kind: 'notify_only',
-                evidence: `设备 ${dev.name} 缺少 ${gaps.join('与')}，编写阶段可能查不到设备命令帮助`,
-                next_action: `使用 terminal_profile_save 与 /secrets 为设备 ${dev.name} 补充管理地址和凭据名`,
+                evidence: `Device ${dev.name} is missing ${gaps.join(' and ')}; command lookup may not be able to reach the device`,
+                next_action: `Use terminal_profile_save and /secrets to add the management address and credential name for device ${dev.name}`,
               };
             }
             return {
               key: 'device_env',
-              title_zh: titleFor('device_env'),
-              owner_component: 'automation_platform',
+              name: nameFor('device_env', checklist),
+              owner_component: ownerFor('device_env', checklist),
               device: dev.name,
-              severity: '正常',
+              severity: 'ok',
               remediation_kind: 'notify_only',
-              evidence: safeEvidence(
-                `设备 ${dev.name} 地址与登录凭据引用齐全`,
-                secrets,
-              ),
-              next_action: '无需处理',
+              evidence: `Device ${dev.name} address and login credential reference are complete`,
+              next_action: 'No action needed',
             };
           },
         ),
@@ -761,88 +1044,129 @@ export async function runEnvPrecheck(
     }
   }
 
-  // #17 serial_reset_channel (warning + notify_only; non-blocking, surfaced for evaluation)
+  const unreadEntry = (key: UnreadItemKey): UnreadItemInput | undefined =>
+    (input.unread ?? []).find(
+      (entry) => entry.key === key && entry.device === undefined,
+    );
+
+  // Optional serial_reset_channel: evaluated only when declared by the checklist or passed explicitly
   const serialClaim = (input.unread ?? []).find(
     (entry) => entry.key === 'serial_reset_channel',
   );
-  if (serialClaim && !input.serialResetConfigured)
-    findings.push(unreadFinding(serialClaim, secrets));
-  else
+  if (
+    listed.has('serial_reset_channel') ||
+    input.serialResetConfigured !== undefined ||
+    serialClaim
+  ) {
+    if (serialClaim && !input.serialResetConfigured) {
+      findings.push(unreadFinding(serialClaim, checklist));
+    } else if (input.serialResetConfigured === undefined) {
+      findings.push(unreadFinding({ key: 'serial_reset_channel' }, checklist));
+    } else {
+      findings.push({
+        key: 'serial_reset_channel',
+        name: nameFor('serial_reset_channel', checklist),
+        owner_component: ownerFor('serial_reset_channel', checklist),
+        severity: input.serialResetConfigured ? 'ok' : 'warning',
+        remediation_kind: 'notify_only',
+        evidence: input.serialResetConfigured
+          ? 'Serial reset baseline recovery channel is configured'
+          : 'Serial reset recovery channel is not configured; execution is not blocked, but automatic serial reset is unavailable if the device baseline is corrupted',
+        next_action: input.serialResetConfigured
+          ? 'No action needed'
+          : 'If hard serial reset recovery is needed later, configure a serial adapter in the automation platform',
+      });
+    }
+  }
+
+  // Optional web_terminal_env: evaluated only when declared by the loaded checklist layer
+  if (listed.has('web_terminal_env')) {
     findings.push({
-      key: 'serial_reset_channel',
-      title_zh: titleFor('serial_reset_channel'),
-      owner_component: 'automation_platform',
-      severity: input.serialResetConfigured ? '正常' : '警告',
+      key: 'web_terminal_env',
+      name: nameFor('web_terminal_env', checklist),
+      owner_component: 'not_applicable',
+      severity: 'note',
       remediation_kind: 'notify_only',
-      evidence: input.serialResetConfigured
-        ? '已配置串口复位基线恢复通道'
-        : '未配置串口复位恢复通道；正常编译与上机不受阻断，仅在设备基线损坏时无法自动串口复位',
-      next_action: input.serialResetConfigured
-        ? '无需处理'
-        : '如后续需支持版本升级失败后的串口硬复位恢复，再在自动化平台扩展对应串口适配器',
+      evidence:
+        'Circle uses its built-in local device terminal (SSH/Telnet) instead of a standalone web terminal UI; not applicable',
+      next_action: 'No configuration needed',
     });
+  }
 
-  // #18 web_terminal_env (explicitly N/A in Circle; uses local device terminal)
-  findings.push({
-    key: 'web_terminal_env',
-    title_zh: titleFor('web_terminal_env'),
-    owner_component: 'not_applicable',
-    severity: '提示',
-    remediation_kind: 'notify_only',
-    evidence:
-      'Circle 使用内置本地设备终端（SSH/Telnet）接入设备，不采用独立网页终端界面，本项不适用',
-    next_action: '无需配置',
-  });
-
-  // #19 result_channel (serious + human_action; read-only two-path check)
+  // Caller-supplied result_channel probe (read-only two-path check)
   if (input.checkResultChannel) {
     findings.push(
       await runCheckerSafely(
         'result_channel',
         'jump-host',
-        'automation_platform',
+        ownerFor('result_channel', checklist),
+        checklist,
         async () => {
           const probe = await input.checkResultChannel!();
           if (!probe.exportPathReachable && !probe.statusQueryReachable) {
             return {
               key: 'result_channel',
-              title_zh: titleFor('result_channel'),
-              owner_component: 'automation_platform',
+              name: nameFor('result_channel', checklist),
+              owner_component: ownerFor('result_channel', checklist),
               device: 'jump-host',
-              severity: '严重问题',
+              severity: 'problem',
               remediation_kind: 'human_action',
-              evidence: '经跳板机的只读结果导出与网关状态查询双路探活均不可达',
+              evidence:
+                'Both read-only result export and gateway status query probes from the jump host are unreachable',
               next_action:
-                '检查跳板机到网关结果导出端口与网关运行状态后重跑预检查',
+                'Check connectivity from the jump host to the gateway result export port and gateway status, then rerun precheck',
             };
           }
           return {
             key: 'result_channel',
-            title_zh: titleFor('result_channel'),
-            owner_component: 'automation_platform',
+            name: nameFor('result_channel', checklist),
+            owner_component: ownerFor('result_channel', checklist),
             device: 'jump-host',
-            severity: '正常',
+            severity: 'ok',
             remediation_kind: 'human_action',
-            evidence: '结果回读通道只读探活通过',
-            next_action: '无需处理',
+            evidence: 'Result readback channel read-only probe passed',
+            next_action: 'No action needed',
           };
         },
       ),
     );
-  } else {
-    const reading = (input.readings ?? []).find(
-      (one) => one.key === 'result_channel',
-    );
-    const claim = unreadEntry('result_channel');
-    if (reading) findings.push(readingFinding(reading, secrets));
-    else if (listed.has('result_channel') || claim)
-      findings.push(unreadFinding(claim ?? { key: 'result_channel' }, secrets));
   }
 
-  // Layer 2 residual scan (non-fail-fast across ALL devices, strictly read-only)
+  // Remaining pack-declared, read, or unread items (excluding built-in and special-cased keys)
+  const handledSeparately = new Set([
+    'jumphost',
+    'device_env',
+    'residual_config',
+    'serial_reset_channel',
+    'web_terminal_env',
+    'precheck_checklist',
+    'precheck_layer',
+  ]);
+  const extraKeys = new Set<string>();
+  for (const key of listed) {
+    if (!handledSeparately.has(key)) extraKeys.add(key);
+  }
+  for (const reading of input.readings ?? []) {
+    if (!handledSeparately.has(reading.key)) extraKeys.add(reading.key);
+  }
+  for (const entry of input.unread ?? []) {
+    if (!handledSeparately.has(entry.key)) extraKeys.add(entry.key);
+  }
+  for (const key of extraKeys) {
+    if (findings.some((f) => f.key === key)) continue;
+    const reading = (input.readings ?? []).find((one) => one.key === key);
+    if (reading) {
+      const built = readingFinding(reading, checklist);
+      findings.push(built.finding);
+      consoleReadings.push(...built.readings);
+    } else {
+      findings.push(unreadFinding(unreadEntry(key) ?? { key }, checklist));
+    }
+  }
+
+  // Residual scan (non-fail-fast across ALL devices, strictly read-only)
   const knownLedger: string[] = [];
   const foreignItems: string[] = [];
-  // The devices a check the caller ran read, which are not listed as not known
   const readByCaller = new Set<string>();
   if (input.checkResiduals) {
     try {
@@ -850,42 +1174,39 @@ export async function runEnvPrecheck(
       for (const obs of observations) {
         readByCaller.add(obs.device.toLowerCase());
         for (const item of obs.knownLedgerItems ?? []) {
-          const safe = residualItemLine(obs.device, item, secrets);
+          const safe = residualItemLine(obs.device, item);
           if (safe) knownLedger.push(safe);
         }
         for (const item of obs.foreignItems ?? []) {
-          const safe = residualItemLine(obs.device, item, secrets);
+          const safe = residualItemLine(obs.device, item);
           if (safe) foreignItems.push(safe);
         }
       }
       if (observations.length === 0) {
-        // A check that was asked for and read no device found nothing out: that is not "nothing found"
-        findings.push(unreadFinding({ key: 'residual_config' }, secrets));
+        findings.push(unreadFinding({ key: 'residual_config' }, checklist));
       } else if (knownLedger.length > 0 || foreignItems.length > 0) {
         findings.push({
           key: 'residual_config',
-          title_zh: titleFor('residual_config'),
-          owner_component: 'automation_platform',
-          severity: input.residualUserConfirmed ? '提示' : '严重问题',
+          name: nameFor('residual_config', checklist),
+          owner_component: ownerFor('residual_config', checklist),
+          severity: input.residualUserConfirmed ? 'note' : 'problem',
           remediation_kind: 'human_action',
-          evidence: `发现 ${knownLedger.length} 项台账登记遗留与 ${foreignItems.length} 项外来配置残留`,
+          evidence: `Found ${knownLedger.length} recorded leftover item(s) and ${foreignItems.length} foreign residual item(s)`,
           next_action: input.residualUserConfirmed
-            ? '已在确认后进入登记清理流程'
-            : '先向使用者一次列出全部设备的待清理残留清单并取得明确同意后再执行清理',
+            ? 'Confirmed; proceed to recorded cleanup flow'
+            : 'List all residual items across all devices at once and get explicit user confirmation before clearing',
         });
       } else {
         findings.push({
           key: 'residual_config',
-          title_zh: titleFor('residual_config'),
-          owner_component: 'automation_platform',
-          severity: '正常',
+          name: nameFor('residual_config', checklist),
+          owner_component: ownerFor('residual_config', checklist),
+          severity: 'ok',
           remediation_kind: 'human_action',
-          evidence: `按调用里给出的读数（${[
+          evidence: `Based on readings supplied by the caller (${[
             ...new Set(observations.map((obs) => obs.device)),
-          ]
-            .map((device) => safeEvidence(device, secrets))
-            .join('、')}），没有残留配置发现`,
-          next_action: '无需处理',
+          ].join(', ')}), no residual configuration was found`,
+          next_action: 'No action needed',
         });
       }
     } catch (error) {
@@ -893,33 +1214,31 @@ export async function runEnvPrecheck(
         error instanceof Error && error.name ? error.name : 'CheckerError';
       findings.push({
         key: 'residual_config',
-        title_zh: titleFor('residual_config'),
-        owner_component: 'automation_platform',
-        severity: '严重问题',
+        name: nameFor('residual_config', checklist),
+        owner_component: ownerFor('residual_config', checklist),
+        severity: 'not_read',
         remediation_kind: 'human_action',
         unknown_from_checker_error: true,
-        evidence: `残留探测状态未知（checker_exception:${errorType}）`,
-        next_action: '修复全部设备的只读查询连通性后重跑残留检查',
+        evidence: `Residual probe status unknown (checker_exception:${errorType})`,
+        next_action:
+          'Restore read-only query connectivity to all devices and rerun the residual check',
       });
     }
   }
-  // The devices that were asked about and not read
   for (const entry of input.unread ?? []) {
     if (entry.key !== 'residual_config') continue;
     if (
       findings.some(
         (f) =>
           f.key === 'residual_config' &&
-          f.not_read &&
+          isUnknown(f) &&
           f.device === entry.device,
       )
     )
       continue;
-    findings.push(unreadFinding(entry, secrets));
+    findings.push(unreadFinding(entry, checklist));
   }
 
-  // What the call says the devices hold: the items it names are listed to be cleared as they were told, and saying so has
-  // read no device
   let claimedItems = 0;
   for (const obs of input.claimedResiduals ?? []) {
     for (const [items, into] of [
@@ -927,7 +1246,7 @@ export async function runEnvPrecheck(
       [obs.foreignItems ?? [], foreignItems],
     ] as const) {
       for (const item of items) {
-        const line = residualItemLine(obs.device, item, secrets);
+        const line = residualItemLine(obs.device, item);
         if (!line || knownLedger.includes(line) || foreignItems.includes(line))
           continue;
         into.push(line);
@@ -935,28 +1254,29 @@ export async function runEnvPrecheck(
       }
     }
   }
-  if (claimedItems > 0)
+  if (claimedItems > 0) {
     findings.push({
       key: 'residual_config',
-      title_zh: titleFor('residual_config'),
-      owner_component: 'automation_platform',
-      severity: input.residualUserConfirmed ? '提示' : '严重问题',
+      name: nameFor('residual_config', checklist),
+      owner_component: ownerFor('residual_config', checklist),
+      severity: input.residualUserConfirmed ? 'note' : 'problem',
       remediation_kind: 'human_action',
-      evidence: `调用里报了 ${claimedItems} 项设备上留下的配置：那只是调用的说法，Circle 没有经终端读过`,
+      evidence: `The call reported ${claimedItems} residual item(s) on devices; that is only a claim and Circle did not read them through a terminal`,
       next_action: input.residualUserConfirmed
-        ? '已在确认后进入登记清理流程'
-        : '先向使用者一次列出全部设备的待清理残留清单并取得明确同意后再执行清理',
+        ? 'Confirmed; proceed to recorded cleanup flow'
+        : 'List all residual items across all devices at once and get explicit user confirmation before clearing',
     });
-  // Each device of this check: the one Circle read through its console has the finding its reading gives, and one that
-  // nobody read is not known, never clean
+  }
+
   const named = new Map<string, string>();
   const nameDevice = (device: string | undefined): void => {
     if (device && !named.has(device.toLowerCase()))
       named.set(device.toLowerCase(), device);
   };
   for (const dev of devices) nameDevice(dev.name);
-  for (const one of input.readings ?? [])
+  for (const one of input.readings ?? []) {
     if (one.key === 'residual_config') nameDevice(one.device);
+  }
   for (const obs of input.claimedResiduals ?? []) nameDevice(obs.device);
   for (const [lower, device] of named) {
     const reading = (input.readings ?? []).find(
@@ -964,50 +1284,61 @@ export async function runEnvPrecheck(
         one.key === 'residual_config' && one.device?.toLowerCase() === lower,
     );
     if (reading) {
-      findings.push(
-        readingFinding(reading, secrets, Boolean(input.residualUserConfirmed)),
+      const built = readingFinding(
+        reading,
+        checklist,
+        Boolean(input.residualUserConfirmed),
       );
-      if (reading.outcome === 'not_met')
+      findings.push(built.finding);
+      consoleReadings.push(...built.readings);
+      if (reading.outcome === 'not_met') {
         for (const left of reading.leftovers ?? []) {
-          const line = residualItemLine(device, left, secrets);
+          const line = residualItemLine(device, left);
           if (line && !foreignItems.includes(line)) foreignItems.push(line);
         }
+      }
     } else if (
       listed.has('residual_config') &&
       !readByCaller.has(lower) &&
       !findings.some(
         (f) =>
           f.key === 'residual_config' &&
-          f.not_read &&
+          isUnknown(f) &&
           f.device?.toLowerCase() === lower,
       )
-    )
-      findings.push(unreadFinding({ key: 'residual_config', device }, secrets));
+    ) {
+      findings.push(
+        unreadFinding({ key: 'residual_config', device }, checklist),
+      );
+    }
   }
   if (
     !named.size &&
     listed.has('residual_config') &&
     !findings.some((f) => f.key === 'residual_config')
-  )
-    findings.push(unreadFinding({ key: 'residual_config' }, secrets));
+  ) {
+    findings.push(unreadFinding({ key: 'residual_config' }, checklist));
+  }
 
-  assertAutoFixBindings(findings);
+  assertAutoFixBindings(findings, checklist);
 
   const residualDetected = knownLedger.length > 0 || foreignItems.length > 0;
   const residualConfirmed = Boolean(input.residualUserConfirmed);
   const hasBlockingFinding = findings.some(
-    (f) => f.severity === '严重问题' || isUnknown(f),
+    (f) => f.severity === 'problem' || isUnknown(f),
   );
   const ready = !hasBlockingFinding && (!residualDetected || residualConfirmed);
 
   return {
     schema: ENV_PRECHECK_SCHEMA,
-    bed_id: safeEvidence(input.bed_id, secrets) || 'unnamed-bed',
+    bed_id: input.bed_id || 'unnamed-bed',
     layer,
-    checklist_version: PRECHECK_CHECKLIST_VERSION,
+    checklist_version: checklistVersion,
+    ...(checklistSource ? { checklist_source: checklistSource } : {}),
     ready,
     auto_remediation_attempted: false,
     findings,
+    ...(consoleReadings.length ? { readings: consoleReadings } : {}),
     residual_cleanup: {
       detected: residualDetected,
       known_ledger_items: knownLedger,
@@ -1026,9 +1357,6 @@ export interface ResidualCleanupPlan {
 /**
  * Executes explicit residual cleanup ONLY after the precheck report has listed
  * all residual items across devices and the user explicitly confirmed cleanup.
- * `clearFn` says which of the listed items it cleared, and only those are
- * reported as cleared: a clearing that sent nothing, or whose effect nobody read
- * back, reports nothing, and the rest stays unknown rather than done.
  */
 export async function executeResidualCleanup(
   report: EnvironmentPrecheckReport,
@@ -1046,7 +1374,7 @@ export async function executeResidualCleanup(
   }
   if (!user_confirmed) {
     throw new Error(
-      'ENV_PRECHECK_CLEANUP_UNCONFIRMED: 清理设备残留配置前必须先完整披露清单并取得使用者确认',
+      'ENV_PRECHECK_CLEANUP_UNCONFIRMED: disclose the full residual configuration list and obtain user confirmation before clearing',
     );
   }
   const cleared = await clearFn(itemsToClear);
@@ -1056,31 +1384,36 @@ export async function executeResidualCleanup(
   };
 }
 
-/** Formats precheck findings using only the single Chinese display table (`Rule #8`). */
+/** Formats precheck findings for display. */
 export function formatEnvPrecheckReport(
   report: EnvironmentPrecheckReport,
 ): string {
-  // What Circle read through a console and found fine by a condition the call gave: told in a list of its own, as not confirmed
+  const readKeys = new Set(
+    (report.readings ?? []).map(
+      (one) => `${one.key}|${(one.device ?? '').toLowerCase()}`,
+    ),
+  );
   const byCallsCondition = report.findings.filter(
     (finding) =>
-      finding.severity === '正常' && !isUnknown(finding) && finding.readings,
+      finding.severity === 'ok' &&
+      !isUnknown(finding) &&
+      readKeys.has(`${finding.key}|${(finding.device ?? '').toLowerCase()}`),
   );
   const lines = [
-    `环境预检查（${report.bed_id}）：${report.ready ? '可继续' : '尚有阻断项'}${
+    `Environment precheck (${report.bed_id}): ${report.ready ? 'ready' : 'blocked'}${
       byCallsCondition.length
-        ? `（其中 ${byCallsCondition.length} 项的判定条件是调用里给的，状态未确认，见下）`
+        ? ` (${byCallsCondition.length} item(s) evaluated against call-supplied conditions; status unconfirmed, listed below)`
         : ''
     }`,
   ];
   for (const finding of report.findings) {
-    if (finding.severity === '正常' && !isUnknown(finding)) {
+    if (finding.severity === 'ok' && !isUnknown(finding)) {
       continue;
     }
     const target = finding.device ? ` | ${finding.device}` : '';
-    // An item nobody read is shown as not known, not as a failure and never as fine
-    const label = finding.not_read ? UNKNOWN_LABEL : finding.severity;
+    const label = isUnknown(finding) ? 'not_read' : finding.severity;
     lines.push(
-      `- [${label}${target}] ${finding.title_zh}：${finding.evidence}。下一步：${finding.next_action}`,
+      `- [${label}${target}] ${finding.name}: ${finding.evidence}. Next: ${finding.next_action}`,
     );
   }
   if (report.residual_cleanup.detected) {
@@ -1088,15 +1421,18 @@ export function formatEnvPrecheckReport(
       ...report.residual_cleanup.known_ledger_items,
       ...report.residual_cleanup.foreign_items_to_clear,
     ];
-    lines.push(`待确认清理清单（共 ${all.length} 项）：`);
+    lines.push(`Pending cleanup list (${all.length} item(s)):`);
     for (const item of all) lines.push(`  - ${item}`);
   }
   if (byCallsCondition.length) {
-    lines.push('读到了、但判定条件是调用里给的（状态未确认）的项目：');
-    for (const finding of byCallsCondition)
+    lines.push(
+      'Items read through a console whose condition was supplied by the call (unconfirmed):',
+    );
+    for (const finding of byCallsCondition) {
       lines.push(
-        `  · ${finding.title_zh}${finding.device ? ` | ${finding.device}` : ''}：${finding.evidence}`,
+        `  · ${finding.name}${finding.device ? ` | ${finding.device}` : ''}: ${finding.evidence}`,
       );
+    }
   }
   return lines.join('\n');
 }

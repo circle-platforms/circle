@@ -78,6 +78,7 @@ import { currentSession, sessionText, sessionTitle } from '../model/state';
 import { writtenMemoryItem } from '../model/knowledge-tools';
 import {
   historyMessages,
+  sessionOrderAt,
   taskWorkspaceIds,
   visibleSessions,
 } from '../model/session-management';
@@ -263,7 +264,7 @@ function useMemoryWriteNotice(
   }, [session.id, session.messages]);
 }
 /** The most rows the search dialog draws at once. */
-const SEARCH_RESULT_LIMIT = 100;
+// The command bar's search matches commands, sessions, pages, files and messages.
 export function App() {
   const {
     snapshot,
@@ -1428,10 +1429,6 @@ export function App() {
     input.onchange = async () => {
       try {
         for (const item of Array.from(input.files ?? [])) {
-          if (item.size > 4_000_000) {
-            notify('file exceeds the 4 MB preview limit');
-            continue;
-          }
           if (importing) {
             const text = await item.text();
             if (runtime.mode === 'live') {
@@ -1447,8 +1444,7 @@ export function App() {
               const value = JSON.parse(text);
               if (
                 value.schema === 'circle-workbench-preview/v1' &&
-                value.session?.messages?.length < 10000 &&
-                Array.isArray(value.session.messages) &&
+                Array.isArray(value.session?.messages) &&
                 Array.isArray(value.session.attachments)
               ) {
                 const imported = parsePreviewBundle(
@@ -1485,7 +1481,9 @@ export function App() {
             if (item.name.endsWith('.jsonl'))
               runtime.request('import-native-session', { name: item.name });
             onSession();
-            notify('file imported into local preview; no runtime was started');
+            notify(
+              t('file imported into local preview; no runtime was started'),
+            );
             continue;
           }
           let kind: Attachment['kind'] = 'file';
@@ -1502,7 +1500,7 @@ export function App() {
             kind = 'document';
             content =
               'PDF attachment metadata saved; binary delivery needs a runtime.';
-          } else content = await item.slice(0, 256000).text();
+          } else content = await item.text();
           const attachment: Attachment = {
             id: crypto.randomUUID(),
             name: item.name,
@@ -1510,7 +1508,7 @@ export function App() {
             content,
             mime: item.type,
             size: item.size,
-            truncated: kind === 'file' && item.size > 256000,
+            truncated: false,
           };
           if (into) into(attachment);
           else {
@@ -1845,21 +1843,32 @@ export function App() {
           detail: t('plugin page'),
           run: () => navigate('/page/' + page.id),
         })),
-        ...visibleSessions(snapshot.sessions).map((item) => {
-          const workspace = snapshot.workspaces.find(
-            (entry) => entry.id === item.workspaceId,
+        ...(() => {
+          const ordered = visibleSessions(snapshot.sessions);
+          const order = new Map(
+            ordered.map((item) => [item, sessionOrderAt(item)]),
           );
-          return {
-            id: `session:${item.id}`,
-            label: sessionTitle(item.title),
-            detail: workspace
-              ? t('session · {workspace}', {
-                  workspace: workspaceLabel(workspace, snapshot.agents),
-                })
-              : t('session'),
-            run: () => perform(() => selectSessionAndNavigate(item.id)),
-          };
-        }),
+          return ordered
+            .sort(
+              (a, b) =>
+                order.get(b)! - order.get(a)! || a.id.localeCompare(b.id),
+            )
+            .map((item) => {
+              const workspace = snapshot.workspaces.find(
+                (entry) => entry.id === item.workspaceId,
+              );
+              return {
+                id: `session:${item.id}`,
+                label: sessionTitle(item.title),
+                detail: workspace
+                  ? t('session · {workspace}', {
+                      workspace: workspaceLabel(workspace, snapshot.agents),
+                    })
+                  : t('session'),
+                run: () => perform(() => selectSessionAndNavigate(item.id)),
+              };
+            });
+        })(),
         ...(connectedBot
           ? [
               {
@@ -1918,19 +1927,13 @@ export function App() {
               ),
           })),
         ),
-      ]
-        .filter(
-          (item) =>
-            (!quickOpen || item.detail === t('file')) &&
-            (item.label + ' ' + item.detail)
-              .toLowerCase()
-              .includes(search.toLowerCase()),
-        )
-        // A long history is thousands of past messages: before anything is typed they
-        // all match, and drawing every row held the window for seconds. The first rows
-        // keep their order (commands, sessions, pages, files, then messages), and
-        // typing narrows the rest into view.
-        .slice(0, SEARCH_RESULT_LIMIT)
+      ].filter(
+        (item) =>
+          (!quickOpen || item.detail === t('file')) &&
+          (item.label + ' ' + item.detail)
+            .toLowerCase()
+            .includes(search.toLowerCase()),
+      )
     : [];
   // The provider holds the source previews too: an attachment's text copies itself
   const surface = (

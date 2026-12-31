@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { ChatFile } from '../../../src/remote_bot_protocol.js';
 import type { DesktopAction, DesktopBridge } from './contracts';
+import { unwrapDesktopErrorEnvelope } from './desktop-error';
 const actions = new Set<DesktopAction>([
   'new',
   'tree',
@@ -32,6 +33,8 @@ const unwrapBotTransfer = <T>(reply: unknown): T => {
       ok: boolean;
       data?: T;
       error?: string;
+      errorNumber?: number;
+      errorLevel?: 'error' | 'warn' | 'info';
       errorStatus?: number;
       errorCode?: string;
       errorDetail?: string;
@@ -47,6 +50,12 @@ const unwrapBotTransfer = <T>(reply: unknown): T => {
     throw {
       name: 'Error',
       message: envelope.error ?? 'file transfer failed',
+      ...(envelope.errorNumber !== undefined
+        ? { errorNumber: envelope.errorNumber }
+        : {}),
+      ...(envelope.errorLevel !== undefined
+        ? { errorLevel: envelope.errorLevel }
+        : {}),
       ...(envelope.errorStatus !== undefined
         ? { status: envelope.errorStatus }
         : {}),
@@ -99,7 +108,9 @@ const bridge: DesktopBridge = {
   info: () => ipcRenderer.invoke('circle:info'),
   runtimeState: () => ipcRenderer.invoke('circle:runtime-state'),
   runtimeCommand: (command) =>
-    ipcRenderer.invoke('circle:runtime-command', command),
+    ipcRenderer
+      .invoke('circle:runtime-command', command)
+      .then((reply) => unwrapDesktopErrorEnvelope(reply)),
   restartRuntime: () => ipcRenderer.invoke('circle:runtime-restart'),
   onRuntime: (listener) => {
     const handler = (_event: unknown, value: Parameters<typeof listener>[0]) =>

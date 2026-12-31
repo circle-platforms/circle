@@ -1,0 +1,1090 @@
+[
+  {
+    "module": "src/browser/hosts.ts",
+    "export": "addressBarInput",
+    "input": ["127.0.0.1:1"],
+    "output": "https://127.0.0.1:1/",
+    "cell": "browser-hosts | bare IPv4 with port | https URL",
+    "why": "The desktop address bar refused a bare host with port instead of completing https://."
+  },
+  {
+    "module": "src/browser/hosts.ts",
+    "export": "addressBarInput",
+    "input": ["localhost:8080"],
+    "output": "https://localhost:8080/",
+    "cell": "browser-hosts | bare localhost with port | https URL",
+    "why": "The desktop address bar refused localhost:8080 without https://."
+  },
+  {
+    "module": "src/browser/hosts.ts",
+    "export": "addressBarInput",
+    "input": ["file:///etc/passwd"],
+    "output": null,
+    "cell": "browser-hosts | non-web scheme | refused",
+    "why": "Non-web schemes must be refused as unreadable addresses, not rewritten or attempted."
+  },
+  {
+    "module": "src/file_read.ts",
+    "export": "readTextContentWindow",
+    "input": ["alpha\nbeta\n", 2, 20],
+    "output": {
+      "has": "offset 2 is at or past the end of the file (2 lines)"
+    },
+    "cell": "file-read | offset equal EOF | reminder note",
+    "why": "Reading a page starting at EOF did not return as a successful read."
+  },
+  {
+    "module": "src/file_read.ts",
+    "export": "readTextContentWindow",
+    "input": ["alpha\nbeta\n", 120, 20],
+    "output": {
+      "has": "offset 120 is at or past the end of the file (2 lines)"
+    },
+    "cell": "file-read | offset far past EOF | reminder note",
+    "why": "Reading a page past EOF must return a reminder naming the offset and line count."
+  },
+  {
+    "module": "src/file_read.ts",
+    "export": "readTextContentWindow",
+    "input": ["alpha\nbeta\n", 0, 20],
+    "output": "1\talpha\n2\tbeta",
+    "cell": "file-read | offset 0 | numbered lines",
+    "why": "Normal paged read returns tab-separated line numbers and contents."
+  },
+  {
+    "module": "src/browser/chrome.ts",
+    "export": "ChromeBrowser.close",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "chrome-group-close"
+    },
+    "output": {
+      "exiting": {
+        "ok": true,
+        "error": null,
+        "retryError": null,
+        "signaled": true
+      },
+      "zombie": {
+        "ok": true,
+        "error": null,
+        "retryError": null,
+        "signaled": true
+      },
+      "running": {
+        "ok": false,
+        "error": {
+          "has": "EPERM"
+        },
+        "retryError": {
+          "has": "EPERM"
+        },
+        "signaled": true
+      }
+    },
+    "cell": "browser-chrome | EPERM on group close | exiting and zombie succeed, live keeps group",
+    "why": "macOS refused (EPERM) to signal a browser group whose members had exited or were exiting (?E/Z), reporting failure though stopped."
+  },
+  {
+    "module": "src/browser/format.ts",
+    "export": "actedOn",
+    "input": [
+      "e28",
+      {
+        "role": "link",
+        "name": "主机设置"
+      }
+    ],
+    "output": "e28 link \"主机设置\"",
+    "cell": "browser-format | actedOn element | snapshot label",
+    "why": "Action output must name the clicked element exactly as the snapshot shows it."
+  },
+  {
+    "module": "src/browser/format.ts",
+    "export": "describedOther",
+    "input": [
+      "网络菜单",
+      {
+        "role": "link",
+        "name": "主机设置"
+      }
+    ],
+    "output": " — you described it as \"网络菜单\"; check the snapshot",
+    "cell": "browser-format | describedOther mismatch | correction note",
+    "why": "The result repeated the model's wrong words without flagging that it acted on another element."
+  },
+  {
+    "module": "src/browser/format.ts",
+    "export": "describedOther",
+    "input": [
+      "主机设置链接",
+      {
+        "role": "link",
+        "name": "主机设置"
+      }
+    ],
+    "output": "",
+    "cell": "browser-format | describedOther match | empty note",
+    "why": "A matching description emits no mismatch warning."
+  },
+  {
+    "module": "src/browser/format.ts",
+    "export": "describedOther",
+    "input": [
+      "IP列表名称 筛选输入框",
+      {
+        "role": "textbox",
+        "name": "请输入",
+        "hint": true
+      }
+    ],
+    "output": "",
+    "cell": "browser-format | placeholder hint | fits any description",
+    "why": "A field named only by its placeholder was falsely reported as another element."
+  },
+  {
+    "module": "src/browser/format.ts",
+    "export": "describedOther",
+    "input": [
+      "IP列表名称 筛选输入框",
+      {
+        "role": "textbox",
+        "name": "请输入"
+      }
+    ],
+    "output": {
+      "has": "you described it as"
+    },
+    "cell": "browser-format | non-hint mismatch | correction note",
+    "why": "Without hint=true, a mismatched textbox label still reports the mismatch."
+  },
+  {
+    "module": "src/browser/chrome.ts",
+    "export": "ChromeBrowser.request",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "chrome-handoff-preflight"
+    },
+    "output": {
+      "rejected": true,
+      "message": {
+        "has": "there is no one to hand the browser to here",
+        "lacks": "could not start"
+      }
+    },
+    "cell": "browser-chrome | handoff without handler | refuses before launch",
+    "why": "Browser_handoff started Chrome before refusing in headless/print modes."
+  },
+  {
+    "module": "src/browser/script.ts",
+    "export": "snapshotHas",
+    "input": [
+      "| [e101] textbox \"请输入\" value=\"circle-retest\" | [e102] textbox \"请输入\" value=\"\" |\n[e5] button \"删除\"\nThe list is empty",
+      "circle-retest"
+    ],
+    "output": false,
+    "cell": "browser-script | snapshotHas textbox value | ignored",
+    "why": "Replay expect/absent checks mistook input field values for visible page text."
+  },
+  {
+    "module": "src/browser/script.ts",
+    "export": "snapshotHas",
+    "input": [
+      "| [e101] textbox \"请输入\" value=\"circle-retest\" | [e102] textbox \"请输入\" value=\"\" |\n[e5] button \"删除\"\nThe list is empty",
+      "The list is   empty"
+    ],
+    "output": true,
+    "cell": "browser-script | snapshotHas whitespace-collapsed text | matched",
+    "why": "Visible page text matches across collapsed spaces."
+  },
+  {
+    "module": "src/browser/script.ts",
+    "export": "snapshotHas",
+    "input": [
+      "| [e101] textbox \"请输入\" value=\"circle-retest\" | [e102] textbox \"请输入\" value=\"\" |\n[e5] button \"删除\"\nThe list is empty",
+      "删除"
+    ],
+    "output": true,
+    "cell": "browser-script | snapshotHas button label | matched",
+    "why": "Visible button text remains searchable."
+  },
+  {
+    "module": "src/browser/script.ts",
+    "export": "snapshotHas",
+    "input": [
+      "[e1] textbox \"Name\" value=\"a \\\"quoted\\\" text\" | done",
+      "quoted"
+    ],
+    "output": false,
+    "cell": "browser-script | snapshotHas escaped quote in value | ignored",
+    "why": "Escaped quotes inside a textbox value must not leak out as visible page text."
+  },
+  {
+    "module": "src/browser/tools.ts",
+    "export": "browserTools",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "browser-delete-after-tabs"
+    },
+    "output": {
+      "asked": [
+        {
+          "id": "open",
+          "deletes": null,
+          "verdict": "ASK"
+        },
+        {
+          "id": "delete",
+          "deletes": "删除",
+          "verdict": "ASK_FORCED"
+        },
+        {
+          "id": "confirm",
+          "deletes": "- [d1] confirm · tab t1 · from https://device.lan: \"确定删除选中的虚拟服务吗？\" → browser_dialog",
+          "verdict": "ASK_FORCED"
+        },
+        {
+          "id": "again",
+          "deletes": "删除",
+          "verdict": "ASK_FORCED"
+        }
+      ],
+      "requests": [
+        "navigate https://device.lan/vs",
+        "click e4",
+        "tabs",
+        "click e5",
+        "dialog",
+        "click e6",
+        "click e5",
+        "click e5",
+        "dialog"
+      ],
+      "deletesInSchema": false
+    },
+    "cell": "browser-tools | delete after snapshotless tabs call | still ASK_FORCED",
+    "why": "After a result without a snapshot (tabs list, screenshot), deletes were no longer recognized."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (read_file)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "read-offload-with-backend"
+    },
+    "output": {
+      "large": {
+        "has": "large"
+      },
+      "job": {
+        "has": "job"
+      },
+      "outsideError": {
+        "has": "grant is missing or revoked"
+      }
+    },
+    "cell": "tools-fs | read_file offload with native backend | reads own folders, refuses outside",
+    "why": "In desktop mode, read_file could not open Circle's own offloaded results or job logs."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (edit_file)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "edit-dollar-signs"
+    },
+    "output": {
+      "local": {
+        "first": "first\ngrep -c 'READY$' log; echo \"$&\" $` $$ $1 $<name>\nX and X\nlast\n",
+        "second": "first\ngrep -c 'READY$' log; echo \"$&\" $` $$ $1 $<name>\n$' and $'\nlast\n"
+      },
+      "native": {
+        "first": "first\ngrep -c 'READY$' log; echo \"$&\" $` $$ $1 $<name>\nX and X\nlast\n",
+        "second": "first\ngrep -c 'READY$' log; echo \"$&\" $` $$ $1 $<name>\n$' and $'\nlast\n"
+      }
+    },
+    "cell": "tools-fs | edit_file dollar replacement codes | inserted verbatim",
+    "why": "edit_file interpreted $&, $`, $$, $1, $' as String.replace codes and corrupted files."
+  },
+  {
+    "module": "src/schema_formats.ts",
+    "export": "QuietJsonSchemaValidator",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "quiet-schema-validator"
+    },
+    "output": {
+      "output": "",
+      "good": true,
+      "bad": false
+    },
+    "cell": "schema-formats | unknown and uri formats | silent and enforces known formats",
+    "why": "AJV printed 'unknown format ... ignored' to stderr over the terminal screen."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (grep)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "grep-patterns"
+    },
+    "output": {
+      "alt": [1, 2],
+      "literalWins": [5],
+      "wildcard": [3],
+      "bracketsLiteral": [6],
+      "unsupportedRegex": [],
+      "projectAlt": {
+        "has": "src/app/view.ts:\n  1: const needle = 2;\ntop.py:\n  2: nothing\n\nNote: no line holds the pattern as literal text, so it was searched as `const.*= 2` or `nothing`."
+      }
+    },
+    "cell": "grep | literal, | and .* alternatives | matches description",
+    "why": "grep searched | and .* literally and missed matching lines."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (grep)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "grep-not-searched"
+    },
+    "output": {
+      "byFile": {
+        "big": "No matches found",
+        "gbk": "Not searched: gbk.txt is not UTF-8 text.",
+        "bin": "Not searched: image.bin is a binary file.",
+        "env": "Not searched: .env is a credential file.",
+        "missing": "Not searched: no/such.txt does not exist.",
+        "plain": "No matches found"
+      },
+      "folderAnswer": "big.txt\ntop.txt\n\nNote: 1 file was not searched (1 not UTF-8 text). A match could be in one of them: narrow the path or glob, or open the file with read_file."
+    },
+    "cell": "grep | unreadable, oversized, binary, credential, missing files | reports not searched",
+    "why": "Files over 10 MB are now searched instead of skipped; unreadable, binary, credential, missing, and non-UTF-8 files still report not searched."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (grep, read_file)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "grep-paths-readable"
+    },
+    "output": {
+      "paths": [
+        ".github/workflows/ci.yml",
+        "src/app/main.py",
+        "src/app/view.ts",
+        "top.py",
+        "/large_tool_results/r1"
+      ],
+      "allReadable": [true, true, true, true, true]
+    },
+    "cell": "grep | returned paths | no spurious leading slash, all readable",
+    "why": "grep added an extra leading slash so subagents passed broken paths to read_file."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (grep, read_file)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "grep-scratch-readable"
+    },
+    "output": {
+      "content": {
+        "has": "needle in a note"
+      }
+    },
+    "cell": "grep | scratch folder path | readable by read_file",
+    "why": "grep paths for a run's temporary scratch folder could not be read back on desktop."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (grep)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "grep-case-note"
+    },
+    "output": {
+      "glob": "Note: the search is case-sensitive. Ignoring case, 3 lines in 2 files would match, written `Quic`, `quIC`.",
+      "found": "",
+      "absent": ""
+    },
+    "cell": "grep | case-sensitive miss | notes case-insensitive hits",
+    "why": "Model searched uppercase for lowercase text and concluded it was absent."
+  },
+  {
+    "module": "src/grep_tool.ts",
+    "export": "matchedLine",
+    "input": [
+      "cookie------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------header------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------cookie------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------status------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------",
+      ["cookie", "header", "status"]
+    ],
+    "output": "[line of 4824 characters with 4 matches; read_file with char_offset and char_limit reads more of it]\n    char_offset 0: cookie------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------…\n    char_offset 966: …------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------header------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------…\n    char_offset 2172: …------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------cookie------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------…\n    char_offset 3378: …------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------status------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------…",
+    "cell": "grep | long line multi-alternative | counts all 4 matches with windows",
+    "why": "Only the first alternative was counted in a long line; the window cap must not drop later matches."
+  },
+  {
+    "module": "src/approvals.ts",
+    "export": "classifyCommand",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "key-folder-classify"
+    },
+    "output": {
+      "ownGenerate": {
+        "verdict": "ASK",
+        "reason": "runs a shell command"
+      },
+      "relativeKey": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "cdAndCat": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "copyOut": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "installOut": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "parentEscape": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "mixedFiles": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      },
+      "envInKeys": {
+        "verdict": "DENY",
+        "reason": {
+          "has": "credential file"
+        }
+      }
+    },
+    "cell": "approvals | KeyFolder certificates | allows full path in run folder, denies others",
+    "why": "Circle refused test certificates generated in the run's own key folder while still having to block copies and escapes."
+  },
+  {
+    "module": "src/mentions.ts",
+    "export": "attachPrompt",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "attach-prompt-scale"
+    },
+    "output": {
+      "sizes": [
+        {
+          "width": 1313,
+          "height": 875,
+          "pixels": 1148875
+        },
+        {
+          "width": 40,
+          "height": 30,
+          "pixels": 1200
+        }
+      ],
+      "content": {
+        "has": "[Scaled down to send: large shot.png 3000×2000, sent as 1313×875]"
+      }
+    },
+    "cell": "mentions | large PNG attachment | scaled within pixel limit and disclosed",
+    "why": "3000x2000 PNG was scaled without telling the model and exceeded the 1,150,000 pixel limit (1313x876)."
+  },
+  {
+    "module": "src/memory_sources.ts",
+    "export": "fileIdentity",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "file-identity"
+    },
+    "output": {
+      "matchesStat": true,
+      "bigIdsDistinct": true
+    },
+    "cell": "memory-sources | fileIdentity | full bigint dev:ino string",
+    "why": "On Windows AGENTS.md or memory files were skipped as duplicates because 64-bit file IDs were rounded to JS numbers."
+  },
+  {
+    "module": "src/mentions.ts",
+    "export": "complete",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "mentions-complete-cache"
+    },
+    "output": {
+      "initial": [
+        "a/View.ts",
+        "a/Deep one/overview.md",
+        "a/Deep one/view.test.ts"
+      ],
+      "sameWithoutWalk": true,
+      "at1999": [
+        "a/View.ts",
+        "a/Deep one/overview.md",
+        "a/Deep one/view.test.ts"
+      ],
+      "at2000": ["a/View.ts", "a/review.md", "a/Deep one/view.test.ts"],
+      "subfolder": ["View.ts", "review.md", "Deep one/view.test.ts"]
+    },
+    "cell": "mentions | FileWalk cache | re-reads after 2000 ms or folder change",
+    "why": "@ completion re-walked every project folder on every keystroke."
+  },
+  {
+    "module": "src/mentions.ts",
+    "export": "complete",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "mentions-complete-unreadable"
+    },
+    "output": {
+      "open": ["open/widget.ts"],
+      "gone": []
+    },
+    "cell": "mentions | unreadable or missing folder | returns other files without throwing",
+    "why": "A single unreadable folder caused @ completion to fail with an uncaught error."
+  },
+  {
+    "module": "src/output_encoding.ts",
+    "export": "decodeOutput",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "decode-output",
+      "hex": "0d0a4d6963726f736f66742057696e646f7773205bb0e6b1be2031302e302e32363230302e393731315d0d0ad6d0cec4b2e2cad40d0a",
+      "options": {
+        "codePage": 936
+      }
+    },
+    "output": "\r\nMicrosoft Windows [版本 10.0.26200.9711]\r\n中文测试\r\n",
+    "cell": "output-encoding | code page 936 bytes | decoded Chinese",
+    "why": "Windows console output in code page 936 was read as UTF-8 and garbled."
+  },
+  {
+    "module": "src/output_encoding.ts",
+    "export": "decodeOutput",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "decode-output",
+      "hex": "d6d0cec4b2e2cad40d0ae68f90e4baa420e29c930a",
+      "options": {
+        "codePage": 936
+      }
+    },
+    "output": "中文测试\r\n提交 ✓\n",
+    "cell": "output-encoding | mixed CP936 and UTF-8 | preserves UTF-8 lines",
+    "why": "Mixed console output from cmd and git/node must decode each line cleanly."
+  },
+  {
+    "module": "src/output_encoding.ts",
+    "export": "decodeOutput",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "decode-output",
+      "utf8": "ab中文",
+      "start": 0,
+      "end": 4,
+      "options": {
+        "codePage": 65001,
+        "cutEnd": true
+      }
+    },
+    "output": "ab",
+    "cell": "output-encoding | UTF-8 cutEnd mid-char | drops incomplete tail",
+    "why": "Splitting a multi-byte UTF-8 character at a chunk/cut boundary produced U+FFFD."
+  },
+  {
+    "module": "src/output_encoding.ts",
+    "export": "decodeOutput",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "decode-output",
+      "utf8": "ab中文",
+      "start": 3,
+      "options": {
+        "codePage": 65001,
+        "cutStart": true
+      }
+    },
+    "output": "文",
+    "cell": "output-encoding | UTF-8 cutStart mid-char | drops incomplete head",
+    "why": "Cutting at the start of a multi-byte UTF-8 character produced U+FFFD."
+  },
+  {
+    "module": "src/output_encoding.ts",
+    "export": "decodeOutput",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "decode-output",
+      "hex": "d6d0cec4b2e2cad40d0a",
+      "start": 0,
+      "end": 5,
+      "options": {
+        "codePage": 936,
+        "cutEnd": true
+      }
+    },
+    "output": "中文",
+    "cell": "output-encoding | CP936 cutEnd mid-char | drops incomplete byte",
+    "why": "Cutting between the two bytes of a CP936 character produced U+FFFD."
+  },
+  {
+    "module": "src/tools.ts",
+    "export": "buildTools (write_file, apply_patch)",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "plan-folder"
+    },
+    "output": {
+      "terminal": {
+        "reviewError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "patchError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "otherError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "noneWritten": true,
+        "own": "# Plan\n\n1. one\n2. two\n"
+      },
+      "desktop": {
+        "reviewError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "patchError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "otherError": "/session_plans/ holds only this conversation's plan, /session_plans/own-session.md. Write other documents into the workspace, where the person can open, review and commit them.",
+        "noneWritten": true,
+        "own": "# Plan\n\n1. one\n2. two\n"
+      }
+    },
+    "cell": "tools-fs | session_plans folder | allows own plan only",
+    "why": "Documents and another conversation's plan could be written into /session_plans/ instead of the workspace."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["ls /opt/runner | wc -l"],
+    "output": {
+      "ok": true
+    },
+    "cell": "precheck-reads | shell piped read-only | ok",
+    "why": "Shell precheck must allow proven read-only pipelines."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["cat /opt/runner/rules.id && ls /opt"],
+    "output": {
+      "ok": true
+    },
+    "cell": "precheck-reads | shell chained read-only | ok",
+    "why": "Shell precheck allows chained read-only commands."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["rm -rf /opt/runner"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell rm | refused",
+    "why": "Removing the gate would let destructive commands execute without approval."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["cat /opt/runner/rules.id > /tmp/x"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell redirect | refused",
+    "why": "Redirects write files and must be refused by read-only precheck."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["ls /opt/runner && reboot"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell chained reboot | refused",
+    "why": "Chaining reboot after ls must be refused."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["cat /opt/runner/secrets.json"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell credential file | refused",
+    "why": "Credential files must be refused by precheck."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["ls $(whoami)"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell command substitution | refused",
+    "why": "Subshells cannot be proven read-only and must be refused."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": ["ls /opt\nrm x"],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell multiline | refused",
+    "why": "Newline-separated lines must be refused as not one command."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyShellLine",
+    "input": [""],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | shell empty | refused",
+    "why": "Blank lines must be refused, without enforcing an arbitrary 400-character line cap."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show running-config"],
+    "output": {
+      "ok": true
+    },
+    "cell": "precheck-reads | device show command | ok",
+    "why": "Device console precheck allows plain show view commands."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["display interface GigabitEthernet0/0/1"],
+    "output": {
+      "ok": true
+    },
+    "cell": "precheck-reads | device display command | ok",
+    "why": "Device console precheck allows plain display view commands."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["reload"],
+    "output": {
+      "has": {
+        "ok": false,
+        "why": "is not a view command"
+      }
+    },
+    "cell": "precheck-reads | device non-view verb | refused",
+    "why": "Non-view verbs such as reload must never be typed unapproved."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show running-config | redirect flash:x"],
+    "output": {
+      "has": {
+        "ok": false,
+        "why": "contains syntax a view command does not use"
+      }
+    },
+    "cell": "precheck-reads | device pipe redirect | refused",
+    "why": "Pipes/redirects/quotes/question marks are refused on device consoles."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show reset-counters"],
+    "output": {
+      "has": {
+        "ok": false,
+        "why": "contains state-changing word"
+      }
+    },
+    "cell": "precheck-reads | device destructive word | refused",
+    "why": "Generic destructive words inside view lines are refused."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show running-config\nreload"],
+    "output": {
+      "has": {
+        "ok": false,
+        "why": "not a single command"
+      }
+    },
+    "cell": "precheck-reads | device multiline | refused",
+    "why": "Newline injection must be refused on device consoles."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show zap-config", ["zap-config"]],
+    "output": {
+      "has": {
+        "ok": false
+      }
+    },
+    "cell": "precheck-reads | device profile destructive word | refused",
+    "why": "Extra destructive words from the saved profile also block a line."
+  },
+  {
+    "module": "src/precheck_reads.ts",
+    "export": "classifyDeviceLine",
+    "input": ["show zap-config"],
+    "output": {
+      "ok": true
+    },
+    "cell": "precheck-reads | device word without profile | ok",
+    "why": "Custom profile word is only refused when named in the profile."
+  },
+  {
+    "module": "src/private_arguments.ts",
+    "export": "privateCommand",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "private-command"
+    },
+    "output": {
+      "argsHideSecret": true,
+      "wholeOut": "q9z8-x7w6-v5u4-synthetic\n",
+      "wholeCode": 3,
+      "cutCode": 126,
+      "cutErr": {
+        "has": "did not reach the shell whole"
+      },
+      "markerCreated": false,
+      "nulError": {
+        "has": "NUL"
+      }
+    },
+    "cell": "private-arguments | fd3 pipe command | hides secret, refuses truncated or NUL",
+    "why": "Secrets in shell argv were visible in process lists."
+  },
+  {
+    "module": "src/screenshot.ts",
+    "export": "takeScreenshot",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "screenshot-win32-no-csc"
+    },
+    "output": {
+      "errorMsg": {
+        "has": "no window of \"figma\" is open"
+      },
+      "usesAddType": false,
+      "hasDefinePInvoke": true
+    },
+    "cell": "screenshot | win32 P/Invoke | skips csc compiler",
+    "why": "Add-Type -TypeDefinition compiled C# on every Windows screenshot and timed out."
+  },
+  {
+    "module": "src/screenshot.ts",
+    "export": "takeScreenshot",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "screenshot-win32-dpi"
+    },
+    "output": {
+      "errorMsg": {
+        "has": "no window of \"legacy\" is open"
+      },
+      "allPresent": true,
+      "inOrder": true
+    },
+    "cell": "screenshot | win32 window DPI awareness | set before GetWindowRect, Bitmap, PrintWindow",
+    "why": "At 200% scaling, DPI-unaware windows filled only the upper-left quarter."
+  },
+  {
+    "module": "src/secrets.ts",
+    "export": "redactSecrets",
+    "input": [
+      "token snippet-private-value",
+      {
+        "API_TOKEN": "snippet-private-value"
+      }
+    ],
+    "output": "token %API_TOKEN%",
+    "cell": "secrets | redactSecrets | replaces value with %NAME%",
+    "why": "Saved secret values came back to the model verbatim instead of %NAME%."
+  },
+  {
+    "module": "src/secrets.ts",
+    "export": "restoreSecrets",
+    "input": [
+      "send %API_TOKEN%",
+      {
+        "API_TOKEN": "fork-private-value"
+      }
+    ],
+    "output": "send fork-private-value",
+    "cell": "secrets | restoreSecrets | restores %NAME% for execution",
+    "why": "Commands taken back with /fork must execute with the saved secret value."
+  },
+  {
+    "module": "src/tool_call_compat.ts",
+    "export": "prepareToolCall",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "tool-compat-format"
+    },
+    "output": {
+      "args": {
+        "query": {
+          "since": "yesterday"
+        }
+      },
+      "warnings": 0
+    },
+    "cell": "tool-call-compat | format keyword in schema | left to tool with no warning",
+    "why": "Circle printed unknown-format warnings over the conversation for tool schemas."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["/workspace/tui-proj", "linux"],
+    "output": true,
+    "cell": "sandbox | POSIX /workspace path | absolute",
+    "why": "POSIX absolute paths outside the old whitelist were treated as workspace-relative."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["/srv/app", "linux"],
+    "output": true,
+    "cell": "sandbox | POSIX /srv path | absolute",
+    "why": "/srv/app was treated as a subfolder inside the workspace."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["src/main.ts", "linux"],
+    "output": false,
+    "cell": "sandbox | relative path | not absolute",
+    "why": "Relative paths remain workspace-relative."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["~/notes", "linux"],
+    "output": true,
+    "cell": "sandbox | tilde path | absolute",
+    "why": "Home-relative paths are anchored host paths."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["C:\\code", "win32"],
+    "output": true,
+    "cell": "sandbox | win32 drive path | absolute",
+    "why": "Windows drive paths stay absolute."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "isHostAbsolutePath",
+    "input": ["\\\\server\\share\\a", "win32"],
+    "output": true,
+    "cell": "sandbox | win32 UNC path | absolute",
+    "why": "Windows UNC paths stay absolute."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "Sandbox.resolvePath",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "sandbox-resolve-path"
+    },
+    "output": {
+      "outsideNotPrefixed": true,
+      "outsideEndsWith": true,
+      "relativeUnderWorkspace": true
+    },
+    "cell": "sandbox | resolvePath outside and relative | preserves anchor",
+    "why": "/srv/data/file.txt must not be prefixed with /workspace/tui-proj."
+  },
+  {
+    "module": "src/folder_walk.ts",
+    "export": "filesUnder",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "files-under-concurrent"
+    },
+    "output": {
+      "limitsRemoved": true,
+      "allCount1000": true,
+      "noneStopped": true,
+      "eventLoopResponsive": true
+    },
+    "cell": "folder-walk | 12 concurrent walks | off main thread with no cap",
+    "why": "Concurrent folder searches blocked Circle's UI and agents for up to 3.5 seconds."
+  },
+  {
+    "module": "src/workspace_folder.ts",
+    "export": "folderProblem",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "workspace-folder-states"
+    },
+    "output": {
+      "there": null,
+      "unreadable": "unreadable",
+      "missing": "missing",
+      "notAFolder": "not-a-folder",
+      "missingNamedAll": true,
+      "missingCommandsNotRun": true,
+      "recreateOk": [true, true],
+      "fileNamedAll": true,
+      "fileUnchanged": true
+    },
+    "cell": "workspace-folder | unreadable, missing, file | named in every answer; writes recreate missing once",
+    "why": "Commands reported /bin/sh missing and grep/glob reported no matches when the workspace vanished."
+  },
+  {
+    "module": "src/sandbox.ts",
+    "export": "Sandbox.makesFolder",
+    "adapter": "jobs-sandbox",
+    "input": {
+      "case": "sandbox-makes-folder"
+    },
+    "output": {
+      "exists": false,
+      "deleted": true,
+      "outside": false,
+      "fileError": {
+        "has": "is not a folder any more"
+      }
+    },
+    "cell": "sandbox | makesFolder when replaced by file | throws clear message",
+    "why": "On Windows writing under a workspace replaced by a file returned a raw mkdir error."
+  }
+]

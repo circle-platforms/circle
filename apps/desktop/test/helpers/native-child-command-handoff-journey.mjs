@@ -819,6 +819,47 @@ export async function runNativeChildCommandAfterRestart({
   } catch (error) {
     receipt.status = 'failed';
     receipt.error = String(error);
+    receipt.failureDiagnostics = await (async () => {
+      const openButtons = page.getByRole('button', {
+        name: 'open in terminal',
+        exact: true,
+      });
+      const openButtonCount = await openButtons.count().catch(() => -1);
+      const openButtonStates = [];
+      for (let i = 0; i < openButtonCount; i++) {
+        const btn = openButtons.nth(i);
+        openButtonStates.push({
+          visible: await btn.isVisible().catch(() => null),
+          disabled: await btn.isDisabled().catch(() => null),
+          ariaBusy: await btn.getAttribute('aria-busy').catch(() => null),
+        });
+      }
+      return {
+        url: page.url(),
+        nativeTerminalVisibleCount: await page
+          .locator('.native-terminal:visible')
+          .count()
+          .catch(() => -1),
+        targetSurfaceCount: await page
+          .locator(`#terminal-${previous.target.terminal.id}`)
+          .count()
+          .catch(() => -1),
+        targetSurfaceVisibleCount: await page
+          .locator(`#terminal-${previous.target.terminal.id}:visible`)
+          .count()
+          .catch(() => -1),
+        selectedTabs: await page
+          .locator('[role="tab"][aria-selected="true"]')
+          .allTextContents()
+          .catch(() => []),
+        openInTerminalButtons: openButtonStates,
+        alerts: await page
+          .locator('[role="alert"]')
+          .allTextContents()
+          .catch(() => []),
+        runtimeState: await state().catch((e) => ({ error: String(e) })),
+      };
+    })().catch((diagError) => ({ error: String(diagError) }));
     await page
       .screenshot({ path: join(output, 'child-command-restart-failure.png') })
       .catch(() => {});

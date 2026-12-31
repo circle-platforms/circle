@@ -10,7 +10,10 @@ export type FolderProblem = 'missing' | 'not-a-folder' | 'unreadable';
  * A session outlives its folder: it can be deleted, renamed, replaced by a file or closed to
  * this user while the conversation is open, and it can come back.
  */
-export function folderProblem(path: string): FolderProblem | undefined {
+export function folderProblem(
+  path: string,
+  detail?: { errno?: string },
+): FolderProblem | undefined {
   try {
     if (!statSync(path).isDirectory()) return 'not-a-folder';
     // Entering it is what a command needs; on Windows this only asks whether it is there
@@ -18,6 +21,7 @@ export function folderProblem(path: string): FolderProblem | undefined {
     return undefined;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
+    if (detail) detail.errno = code;
     return code === 'ENOENT' || code === 'ENOTDIR' || code === 'ELOOP'
       ? 'missing'
       : 'unreadable';

@@ -175,7 +175,8 @@ function validateLimits(limits: CollaborationLimits): void {
     if (
       !Number.isInteger(value) ||
       value < 1 ||
-      value > (key === 'agents' ? 32 : key === 'ui' ? 1 : 32)
+      // Foreground UI remains serialized to a single task across the app.
+      (key === 'ui' && value > 1)
     )
       throw new Error(`invalid ${key} concurrency`);
 }
@@ -1150,8 +1151,7 @@ export class CollaborationScheduler {
         artifact: (path, kind) =>
           track(this.recordArtifact(this.store.get(id)!, path, kind)),
         proposeTasks: (runtimeSessionId, operationId, input) => {
-          if (!operationId.trim() || operationId.length > 256)
-            throw Error('invalid proposal operation id');
+          if (!operationId.trim()) throw Error('invalid proposal operation id');
           const tasks = proposedTasks(input);
           return track(
             this.runOperation(
@@ -1699,15 +1699,6 @@ export class CollaborationScheduler {
       deleted,
       (id) => this.active.has(id) || this.failedCleanups.has(id),
     );
-  }
-  async removeCleanWorktree(id: string): Promise<boolean> {
-    this.assertOpen();
-    const task = this.store.get(id);
-    if (!task || !terminal.has(task.state) || this.active.has(id))
-      throw new Error('task must be settled before removing its worktree');
-    const removed = await this.trees.removeClean(task);
-    if (removed) this.update(id, task.state, { worktree: undefined });
-    return removed;
   }
   waitForIdle(): Promise<void> {
     if (this.isIdle()) return Promise.resolve();

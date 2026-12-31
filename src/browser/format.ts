@@ -117,7 +117,7 @@ export function snapshotElement(
   try {
     name = found[2] ? String(JSON.parse(found[2])) : '';
   } catch {
-    /* a name cut by the snapshot's limit */
+    /* malformed quoted name */
   }
   return { role: found[1]!, name };
 }

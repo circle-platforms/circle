@@ -73,6 +73,8 @@ export type UpdateState =
       phase: 'failed';
       version?: string;
       error: string;
+      errorNumber?: number;
+      errorLevel?: import('./desktop-error').DesktopErrorLevel;
       page?: string;
       linux?: LinuxUpdate;
     };

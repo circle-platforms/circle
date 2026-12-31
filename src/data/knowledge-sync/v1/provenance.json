@@ -1,22 +1,22 @@
 {
   "repository": "https://github.com/circle-platforms/circle-hub",
-  "commit": "0fc93fcb213676922a40734c5dc3a4495f9f7662",
+  "commit": "f3cbbdc3655429dab89ad470a46e23d89ef3561c",
   "license": "Apache-2.0",
   "files": [
     {
       "source": "contracts/generated/schemas/personal-sync-abort.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-abort.v1.schema.json",
-      "sha256": "221c6b3dbbb7f3cbf9d1cc82957189411d45dafc0f3e9d75a28c4f5fd944ed33"
+      "sha256": "4e7608b637e236ac454c88380a19105b2f41fbc6728cda9c58b1c9060fce0ad3"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-client.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-client.v1.schema.json",
-      "sha256": "1bdac5d8cef486af6bacdb3098ff5c3dd61ab38df63c5888bbb82ece050bb955"
+      "sha256": "26c73f6479d1a6acf7e1e5157f4c480ee303220c8bef6ea0e13a65e38ca30d08"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-commit.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-commit.v1.schema.json",
-      "sha256": "acc410d81204afa9560a35adbfa4af22142e3396a7782624693e2ca6478b2690"
+      "sha256": "ec99aae94a06d2657f2ee089716eef779a598456ebd553821e027cd2c65b8b6e"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-download.v1.schema.json",
@@ -26,7 +26,7 @@
     {
       "source": "contracts/generated/schemas/personal-sync-error.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-error.v1.schema.json",
-      "sha256": "16af318dc67cf9e6043d6b17713ea48d09c1035017bde01d0d7c9dd15bee35aa"
+      "sha256": "0ce457ca2dcecde4d4c4eaecffe4050201c976d605ed2ab930d6b5c9519b0ae6"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-http.v1.schema.json",
@@ -36,7 +36,7 @@
     {
       "source": "contracts/generated/schemas/personal-sync-inventory.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-inventory.v1.schema.json",
-      "sha256": "942ac24c8c94fec6413092a33661e7419db5688a9248ccd3c7d5f2abeabdf492"
+      "sha256": "4ff3fc4a92ce48ef7a6c755723c93d8eb72aef5f648c06688e5594c14b5b5cdd"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-missing.v1.schema.json",
@@ -46,7 +46,7 @@
     {
       "source": "contracts/generated/schemas/personal-sync-mode-change.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-mode-change.v1.schema.json",
-      "sha256": "6e465d4bbba166948309acb5ea1d8d31a79b367bf772d881a0f0418d0c9b3b18"
+      "sha256": "9bfa281b8073dbc8a8ca72bf725caaf40cfe3003fc14e7e04ead9ed1223371f7"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-mode-check.v1.schema.json",
@@ -56,27 +56,27 @@
     {
       "source": "contracts/generated/schemas/personal-sync-mode-impact.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-mode-impact.v1.schema.json",
-      "sha256": "a111efb9fe11abd4fb71d77b2f3cb90d629e38f18e9bc579bbe3e84836d105fd"
+      "sha256": "b384906411f41895c8444d80eb75221e62a49c87cf2dfd7cf32d5c34165f5fae"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-object.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-object.v1.schema.json",
-      "sha256": "0de19d343089f2ce3de95b08d0ee77efa126b493326442c5fee5372b66633af2"
+      "sha256": "1b1299eef11a37fc004b700520cec754fed4620ef4ea672d01b8f252bff194c1"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-receipt.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-receipt.v1.schema.json",
-      "sha256": "4e2b1fc9f2396bfd3b30f083887d1b021144c5dc8c3887e4a8a641486404e404"
+      "sha256": "894a5e03dee557d54ebcbeb2c3d5c55831d69bd3dba763ab74b97fd1e676670a"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-result.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-result.v1.schema.json",
-      "sha256": "5d75d527b5682f287c14ff65b521dda6afc1a1780d11a8075aef4914b3edb579"
+      "sha256": "94987205c7af7cfcb647a583fe7cbd7841153e646a9e307930f24b731caac83d"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-session-reply.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-session-reply.v1.schema.json",
-      "sha256": "3df10a134183632efa82a0e95337e87fef5a223496e61ae94f764ac01fbecb68"
+      "sha256": "b7bec4122f76e1eef96d5d2f0e48a9f20a6450c2ab3383f07f1615fb3eeda284"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-session.v1.schema.json",
@@ -86,27 +86,27 @@
     {
       "source": "contracts/generated/schemas/personal-sync-state.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-state.v1.schema.json",
-      "sha256": "865b806c58cfb44e2615772e7226117ee712f8988f668b256eabf99cb104b0c6"
+      "sha256": "93ffe71813ce8fa72e2b1efdd70a83eaf51dff2b429971754438c4a67f1ab13e"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-transfer.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-transfer.v1.schema.json",
-      "sha256": "340594244f58937d7f5cc6e62b9a992f6c91965fd4516e52924ce9d2e12ea328"
+      "sha256": "10e147779db8d51bc596ae803bffd91123af3b3a4f210f523481c143599ba4e4"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-upload.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-upload.v1.schema.json",
-      "sha256": "48f6837ca08c0442f0b0192aa3f1fd5dd3a9ba693888ae4d28a0d4d3cfcb0187"
+      "sha256": "6a273325b7ee902245d7a7a7f63a8a4b4889b876de1d29d46c71ca10f1b97453"
     },
     {
       "source": "contracts/generated/schemas/personal-sync-verification.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-verification.v1.schema.json",
-      "sha256": "4f1658c0e192a8dca56d798015190d06cb4d45121178490e41e857782b36b99c"
+      "sha256": "915a1efab8b1cd151ffc1c128390e30a61f11052f7f6a35fa78ae669fc1067ec"
     },
     {
       "source": "contracts/test-fixtures/sync/v1/README.md",
       "path": "tests/fixtures/knowledge-sync/v1/README.md",
-      "sha256": "75a6a4d9e9edb38996d34c75be5baee4955b1896120aff34ec27292babe69664"
+      "sha256": "0a1194414bc46069e049f84e0328547dbb9092c8fcb35c6dc51b8e897ffc076a"
     },
     {
       "source": "contracts/test-fixtures/sync/v1/encoding.json",
@@ -131,7 +131,7 @@
     {
       "source": "NOTICE",
       "path": "src/data/knowledge-sync/v1/UPSTREAM_NOTICE",
-      "sha256": "15cfa8b20ba54d1efb6b7d5d4f836d912922ccd50cf9ee93823d6f01b92ba333"
+      "sha256": "ff7a749a7b9f2e837e4dc2afae245a58585ec9400c51c23ffa01444644dec0a1"
     },
     {
       "source": "contracts/test-fixtures/sync/v1/native-links.json",
@@ -141,7 +141,7 @@
     {
       "source": "contracts/generated/schemas/personal-sync-mode-result.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/personal-sync-mode-result.v1.schema.json",
-      "sha256": "1bbbbb637ca87b6de3b4f22248b488112c2f14e46f3970293bd53f1324d2b5b0"
+      "sha256": "1f547a89f25d3f9f8bb8cd0a4f2e28a3b1605cfb15215edb20387edb0c0452b8"
     },
     {
       "source": "contracts/test-fixtures/sync/v1/exchange.json",
@@ -151,17 +151,17 @@
     {
       "source": "contracts/generated/schemas/knowledge-sync-discovery.v1.schema.json",
       "path": "src/data/knowledge-sync/v1/knowledge-sync-discovery.v1.schema.json",
-      "sha256": "717f120d1a48fdcc3022863d583899fdebec868bc0c75c1c40a3e275f742d1fb"
+      "sha256": "9866ae5bd627b0f4042d94a5826c12fa514dd24d1a6958f829aa89b116d75a3e"
     },
     {
       "source": "contracts/test-fixtures/sync/v1-capabilities/README.md",
       "path": "tests/fixtures/knowledge-sync/v1-capabilities/README.md",
-      "sha256": "02ac440fb314d1ef168aebe010f9d7b04660853f3b17f28a03e32657d3f6042f"
+      "sha256": "da4feaf6aacaf941f3dcf1c6e1c9b08ce72179a98fdd670fa3bfb810a0e61642"
     },
     {
       "source": "contracts/test-fixtures/sync/v1-capabilities/discovery.json",
       "path": "tests/fixtures/knowledge-sync/v1-capabilities/discovery.json",
-      "sha256": "006b5fdc95a8d7a394f310a14d268377fdda8816346f7688712693b1cc53a84f"
+      "sha256": "c9749683b66fb974a881731534334ac734801925d59104431186c4ac1addfe90"
     },
     {
       "source": "contracts/test-fixtures/sync/v1-capabilities/errors.json",
@@ -172,123 +172,83 @@
   "references": [
     {
       "source": "contracts/src/sync.ts",
-      "sha256": "44654f9dd7b1d39a4d0e7c0228c4ad493e6a82df1745234243b5a97e85cb5abd"
+      "sha256": "a58696235349d9d23b5a4b2408eadc609b696571e83cd46f09f984e6dff613ec"
     },
     {
       "source": "contracts/src/sync-canonical.ts",
-      "sha256": "0dab40c9a407ef5e993df6436104b02a1214b3e246e97b743a3f26684047324e"
+      "sha256": "60eb2861c589bb06acb873662fce6404dc49d74ce2b59c12e472d373400bd23f"
     },
     {
       "source": "contracts/src/sync-json.ts",
-      "sha256": "e010426a6471a6790e4cff458615079e8761b1386908df4a210527001f443377"
+      "sha256": "5350f3ee7a77cb9d54ea449d4a624876fc76da5bbf81fdcc4a8c16a3a54bb9cd"
     },
     {
       "source": "contracts/src/common.ts",
-      "sha256": "23fedbdd56050287a9af46bb3b1b8234a596306226c23a0f8c1b812860cd4020"
+      "sha256": "2488ccfaaa2d3346fdc7f23d6c82602b2d4bca88cb8604c271d5c8bbf3cd7899"
     },
     {
       "source": "contracts/src/pack.ts",
-      "sha256": "ad7a1efb0f958e54a6670c9f93f6b79004c8a9cc7e3e1d088bcf5e3cccc41b5a"
+      "sha256": "b62bb93a268794eae4ea68f9bbc6ed340a1d083cec99aa1f5d087cb34bad56c4"
     },
     {
       "source": "contracts/src/skills.ts",
-      "sha256": "178bb49bdaf8322f159697ec74944ab889f212981944c2df89aed3b795f9f661"
+      "sha256": "2b5b819a11c317864cb6a45400cbcb6117ff57ed8489aad74f81fac722f81d14"
     },
     {
       "source": "contracts/src/spaces.ts",
-      "sha256": "f6b97074bda1c24add1d6176d8bcc21220067d8659941d6a6e030fde3c90c8c7"
+      "sha256": "a014cbecfab957c3aa13a2fbfd8203b237f18fcd507f04c86ab5f77ce39a7f97"
     },
     {
       "source": "contracts/generated/vocabulary.ts",
-      "sha256": "bfaa18549c3705b64e2b7b645f261fa6e3792d4b485857720e72bb23923a7083"
+      "sha256": "9e3775334750aecdbfd9051ee06fb90f944c0219fce26694375f1e29000932dd"
     },
     {
       "source": "contracts/generated/protocol.ts",
-      "sha256": "38458671ebfcce58b5487feba1f0116c42e1be7a7e381a928bd32e55ea828c40"
+      "sha256": "45b07a6d9ece201cbee413f6dc12e476eb7851cd89240ca7e575db2656b9fdf8"
     },
     {
       "source": "hub/records/space-index.ts",
-      "sha256": "ce4b24b8ea1f4be945d1833b7901d0c6dfefe4683d6c79dcdc464d9efc4aa585"
-    },
-    {
-      "source": "hub/records/scan.ts",
-      "sha256": "772a7310ee83f7941a52386019a940f39b6aeceb4e113433654dc62705638c2a"
-    },
-    {
-      "source": "hub/records/html-entity.ts",
-      "sha256": "65a965cfb53bf75e1c7293554d921ec0acd9cf625fe90ff37b60d967b15c6b7b"
-    },
-    {
-      "source": "hub/records/html-entities.generated.ts",
-      "sha256": "ed6e336f232ca48d9c08bcba931d0c7172e08daa16e10b781ec074ae85d70364"
+      "sha256": "b2de72bcd6df814bfa65b447057cdab26dfb8e6ce244897f32f7877c63d011f6"
     },
     {
       "source": "hub/refs/parser.ts",
-      "sha256": "7b08ca57a2f77e65a7fd84b38505cf1989c2b36edb0be1ad1b59cf266833b215"
+      "sha256": "ee133b6cc2e1c800113483895b987e8562fe578cdd261e441f5a2649e88dcaf4"
     },
     {
       "source": "hub/refs/reference.ts",
-      "sha256": "ae7963e944c92d7fb51e8ab00f87bc280b9ce892a949cfd1a4f375676396891e"
+      "sha256": "4a3d7bae2660cde1abfd73c53edecb551bc6fe78b7fa433044528183232bdffd"
     },
     {
       "source": "hub/refs/text-decoding.ts",
-      "sha256": "ac62a1f8c334d7fe71544244dc78e9fe9c5530a73e959c128603c71653995095"
+      "sha256": "6edab694d380705495e67cf7e9ae442691993c28bea701be2c04bf022712e133"
     },
     {
       "source": "hub/refs/parsers/text.ts",
-      "sha256": "45d1fc0c5ece69f3598c7ef1743e9b0ad1b9ca41e1740baa71476c97e93978c5"
+      "sha256": "883410179b66d517ae617f4742c0f1a9d35b524c291bd1b20a53893f19d73af9"
     },
     {
       "source": "hub/refs/parsers/json.ts",
-      "sha256": "e6c93acb7864883c384f63365d4fd3222780f6d6459200afa0d0a80f788cfe1c"
+      "sha256": "5de8aae3990f3964900f9eebd257cf31528cd559ece305b12fa83c77b4c37443"
     },
     {
       "source": "hub/refs/parsers/json-walk.ts",
-      "sha256": "dad2064bee2e259274c5a94ccaab01bab59109de8de8080360165e5ac970516d"
+      "sha256": "09970592d17b1b60456b99cd393678af9b72d7679fa8383f9cfe1b47ab1167b3"
     },
     {
       "source": "hub/refs/parsers/markdown.ts",
-      "sha256": "ea813507d217c0a6fe624f75e645c2c2250a45de17bf5f4c3abe9fdc613ee576"
+      "sha256": "bd83cdeb0c8f8794ed8f74d0b2fbf03f59d7ad2b946447ad34a5e73b4b10c915"
     },
     {
       "source": "hub/refs/quote.ts",
-      "sha256": "8233abb0cd5fb3ef5310233e114c7ee4237f8b3c4f43a0421e561d76319223fa"
+      "sha256": "55dedfcbb8aa13d836eae4b3811b112493e44e9ca217058ffd4ceef0e965d1c6"
     },
     {
       "source": "contracts/src/reference.ts",
-      "sha256": "5bd9b2c03277f7ba362d8b990961c88a577e263d24a76eca1e01a3e61f4067fa"
+      "sha256": "b0361562c480334a26a89e5d8ab0720e8900f3fcc91c7c6dd001a81543f85085"
     },
     {
       "source": "hub/knowledge/personal-sync/service.ts",
-      "sha256": "4861b5e0eb7f76f0edcb85d0ce5182a74570d246d0791595edd5a742ae0920e2"
-    },
-    {
-      "source": "hub/refs/parsers/text.test.ts",
-      "sha256": "891dd5f879d076085ba53e95608c786b95163e733ff7ef315d1bd59fae74daec"
-    },
-    {
-      "source": "hub/refs/parsers/json.test.ts",
-      "sha256": "136dcfc1224c7cdb372f8a63db76b0dac84445fed8669b19679e5e5e1d8eb190"
-    },
-    {
-      "source": "hub/refs/parsers/markdown.test.ts",
-      "sha256": "c250cdaf215aab6df30be597e045bd2d6202892510e2572159ec857480fd2335"
-    },
-    {
-      "source": "hub/refs/test-support.ts",
-      "sha256": "74c7f9c405a99fcf7199e0de2d4be0cc309fb58c2befc4e22746d938712a5efa"
-    },
-    {
-      "source": "hub/records/scan.test.ts",
-      "sha256": "3a6c08b1889cf6a57d2833257ebb20b4cd34b2d6c9021a43038d7142a2ff751b"
-    },
-    {
-      "source": "hub/refs/fixtures/spec.md",
-      "sha256": "afe335a2480e1e630d65d27867d70e15b00759c7f82e455e43ce985c035798d0"
-    },
-    {
-      "source": "hub/records/memory-index.ts",
-      "sha256": "568dc0224bd825bde4a38375a6c9a6434acdca4424d9d7de1fb697d2463151a4"
+      "sha256": "a541796dd3b9a5bbc3f09d539eb4b3662b8675b3ddcdfc6b6d6014f2458ea224"
     },
     {
       "source": "contracts/src/sync-merge.ts",
@@ -296,37 +256,29 @@
     },
     {
       "source": "hub/server/personal-sync.ts",
-      "sha256": "2752f97fa72760b06bd1ba4d5b6174d047a7b3000303a119ea77530a21821705"
+      "sha256": "74ea536ff12d7c0df36f8e0db31112287a34faa71e7715d1066f0831f32e9b2e"
     },
     {
       "source": "hub/records/personal-sync.ts",
-      "sha256": "fb6f279f324bc41eabc84a8206daa2f15ad0bf19f5bb452a4c576e9f1dba45a1"
+      "sha256": "0a5f3bf16e05507eaa6833c7ca750bf0badc1a78770769442cec19c6686a3489"
     },
     {
       "source": "hub/records/canonical.ts",
-      "sha256": "a71da1b01818abd112936fc32d86eda76150706e4974b67ed186c337d4175b9d"
+      "sha256": "32e6a5b808d8ed4095a290ddf4c74ad9b5856a2f2590bbd7270e567726961c71"
     },
     {
       "source": "hub/knowledge/personal-sync/graph.ts",
-      "sha256": "301ce094c0ea46622aaa98747c02795d19c7feb6c155683c48abad38f3ed7af7"
-    },
-    {
-      "source": "contracts/src/memory.ts",
-      "sha256": "2d6e347612ae9eab3dcb744d56383dc29531548132479980133f38a4dd510512"
+      "sha256": "4c9581ac21f3ac2da42dd4bf80b54814266036a4888273b89621827d3c0bffd1"
     },
     {
       "source": "contracts/src/tools.ts",
-      "sha256": "1fdf955b59abcc94811f1655a76caac3f2cb1c7f83d21c111568981039513956"
-    },
-    {
-      "source": "hub/knowledge/memory.ts",
-      "sha256": "71c90a648907043cc6c9c188600fdc953b390f31a119bd49236506df539036c2"
+      "sha256": "57645189b959106df339fa7ee961bb01e0ab3ffeee5511ae195a78b5161d93ec"
     }
   ],
   "derived": [
     {
       "path": "src/data/knowledge-sync/v1/protocol.json",
-      "sha256": "6347a4f5188e66c4f3a8263bf6361e3a4048039f2bfead8d924815c803bcfda6",
+      "sha256": "ec0d5170de291e40a09a60cb79f4696bd28b56d87ee6d3cbeff7b76514841e08",
       "sources": [
         "contracts/src/sync.ts",
         "contracts/generated/vocabulary.ts",
@@ -335,18 +287,8 @@
       ]
     },
     {
-      "path": "src/knowledge/portable/html-entities.generated.ts",
-      "sha256": "ba942286d29818a2dd2d1a23c477a702b700f124d8bc3fd75148e8d642916872",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "src/knowledge/portable/html-entity.ts",
-      "sha256": "3b19ff68a5e5735cac967e00c06ddc8455fdf043c4d12c9a3c15b2c8bf3611db",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
       "path": "src/knowledge/portable/parser.ts",
-      "sha256": "88d181fed0e08f135535fb298c893f7069e6d3ff0eed6cfb267ae356934f7b42",
+      "sha256": "e042884fef763151694fd1280fd56aac836a81de3ab9af5ccdf2a890d03b466e",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {
@@ -356,57 +298,27 @@
     },
     {
       "path": "src/knowledge/portable/parsers/json.ts",
-      "sha256": "a59aac71b931303844b2ab92f4a410d17eb8ff67e4476b58e9339e05ce5293c7",
+      "sha256": "363df9a103c1bf387e15d756d38d9a61b40953292dcab10d0b254da6757dfd66",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {
       "path": "src/knowledge/portable/parsers/markdown.ts",
-      "sha256": "4648aacb0fb39980a189f51ce0dd2088bffa642f0e182c13dbec66d02cc5f332",
+      "sha256": "5b070ab1a0324d18124c3158ee2bdad6b5ecc3fa6f1fc83119e313a193d95078",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {
       "path": "src/knowledge/portable/parsers/text.ts",
-      "sha256": "24d1fba2d5e1af98caf9e349cae13058b70e0631cf69f96246ca235cb5b278c5",
+      "sha256": "73de894c7e8b612fc8cdd3ab04fac33688e0324728fdbfb7a1147913bddb7efc",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {
       "path": "src/knowledge/portable/reference.ts",
-      "sha256": "7aca892bdaea4b8e42ddced230b717b74c774e130028a9e9528dc67540e546b8",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "src/knowledge/portable/scan.ts",
-      "sha256": "6933d9d207a597a454c6b323f5148f6cde9d7c8adc543ba3dc20eca678fd98f8",
+      "sha256": "e4ccf0fc6be277b40c7c838f9c2c159f3a9b831aeca2d3a9f43a57dd41a560d5",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {
       "path": "src/knowledge/portable/text-decoding.ts",
-      "sha256": "3612d01e3ddcfc51fe9fa82087787d528d74afa93482c3f8e6a201fd263d5f8e",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "tests/knowledge-json-parser.test.ts",
-      "sha256": "2293319ba978e0b9f1a2f170834e6f0499c30cd18869cea30245730620ee257e",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "tests/knowledge-markdown-parser.test.ts",
-      "sha256": "58bd948b5118d1f7f91bff5c70b6058eefae42b7d0281d1b59e9e96a7ba792ea",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "tests/knowledge-text-parser.test.ts",
-      "sha256": "24c13744ae39c7dc703b9f464ba70cdd2ab692a222bebf7fe3acda2384cc8d81",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "tests/knowledge-parser-support.ts",
-      "sha256": "69be5958dbd65543a693a4d2dfc26165a4fce985e98c38fd5c3becc807be4450",
-      "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
-    },
-    {
-      "path": "tests/knowledge-scan.test.ts",
-      "sha256": "0e6889700b3cfd934611faca5d76ae55f37ed5e8fa6ab7a9f29f3108a164609d",
+      "sha256": "abc0c8677bfd51572be293950fad957c3e56fe84c2907d0ad9b258c1a708dc81",
       "note": "Portable adaptation or unchanged fixture from the committed sources recorded in references"
     },
     {

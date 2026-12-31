@@ -102,10 +102,16 @@ export class FakeSyncServer {
     await new Promise<void>((resolve) => this.server.close(() => resolve()));
     this.store.close();
   }
-  send(res: ServerResponse, status: number, value: unknown): void {
+  send(
+    res: ServerResponse,
+    status: number,
+    value: unknown,
+    headers: Record<string, string> = {},
+  ): void {
     res.writeHead(status, {
       'content-type': 'application/json',
       'cache-control': 'no-store',
+      ...headers,
     });
     res.end(JSON.stringify(value));
   }
@@ -160,12 +166,16 @@ export class FakeSyncServer {
     if (this.errorNext?.route === route) {
       const error = this.errorNext;
       this.errorNext = null;
-      this.send(res, error.status, {
-        code: error.code,
-        ...(error.retry ? { retry_after_seconds: error.retry } : {}),
-        ...(error.detail ? { detail: error.detail } : {}),
-        ...(error.confirmation ? { confirmation: error.confirmation } : {}),
-      });
+      this.send(
+        res,
+        error.status,
+        {
+          code: error.code,
+          ...(error.detail ? { detail: error.detail } : {}),
+          ...(error.confirmation ? { confirmation: error.confirmation } : {}),
+        },
+        error.retry ? { 'retry-after': String(error.retry) } : undefined,
+      );
       return;
     }
     if (route === 'state') {
@@ -346,7 +356,11 @@ export class FakeSyncServer {
             this.send(res, 413, { code: 'SYNC_BATCH_LIMIT' });
             return;
           }
-          this.store.putBatch(objects);
+          this.store.putBatch(objects, {
+            batchObjects: this.limits.batch_objects,
+            batchBytes: this.limits.batch_bytes,
+            objectBytes: this.limits.object_bytes,
+          });
           for (const o of body.objects) session.objects.add(o.id);
         } else if (route === 'commit') {
           if (body.expected_state !== before.state_version) {

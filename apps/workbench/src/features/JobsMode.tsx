@@ -10,6 +10,7 @@ import {
   progressClass,
 } from 'circle-design/components/progress';
 import { DIALOG_PARTS } from 'circle-design/components/dialog';
+import { pickIndexedLine } from '../model/indexed-line';
 import { Activity, ChevronRight, CircleStop, Square } from 'lucide-react';
 import {
   useEffect,
@@ -482,7 +483,11 @@ export function JobsMode({
               state={jobDot(job)}
               aria-hidden
             />
-            <span className={`${JOBS_PARTS.name} jobs-title`}>{job.title}</span>
+            <span className={`${JOBS_PARTS.name} jobs-title`}>
+              {pickIndexedLine(run?.logLine, run?.logLineZh) ??
+                pickIndexedLine(job.title, job.titleZh) ??
+                job.title}
+            </span>
             <span className={`${JOBS_PARTS.time} jobs-time`}>
               {run ? `${run.done}/${run.total} · ` : ''}
               <Elapsed of={job} />
@@ -525,9 +530,9 @@ export function JobsMode({
             {terminalErrors[job.id] && (
               <p role="alert">{terminalErrors[job.id]}</p>
             )}
-            {run ? (
-              workflow(job, run)
-            ) : job.output ? (
+            {run && workflow(job, run)}
+            {run &&
+            !pickIndexedLine(run.logLine, run.logLineZh) ? null : job.output ? (
               <CopyableText
                 className={`${JOBS_PARTS.output} jobs-output`}
                 text={job.output}

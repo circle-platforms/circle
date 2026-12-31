@@ -167,36 +167,23 @@ const ajv = new Ajv({
   validateFormats: false,
 });
 const validators = new WeakMap<Tool, ValidateFunction>();
-const PATTERN_QUOTED = 120;
-const TEXT_QUOTED = 300;
-const EXAMPLES_QUOTED = 3;
-function quote(text: string, limit: number, what: string): string {
-  const chars = Array.from(text);
-  return chars.length <= limit
-    ? `"${text}"`
-    : `"${chars.slice(0, limit).join('')}…" (${what} cut at ${limit} of ${chars.length} characters)`;
-}
 function patternDetail(error: ErrorObject): string {
   const schema = isRecord(error.parentSchema) ? error.parentSchema : {};
   const description =
     typeof schema.description === 'string'
       ? schema.description.replace(/\s+/g, ' ').trim()
       : '';
-  const examples = (Array.isArray(schema.examples) ? schema.examples : [])
-    .filter((example): example is string => typeof example === 'string')
-    .slice(0, EXAMPLES_QUOTED);
+  const examples = (
+    Array.isArray(schema.examples) ? schema.examples : []
+  ).filter((example): example is string => typeof example === 'string');
   if (!description && !examples.length)
-    return `must match pattern ${quote(String(error.params.pattern), PATTERN_QUOTED, 'pattern')}`;
+    return `must match pattern "${String(error.params.pattern)}"`;
   return [
     "must match the field's pattern",
-    ...(description
-      ? [`described as ${quote(description, TEXT_QUOTED, 'description')}`]
-      : []),
+    ...(description ? [`described as "${description}"`] : []),
     ...(examples.length
       ? [
-          `for example ${examples
-            .map((example) => quote(example, TEXT_QUOTED, 'example'))
-            .join(' or ')}`,
+          `for example ${examples.map((example) => `"${example}"`).join(' or ')}`,
         ]
       : []),
   ].join(', ');
@@ -235,13 +222,9 @@ function errorDetail(error: ErrorObject): string {
   return error.message || 'is invalid';
 }
 function validationDetail(errors: ErrorObject[]): string {
-  return (
-    errors
-      .slice(0, 6)
-      .map((error) => `${errorPath(error)}: ${errorDetail(error)}`)
-      .join('; ') +
-    (errors.length > 6 ? `; +${errors.length - 6} more fields` : '')
-  );
+  return errors
+    .map((error) => `${errorPath(error)}: ${errorDetail(error)}`)
+    .join('; ');
 }
 export function prepareToolCall(
   call: ToolCall,

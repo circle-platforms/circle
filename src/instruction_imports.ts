@@ -11,9 +11,6 @@ import {
 } from './instruction_access.js';
 import { readCapped, type CappedText } from './memory_sources.js';
 
-/** An imported file may import others, this many times over: the file itself is not counted. */
-export const IMPORT_DEPTH = 4;
-
 /**
  * A line with its code spans blanked: a run of backticks up to the next run of the same length.
  * A run that nothing closes is text. Read from left to right, once: a line of nothing but
@@ -120,9 +117,7 @@ export function readImports(
   text: string,
   owner: Owner,
   rules: ImportRules,
-  depth = 1,
 ): ImportedFile[] {
-  if (depth > IMPORT_DEPTH) return [];
   const home = rules.userHome ?? homedir();
   const found: ImportedFile[] = [];
   for (const written of importPaths(text)) {
@@ -167,7 +162,7 @@ export function readImports(
         owner.own && insideOf(rules.gate.workspace)(admitted.real)
           ? { own: false }
           : { own: owner.own };
-      found.push(...readImports(target, file.text, next, rules, depth + 1));
+      found.push(...readImports(target, file.text, next, rules));
       break;
     }
   }

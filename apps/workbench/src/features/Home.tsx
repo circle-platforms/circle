@@ -521,9 +521,7 @@ export function Home({
               label={t('attach files')}
               onClick={() =>
                 onAttach((attachment) =>
-                  setAttachments((current) =>
-                    current.length >= 16 ? current : [...current, attachment],
-                  ),
+                  setAttachments((current) => [...current, attachment]),
                 )
               }
             >

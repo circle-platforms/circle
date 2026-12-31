@@ -384,23 +384,6 @@ function buildCheckpoints(text: string): Float64Array {
   return out;
 }
 
-/** Unicode White_Space: tabs and line breaks (U+0009-U+000D, NEL, LS, PS), spaces, NBSP and the ideographic space U+3000. */
-export function isWhiteSpace(code: number): boolean {
-  if (code <= 0x20) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
-  if (code < 0x85) return false;
-  return (
-    code === 0x85 ||
-    code === 0xa0 ||
-    code === 0x1680 ||
-    (code >= 0x2000 && code <= 0x200a) ||
-    code === 0x2028 ||
-    code === 0x2029 ||
-    code === 0x202f ||
-    code === 0x205f ||
-    code === 0x3000
-  );
-}
-
 /** Removes U+0000 (PostgreSQL text and jsonb refuse it); the original bytes stay intact in the object store. */
 export function removeNul(text: string): string {
   return text.includes('\u0000') ? text.replaceAll('\u0000', '') : text;
@@ -415,11 +398,6 @@ export function countNul(text: string): number {
   )
     count++;
   return count;
-}
-
-/** UTF-8 length of a string as TextEncoder would encode it. */
-export function utf8Length(text: string): number {
-  return Buffer.byteLength(text, 'utf8');
 }
 
 /** Line structure of a decoded text: content start and end of each line, terminators CRLF, LF or CR. */
@@ -543,63 +521,4 @@ export function detectXmlCharset(
   }
   if (given !== null) return given;
   return label === null ? 'utf-8' : xmlCharsetOf(label, 'XML 声明');
-}
-
-/** The decoded text of XML bytes, by the same charset rules as xml@1 (the whole-file text of an XML source). */
-export function decodeXmlText(
-  bytes: Uint8Array,
-  mediaType: string | undefined,
-): string {
-  const charset = detectXmlCharset(bytes, mediaType);
-  return decodeEncoding('xml@1', bytes, charset).text;
-}
-
-function metaCharset(bytes: Uint8Array): string | null {
-  const head = Buffer.from(
-    bytes.buffer,
-    bytes.byteOffset,
-    Math.min(1024, bytes.byteLength),
-  ).toString('latin1');
-  const match =
-    /<meta\b[^>]*?\bcharset[ \t\n\f\r]*=[ \t\n\f\r]*["']?[ \t\n\f\r]*([A-Za-z0-9._:-]+)/i.exec(
-      head,
-    );
-  return match ? match[1]!.toLowerCase() : null;
-}
-
-/** The decoded text of HTML bytes, by the same charset rules as html@1 (the whole-file text of an HTML source). */
-export function decodeHtmlText(
-  bytes: Uint8Array,
-  mediaType: string | undefined,
-): string {
-  const marker = bomCharset(bytes);
-  if (marker) return decodeEncoding('html@1', bytes, marker).text;
-  const parameter = mediaTypeCharset(mediaType);
-  let label =
-    parameter ??
-    metaCharset(bytes) ??
-    (isUtf8(bytes) ? 'utf-8' : 'windows-1252');
-  if (parameter === null && label.startsWith('utf-16')) label = 'utf-8';
-  if (isUtf8Label(label)) {
-    return decodeUtf8('html@1', bytes).text;
-  }
-  if (isWindows1252Label(label)) {
-    return decodeSingleByte('html@1', bytes, 'windows-1252').text;
-  }
-  const legacy = legacyCharset(label);
-  if (legacy) return decodeEncoding('html@1', bytes, legacy).text;
-  let decoder: TextDecoder;
-  try {
-    decoder = new TextDecoder(label);
-  } catch {
-    throw new ParseEncodingError(
-      'html@1',
-      parameter === null
-        ? 'HTML <meta> 声明了不支持的字符编码'
-        : 'HTML 媒体类型 charset 声明了不支持的字符编码',
-      null,
-      label,
-    );
-  }
-  return decoder.decode(bytes);
 }

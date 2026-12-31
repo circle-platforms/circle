@@ -6,7 +6,6 @@ import {
   type ForeignActivityReport,
 } from './foreign_activity.js';
 import { circleHome } from './paths.js';
-import { redactSecrets } from './secrets.js';
 import { isRecord, readJson, writePrivateJson } from './settings.js';
 
 export const ONBOARDING_CHECKPOINT_SCHEMA = 'onboarding-checkpoint@1' as const;
@@ -57,7 +56,7 @@ export interface DeviceProbeState {
   target?: string;
   detail?: string;
   updated_at: number;
-  /** The model's word where Circle could not tell: shown as not confirmed (未确认), never as done. */
+  /** The model's word where Circle could not tell: shown as unconfirmed, never as done. */
   unconfirmed?: UnconfirmedDevice;
 }
 
@@ -104,8 +103,6 @@ export interface OnboardingCheckpointRecord extends OnboardingCheckpoint {
 export function normalizeBedEndpoint(endpoint: string): string {
   const trimmed = endpoint.trim();
   if (!trimmed) throw new Error('bed_endpoint must not be empty');
-  if (trimmed.length > 255)
-    throw new Error('bed_endpoint exceeds maximum length of 255');
   try {
     if (/^https?:\/\//i.test(trimmed)) {
       const parsed = new URL(trimmed);
@@ -141,8 +138,8 @@ function validateRulesIdentity(
   }
   return {
     sha256,
-    ...(identity.id ? { id: identity.id.slice(0, 128) } : {}),
-    ...(identity.version ? { version: identity.version.slice(0, 64) } : {}),
+    ...(identity.id ? { id: identity.id } : {}),
+    ...(identity.version ? { version: identity.version } : {}),
   };
 }
 
@@ -363,27 +360,27 @@ function sanitizedUnconfirmedSteps(
 export function saveOnboardingCheckpoint(
   record: OnboardingCheckpointRecord,
   home = circleHome(),
-  secrets: Record<string, string> = {},
+  _secrets: Record<string, string> = {},
 ): OnboardingCheckpointRecord {
   const normalizedEndpoint = normalizeBedEndpoint(record.bed_endpoint);
   const sanitizedDeviceStates: Record<string, DeviceProbeState> = {};
   for (const [device, state] of Object.entries(record.device_states)) {
     sanitizedDeviceStates[device] = {
       status: state.status,
-      ...(state.target ? { target: redactSecrets(state.target, secrets) } : {}),
-      ...(state.detail ? { detail: redactSecrets(state.detail, secrets) } : {}),
+      ...(state.target ? { target: state.target } : {}),
+      ...(state.detail ? { detail: state.detail } : {}),
       updated_at: state.updated_at,
       ...(state.unconfirmed
         ? {
             unconfirmed: {
               said: state.unconfirmed.said,
-              reason: redactSecrets(state.unconfirmed.reason, secrets),
+              reason: state.unconfirmed.reason,
               at: state.unconfirmed.at,
               ...(state.unconfirmed.target
-                ? { target: redactSecrets(state.unconfirmed.target, secrets) }
+                ? { target: state.unconfirmed.target }
                 : {}),
               ...(state.unconfirmed.detail
-                ? { detail: redactSecrets(state.unconfirmed.detail, secrets) }
+                ? { detail: state.unconfirmed.detail }
                 : {}),
             },
           }
@@ -395,8 +392,8 @@ export function saveOnboardingCheckpoint(
     checkpoint_id: record.checkpoint_id,
     bed_endpoint: normalizedEndpoint,
     current_step: record.current_step,
-    completed_steps: [...new Set(record.completed_steps)].slice(0, 16),
-    failed_devices: [...new Set(record.failed_devices)].slice(0, 256),
+    completed_steps: [...new Set(record.completed_steps)],
+    failed_devices: [...new Set(record.failed_devices)],
     foreign_activity_confirmed: record.foreign_activity_confirmed,
     ...(record.rules_identity
       ? { rules_identity: validateRulesIdentity(record.rules_identity) }
@@ -469,17 +466,6 @@ export function beginOrResumeOnboarding(
     home,
   );
   return { checkpoint: created, resumed: false };
-}
-
-/** Returns true only when `step` has not been marked completed in this checkpoint. */
-export function shouldRunOnboardingStep(
-  checkpoint: OnboardingCheckpoint,
-  step: Exclude<OnboardingStep, 'done'>,
-): boolean {
-  return (
-    checkpoint.current_step !== 'done' &&
-    !checkpoint.completed_steps.includes(step)
-  );
 }
 
 /** Returns devices not yet marked `reachable` so resume skips already-verified devices. */
@@ -584,11 +570,11 @@ export function recordOnboardingDeviceProbe(
   );
 }
 
-/** What the model said that Circle holds no evidence of, one entry for each step and device, as the person reads it: 未确认. */
+/** What the model said that Circle holds no evidence of, one entry for each step and device: unconfirmed. */
 export interface UnconfirmedItem {
   kind: 'step' | 'device';
   name: string;
-  status: '未确认';
+  status: 'unconfirmed';
   /** What the model said of a device. */
   said?: DeviceReachabilityStatus;
   /** What Circle could not read, and what to do about it. */
@@ -605,7 +591,7 @@ export function unconfirmedOf(
       items.push({
         kind: 'step',
         name: step,
-        status: '未确认',
+        status: 'unconfirmed',
         reason: said.reason,
       });
   }
@@ -614,7 +600,7 @@ export function unconfirmedOf(
       items.push({
         kind: 'device',
         name: device,
-        status: '未确认',
+        status: 'unconfirmed',
         said: state.unconfirmed.said,
         reason: state.unconfirmed.reason,
       });
@@ -646,7 +632,7 @@ export function summarizeCheckpoint(
 
 /**
  * Notes that the model said it did a step that Circle holds no evidence of. Its word is kept apart from the steps that are done
- * and shown as not confirmed (未确认): the step stays to be done, and what came with it (the rules identity of an install) is
+ * and shown as not confirmed: the step stays to be done, and what came with it (the rules identity of an install) is
  * not the record's. A step that is already done on evidence stays done.
  */
 export function recordOnboardingStepClaim(
@@ -683,7 +669,7 @@ export function recordOnboardingStepClaim(
 
 /**
  * Notes what the model said of a device where Circle holds nothing to tell it by. The device stays to be reached (a word is no
- * reading), and what it said is kept beside the state and shown as not confirmed (未确认). A device Circle itself showed
+ * reading), and what it said is kept beside the state and shown as not confirmed. A device Circle itself showed
  * reachable stays reachable.
  */
 export function recordOnboardingDeviceClaim(

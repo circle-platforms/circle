@@ -1,4 +1,4 @@
-import { basename } from 'node:path';
+import { basename, extname } from 'node:path';
 
 export interface Media {
   url: string;
@@ -130,10 +130,33 @@ export interface DeliveryItem {
   intent: DeliveryIntent;
 }
 
+// POSIX NAME_MAX = 255 bytes; Windows NTFS = 255 UTF-16 code units.
+const MAX_ATTACHMENT_NAME_UNITS = 255;
+
+function trimAttachmentName(name: string): string {
+  const unitLen = (value: string) =>
+    process.platform === 'win32'
+      ? value.length
+      : Buffer.byteLength(value, 'utf8');
+  if (unitLen(name) <= MAX_ATTACHMENT_NAME_UNITS) return name;
+  const ext = extname(name);
+  const keepExt = ext && unitLen(ext) <= MAX_ATTACHMENT_NAME_UNITS ? ext : '';
+  const stem = keepExt ? name.slice(0, name.length - keepExt.length) : name;
+  const budget = MAX_ATTACHMENT_NAME_UNITS - (keepExt ? unitLen(keepExt) : 0);
+  let used = 0;
+  let out = '';
+  for (const ch of stem) {
+    const len = unitLen(ch);
+    if (used + len > budget) break;
+    out += ch;
+    used += len;
+  }
+  return `${out}${keepExt}`;
+}
+
 export function safeAttachmentName(filename?: string): string {
-  const cleaned = basename(filename ?? 'attachment')
-    .replace(/[\p{Cc}\\]/gu, '_')
-    .slice(0, 255);
+  const raw = basename(filename ?? 'attachment').replace(/[\p{Cc}\\]/gu, '_');
+  const cleaned = trimAttachmentName(raw).replace(/[\s.]+$/g, '');
   if (!cleaned || cleaned === '.' || cleaned === '..') return 'attachment';
   return cleaned;
 }
@@ -145,8 +168,7 @@ export interface PrivateInput {
   media: Media[];
 }
 
-export type PrivateInputRejectionReason =
-  'ignored' | 'text_too_long' | 'too_many_files' | 'insecure_media_url';
+export type PrivateInputRejectionReason = 'ignored' | 'insecure_media_url';
 
 export type PrivateInputResult =
   | { ok: true; value: PrivateInput }
@@ -194,22 +216,6 @@ export function inspectPrivateInput(
   );
   if (!text.trim() && !media.length) {
     return { ok: false, reason: 'ignored' };
-  }
-  if (text.length > 16000) {
-    return {
-      ok: false,
-      reason: 'text_too_long',
-      platformId: b.msgid,
-      sender: b.from.userid,
-    };
-  }
-  if (media.length > 8) {
-    return {
-      ok: false,
-      reason: 'too_many_files',
-      platformId: b.msgid,
-      sender: b.from.userid,
-    };
   }
   if (
     media.some(

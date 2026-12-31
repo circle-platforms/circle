@@ -83,20 +83,20 @@ To change or drop a waiting message, take it back into the input box. `↑` in a
 
 ## Goals
 
-Use `/goal finish the refactor and show the passing test result` to work toward a condition across turns. After each turn of the goal the model in use reviews it. The review is the conversation's own next request with one message more, so it judges by what the turns showed, and it runs no tool. It can report completion, request more work, say that only the result of a background job is missing, name what only you can give, or judge the goal impossible; its reason stays in the conversation. An answer that cannot be read is asked for once more; if that one cannot be read either, the goal goes on as not met yet, and the conversation says so. A limit you write into the goal, such as `or stop after 20 turns` or `for 3 hours at most`, ends it as complete, also while a background job runs. A goal has at most 8,000 characters: put the rest in a file and name it with `@`. Such files go with the goal's first turn, and again after a compaction dropped them.
+Use `/goal finish the refactor and show the passing test result` to work toward a condition across turns. After each turn of the goal the model in use reviews it. The review is the conversation's own next request with one message more, so it judges by what the turns showed, and it runs no tool. It can report completion, request more work, say that only the result of a background job is missing, name what only you can give, or judge the goal impossible; its reason stays in the conversation. An answer that cannot be read is asked for once more; if that one cannot be read either, the goal goes on as not met yet, and the conversation says so. A limit you write into the goal, such as `or stop after 20 turns` or `for 3 hours at most`, ends it as complete, also while a background job runs.
 
 The line above the input box says `goal active` or `goal paused` and for how long the goal has been active. The top edge of the box has the goal in a few words and what to press or type next. `/goal` shows the rest: turns, tokens, why it is paused, what the last review said and which commands apply now. `/jobs` lists the goal too. The desktop application has a [card](desktop.md#the-overview) for the goal, with buttons for these commands.
 
-| Command | What it does |
-|---|---|
-| `/goal TEXT` | Set a goal. While another one is active this is refused, and your line goes back to the input box. A paused goal is replaced, and a line in the conversation names it. A goal that starts with the word of a command needs `--`: `/goal -- stop the memory leak`. |
-| `/goal --budget 50000 TEXT` | Set a goal with a token budget. |
-| `/goal pause` | Pause the goal and stop the turn it works in. A turn you started yourself goes on, and messages you queued are kept and sent. The end of a job it started waits for your next message. |
-| `/goal resume` | Go on with a paused goal. A turn that was cut short is gone on with, and a review that was cut short comes before more work. |
-| `/goal edit TEXT`, `/goal edit --budget N`, `/goal edit --budget none` | Change the text or the budget of a paused goal. Its turns, tokens and time stay, and it stays paused. |
-| `/goal clear` | Remove the goal and stop its turn. The end of a job it started waits for your next message. `stop`, `off`, `reset`, `none` and `cancel` do the same. |
+| Command                                                                | What it does                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/goal TEXT`                                                           | Set a goal. While another one is active this is refused, and your line goes back to the input box. A paused goal is replaced, and a line in the conversation names it. A goal that starts with the word of a command needs `--`: `/goal -- stop the memory leak`. |
+| `/goal --budget 50000 TEXT`                                            | Set a goal with a token budget.                                                                                                                                                                                                                                   |
+| `/goal pause`                                                          | Pause the goal and stop the turn it works in. A turn you started yourself goes on, and messages you queued are kept and sent. The end of a job it started waits for your next message.                                                                            |
+| `/goal resume`                                                         | Go on with a paused goal. A turn that was cut short is gone on with, and a review that was cut short comes before more work.                                                                                                                                      |
+| `/goal edit TEXT`, `/goal edit --budget N`, `/goal edit --budget none` | Change the text or the budget of a paused goal. Its turns, tokens and time stay, and it stays paused.                                                                                                                                                             |
+| `/goal clear`                                                          | Remove the goal and stop its turn. The end of a job it started waits for your next message. `stop`, `off`, `reset`, `none` and `cancel` do the same.                                                                                                              |
 
-**When it pauses.** In the terminal `esc` or `ctrl+c` pauses an active goal in its turn, during a review and while it waits for background jobs; a draft in the input box is cleared first when no turn runs. In the desktop application `esc` pauses it in its turn and during a review, not while it waits for background jobs, and an `esc` that closes something or clears the draft does only that; the button on its card or its row pauses it at any time. A goal also pauses when a review finds that it needs you, after three turns of its own in a row without a successful tool call, when three reviews in a row could not be read, when a request fails for something you have to put right, such as a refused key or a used-up quota, when a [hook](hooks.md) ends its turn, when its budget is spent, and when you leave the conversation with `/resume`, `/continue`, `/fork` or `/clone`. After Circle was closed or ended unexpectedly, the goal is paused when you open the conversation again, with which of the two it was, and the turn it worked in is not [taken up again](sessions.md#a-turn-that-was-cut-off-or-stopped) by itself. Only where the desktop application [starts its stopped runtime again](desktop.md#when-the-runtime-stops) by itself does the goal go on. `/new` removes the goal of the conversation it leaves, and both conversations say so; a copy of a conversation has none. The desktop application shows several conversations at once, so looking at another one pauses nothing there.
+**When it pauses.** In the terminal `esc` or `ctrl+c` pauses an active goal in its turn, during a review and while it waits for background jobs; a draft in the input box is cleared first when no turn runs. In the desktop application `esc` pauses it in its turn, during a review and while it waits for background jobs, and an `esc` that closes something or clears the draft does only that; the button on its card or its row pauses it at any time. A goal also pauses when a review finds that it needs you, after three turns of its own in a row without a successful tool call, when three reviews in a row could not be read, when a request fails for something you have to put right, such as a refused key or a used-up quota, when a [hook](hooks.md) ends its turn, when its budget is spent, and when you leave the conversation with `/resume`, `/continue`, `/fork` or `/clone`. After Circle was closed or ended unexpectedly, the goal is paused when you open the conversation again, with which of the two it was, and the turn it worked in is not [taken up again](sessions.md#a-turn-that-was-cut-off-or-stopped) by itself. Only where the desktop application [starts its stopped runtime again](desktop.md#when-the-runtime-stops) by itself does the goal go on. `/new` removes the goal of the conversation it leaves, and both conversations say so; a copy of a conversation has none. The desktop application shows several conversations at once, so looking at another one pauses nothing there.
 
 **How it goes on.** Only `/goal resume` resumes a goal, or the model when you ask it to go on. The model has a [tool](tools.md#working-with-you) to pause, resume and change the goal, which works only in a turn that read a message of yours, and a line in the conversation says what it did. Any other message leaves a paused goal alone, and so does one that an extension sends for you. Messages you send while a goal is active steer it and do not pause it. One that still waits when you resume a goal is sent before the goal goes on. A goal that waited for background jobs when it was paused waits on; if you wrote something meanwhile, a review looks at that first. After Circle ended unexpectedly the model is told that the background jobs from before are no longer followed.
 
@@ -112,11 +112,11 @@ The line above the input box says `goal active` or `goal paused` and for how lon
 
 Three modes change what Circle is allowed to do. The current one is shown in the bottom-right corner of the input box. Normal mode (`manual`, asking before each change and command) shows nothing.
 
-| Mode | Turn on | What it does |
-|---|---|---|
-| `accept edits` | `/mode accept-edits` | Circle changes workspace files and runs verified read-only local queries without asking. Writing commands, deletes, unknown shell forms, changes inside `.git` or `.circle` (but for a subagent's own memory) and changes outside the workspace still ask. |
-| `read-only` | `/plan` or `/mode plan` | Circle can read and search, and write only its plan, a file of the conversation's own in the data folder, not in your project. It cannot run commands or change files. The model can turn it on itself. When the plan is ready it asks what next: implement it in `auto` mode or with manual approval, change it (say what), or save it and change nothing. |
-| `auto` | `/yolo`, `/auto` or `/mode auto` | Circle stops asking. Every command and file change runs without a card. Use `/yolo off` to go back. |
+| Mode           | Turn on                          | What it does                                                                                                                                                                                                                                                                                                                                                |
+| -------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `accept edits` | `/mode accept-edits`             | Circle changes workspace files and runs verified read-only local queries without asking. Writing commands, deletes, unknown shell forms, changes inside `.git` or `.circle` (but for a subagent's own memory) and changes outside the workspace still ask.                                                                                                  |
+| `read-only`    | `/plan` or `/mode plan`          | Circle can read and search, and write only its plan, a file of the conversation's own in the data folder, not in your project. It cannot run commands or change files. The model can turn it on itself. When the plan is ready it asks what next: implement it in `auto` mode or with manual approval, change it (say what), or save it and change nothing. |
+| `auto`         | `/yolo`, `/auto` or `/mode auto` | Circle stops asking. Every command and file change runs without a card. Use `/yolo off` to go back.                                                                                                                                                                                                                                                         |
 
 `shift+tab` moves to the next mode: manual, accept edits, read-only, auto, and back to manual. `/mode` with no argument does the same, and works while a turn runs; `/mode manual` goes back to asking. Leaving `read-only` returns to manual. Read [Security](security.md#auto-mode) before you use auto.
 
@@ -136,14 +136,14 @@ While `task` subagents run, a strip below the footer lists them. Press `↓` in 
 
 ## See more, or less
 
-| Key | Effect |
-|---|---|
-| `ctrl+o` | Expand or collapse tool output. Long output is folded by default: `… +15 lines · ctrl+o`. |
-| `ctrl+t` | Expand or collapse the model's thinking. |
-| `/thinking` | Hide or show thinking rows altogether. |
-| `alt+l` | Choose a model. `ctrl+l` redraws the screen. |
-| `pageup`, `pagedown`, `home`, `end` | Scroll the conversation when the prompt is empty. |
-| `ctrl+f` | Find text in the conversation; `enter` goes to the next match. |
+| Key                                 | Effect                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------- |
+| `ctrl+o`                            | Expand or collapse tool output. Long output is folded by default: `… +15 lines · ctrl+o`. |
+| `ctrl+t`                            | Expand or collapse the model's thinking.                                                  |
+| `/thinking`                         | Hide or show thinking rows altogether.                                                    |
+| `alt+l`                             | Choose a model. `ctrl+l` redraws the screen.                                              |
+| `pageup`, `pagedown`, `home`, `end` | Scroll the conversation when the prompt is empty.                                         |
+| `ctrl+f`                            | Find text in the conversation; `enter` goes to the next match.                            |
 
 ## Get text out
 
@@ -154,7 +154,7 @@ While `task` subagents run, a strip below the footer lists them. Press `↓` in 
 
 ## Search your history
 
-`↑` and `↓` walk through earlier messages. `ctrl+r` searches them: type to search, `ctrl+r` for the next match, `enter` to send the match, `esc` to put back what you were typing. History holds the last 1,000 messages and is kept between runs, in `history` in the data folder or where `CIRCLE_HISTORY_PATH` says.
+`↑` and `↓` walk through earlier messages. `ctrl+r` searches them: type to search, `ctrl+r` for the next match, `enter` to send the match, `esc` to put back what you were typing. History is kept between runs, in `history` in the data folder or where `CIRCLE_HISTORY_PATH` says.
 
 ## Secrets
 

@@ -47,7 +47,6 @@ export function isMessage(value: unknown): value is Message {
   return true;
 }
 export function parsePreviewBundle(text: string, base: Session): Session {
-  if (text.length > 4_000_000) throw Error('preview bundle exceeds 4 MB');
   const value: unknown = JSON.parse(text);
   if (
     !object(value) ||
@@ -60,7 +59,6 @@ export function parsePreviewBundle(text: string, base: Session): Session {
   const source = value.session;
   if (
     !Array.isArray(source.messages) ||
-    source.messages.length > 10000 ||
     !source.messages.every(isMessage) ||
     !Array.isArray(source.attachments) ||
     !source.attachments.every(isAttachment) ||

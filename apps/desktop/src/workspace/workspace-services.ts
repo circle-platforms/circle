@@ -226,9 +226,6 @@ export class WorkspaceServices {
       }
     return false;
   }
-  hasActiveSessionResources(sessionId: string) {
-    return this.hasActiveSession(sessionId);
-  }
   async releaseSession(sessionId: string): Promise<void> {
     if (this.releasing.has(sessionId))
       throw Error('session resources are already closing');
@@ -299,7 +296,7 @@ export class WorkspaceServices {
     const bytes = Buffer.byteLength(json);
     if (
       this.pendingEventBytes + bytes >
-      (this.options.maxPendingEventBytes ?? 8 * 1024 * 1024)
+      (this.options.maxPendingEventBytes ?? Infinity)
     ) {
       this.failPersistence(
         Error(
@@ -458,8 +455,8 @@ export class WorkspaceServices {
       if (method === 'create') {
         for (const name of ['cwd', 'shell', 'label'])
           optionalString(params, name);
-        for (const name of ['cols', 'rows'])
-          optionalInteger(params, name, 1, 1000);
+        optionalInteger(params, 'cols', 2, Number.MAX_SAFE_INTEGER);
+        optionalInteger(params, 'rows', 1, Number.MAX_SAFE_INTEGER);
         if (
           params.args !== undefined &&
           (!Array.isArray(params.args) ||
@@ -493,8 +490,8 @@ export class WorkspaceServices {
         return this.terminals.resize(
           sessionId,
           id,
-          requiredInteger(params, 'cols', 1, 1000),
-          requiredInteger(params, 'rows', 1, 1000),
+          requiredInteger(params, 'cols', 2, Number.MAX_SAFE_INTEGER),
+          requiredInteger(params, 'rows', 1, Number.MAX_SAFE_INTEGER),
         );
       if (method === 'signal') {
         if (
@@ -527,7 +524,12 @@ export class WorkspaceServices {
             0,
             Number.MAX_SAFE_INTEGER,
           ),
-          requiredInteger({ limit: params.limit ?? 256 }, 'limit', 1, 2000),
+          requiredInteger(
+            { limit: params.limit ?? 256 },
+            'limit',
+            1,
+            Number.MAX_SAFE_INTEGER,
+          ),
         );
       throw Error('unknown terminal method');
     }
@@ -586,8 +588,6 @@ export class WorkspaceServices {
           'changes',
           'diff',
           'branches',
-          'history',
-          'commitDiff',
           'checks',
           'logs',
         ].includes(method)
@@ -700,7 +700,8 @@ function validateServiceOptions(params: Record<string, unknown>) {
       throw Error('unknown readiness field');
     optionalString(record, 'pattern');
     optionalInteger(record, 'port', 1, 65535);
-    optionalInteger(record, 'timeoutMs', 1, 300000);
+    // Node.js timers cap a single delay at a signed 32-bit integer (2^31 - 1 ms).
+    optionalInteger(record, 'timeoutMs', 1, 2_147_483_647);
     if (record.pattern === undefined && record.port === undefined)
       throw Error('readiness requires a literal pattern or local port');
     readiness = {

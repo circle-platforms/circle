@@ -10,12 +10,6 @@ import { compareVersions, validVersion, VERSION } from './version.js';
 import { noticeFor, notesSince, type WhatsNewNotice } from './whats_new.js';
 
 const FILE = 'whats-new.json';
-/**
- * The last published release that shipped these notes and did not write
- * whats-new.json. A later version, with history and no older install still
- * on disk, has already lived through it.
- */
-export const NOTICE_WITHOUT_FILE = '1.7.4';
 
 function readSeen(home: string): string | undefined {
   try {
@@ -36,10 +30,8 @@ function writeSeen(home: string, version: string): void {
   );
 }
 
-/** A saved key, a secret, or any checkpoint. An empty session row is not history. */
+/** Any checkpoint in circle.sqlite. An empty session row or a saved key file is not history. */
 export function circleHasHistory(home: string): boolean {
-  if (existsSync(join(home, 'credentials.json'))) return true;
-  if (existsSync(join(home, 'secrets.json'))) return true;
   const path = join(home, 'circle.sqlite');
   if (!existsSync(path)) return false;
   let db: DatabaseSync | undefined;
@@ -74,8 +66,7 @@ export function installedBefore(
 /**
  * The version whose notes this home has already lived through.
  * A saved seen wins. Otherwise the newest installed release older than
- * `current`. Otherwise, past 1.7.4, that release: it shipped the notes and
- * wrote no file. Otherwise nothing, so the notes of this release are shown.
+ * `current`. Otherwise nothing, so the notes of this release are shown.
  */
 export function notesBaseline(
   current: string,
@@ -85,11 +76,6 @@ export function notesBaseline(
   if (seen && validVersion(seen)) return seen;
   const installed = installedBefore(current, prefix);
   if (installed) return installed;
-  if (
-    validVersion(current) &&
-    compareVersions(current, NOTICE_WITHOUT_FILE) > 0
-  )
-    return NOTICE_WITHOUT_FILE;
   return '0.0.0';
 }
 

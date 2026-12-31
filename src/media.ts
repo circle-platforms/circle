@@ -12,9 +12,6 @@ import type { MediaAttachment, Message } from './types.js';
 import { isRecord } from './settings.js';
 import { fitPng, MAX_EDGE, MAX_PIXELS } from './image_fit.js';
 
-export const MAX_MEDIA_BYTES = 20 * 1024 * 1024;
-/** Images and PDFs one message can carry. */
-export const MAX_ATTACHMENTS = 16;
 const MIME: Record<string, MediaAttachment['mime_type']> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -29,15 +26,13 @@ export function mediaType(
   return MIME[extname(path).toLowerCase()];
 }
 // Messages as a summary request carries them: attachments without their bytes, and without
-// the provider's own blocks or the record an imported message was read from, which can hold
-// the same images again.
+// the provider's own blocks.
 export function summaryMessages(messages: Message[]): unknown[] {
   return messages.map(
     ({
       attachments,
       provider_content: _provider,
       reasoning_items: _reasoning,
-      legacy_data: _legacy,
       ...message
     }) => ({
       ...message,
@@ -58,8 +53,7 @@ export function makeAttachment(
 ): MediaAttachment {
   if (!Object.values(MIME).includes(mime))
     throw new Error('unsupported attachment MIME type');
-  if (!bytes.length || bytes.length > MAX_MEDIA_BYTES)
-    throw new Error('attachment must contain 1 byte to 20 MiB');
+  if (!bytes.length) throw new Error('attachment must not be empty');
   return {
     kind: mime === 'application/pdf' ? 'document' : 'image',
     mime_type: mime,
@@ -71,8 +65,7 @@ export function makeAttachment(
 export function validateAttachments(
   value: unknown,
 ): asserts value is MediaAttachment[] {
-  if (!Array.isArray(value) || value.length > MAX_ATTACHMENTS)
-    throw new Error('invalid attachments');
+  if (!Array.isArray(value)) throw new Error('invalid attachments');
   for (const item of value) {
     if (
       !isRecord(item) ||
@@ -85,7 +78,6 @@ export function validateAttachments(
       !item.filename ||
       /[\x00-\x1f\x7f/\\]/.test(item.filename) ||
       typeof item.data !== 'string' ||
-      item.data.length > Math.ceil(MAX_MEDIA_BYTES / 3) * 4 ||
       item.data.length % 4 !== 0 ||
       /[^A-Za-z0-9+/=]/.test(item.data)
     )
@@ -94,7 +86,6 @@ export function validateAttachments(
     if (
       !bytes.length ||
       bytes.toString('base64') !== item.data ||
-      bytes.length > MAX_MEDIA_BYTES ||
       item.sha256 !== createHash('sha256').update(bytes).digest('hex')
     )
       throw new Error('attachment bytes do not match their receipt');
@@ -105,11 +96,7 @@ export function attachmentFromBase64(
   mime: MediaAttachment['mime_type'],
   filename: string,
 ): MediaAttachment {
-  if (
-    data.length > Math.ceil(MAX_MEDIA_BYTES / 3) * 4 ||
-    data.length % 4 !== 0 ||
-    /[^A-Za-z0-9+/=]/.test(data)
-  )
+  if (data.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(data))
     throw new Error('invalid attachment base64');
   const item = makeAttachment(Buffer.from(data, 'base64'), mime, filename);
   if (item.data !== data) throw new Error('invalid attachment base64');
@@ -170,14 +157,6 @@ export function saveMediaAttachment(
   }
   return target;
 }
-export async function readAttachment(
-  path: string,
-  signal: AbortSignal,
-): Promise<MediaAttachment> {
-  return (await readMedia(path, signal)).attachment;
-}
-// A PNG may be larger before it is scaled down: a 5K screenshot is
-const MAX_PNG_READ = 64 * 1024 * 1024;
 /**
  * An image or PDF file as an attachment. A large PNG (a screenshot) is scaled down to what
  * models read; `size` says how large the picture is (`2880×1800, sent as 1356×847`), or is
@@ -190,19 +169,10 @@ export async function readMedia(
   const mime = mediaType(path);
   if (!mime) throw new Error('unsupported attachment file type');
   signal.throwIfAborted();
-  const limit = mime === 'image/png' ? MAX_PNG_READ : MAX_MEDIA_BYTES;
   const input = createReadStream(path, { signal });
   const chunks: Buffer[] = [];
-  let length = 0;
   try {
-    for await (const chunk of input) {
-      length += chunk.length;
-      if (length > limit)
-        throw new Error(
-          `attachment exceeds ${limit >> 20} MiB; use a smaller file`,
-        );
-      chunks.push(chunk);
-    }
+    for await (const chunk of input) chunks.push(chunk);
   } finally {
     input.destroy();
   }
@@ -239,8 +209,6 @@ export function fitMedia(
         ? `${fitted.from.width}×${fitted.from.height}, sent as ${fitted.width}×${fitted.height}`
         : `${fitted.width}×${fitted.height}`;
   }
-  if (bytes.length > MAX_MEDIA_BYTES)
-    throw new Error('attachment exceeds 20 MiB; use a smaller file');
   return {
     attachment: makeAttachment(bytes, mime, basename(filename)),
     size,

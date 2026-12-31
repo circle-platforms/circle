@@ -84,7 +84,7 @@ try {
           .getByText(
             label(
               'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available',
-              '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到团队，也不读取团队记忆',
+              '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到公共空间，也不读取公共空间记忆',
             ),
             { exact: true },
           )
@@ -121,8 +121,8 @@ try {
         await dialog
           .getByText(
             label(
-              'personal content will sync to this server; you can switch to only on this device at any time',
-              '本人空间的内容会同步到这台服务器，随时可以改成“仅保存在本机”',
+              'only content types accepted by this server will sync to this server; everything else stays on this device. You can switch to only on this device at any time',
+              '只同步这台服务器声明接收的类型，其余留在本机；随时可以改成“仅保存在本机”',
             ),
             { exact: true },
           )

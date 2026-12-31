@@ -9,9 +9,11 @@ export interface ModelErrorDiagnosis {
 }
 
 interface ParsedErrorPayload {
+  raw: string;
   text: string;
   detail: string;
   codes: string[];
+  param?: string;
 }
 
 const QUOTA_CODE_TERMS = [
@@ -51,18 +53,28 @@ const AUTH_TEXT_PATTERN =
   /\bhttp 40[13]\b|invalid[_\s-]?api[_\s-]?key|incorrect[_\s-]?api[_\s-]?key|api[_\s-]?key[_\s-]?(?:not[_\s-]?valid|invalid|expired|revoked|missing|rejected)|invalid[_\s-]?x-api-key|authentication[_\s-]?(?:failed|error)|unauthorized/i;
 
 function parseErrorPayload(message: string): ParsedErrorPayload {
-  const text = message.replace(/\s+/g, ' ').trim();
+  const raw = message.trim();
+  const text = raw.replace(/\s+/g, ' ');
   let detail = text;
   const codes: string[] = [];
-  const jsonAt = text.indexOf('{');
+  let param: string | undefined;
+  const jsonAt = message.indexOf('{');
   if (jsonAt >= 0) {
     try {
-      const body = JSON.parse(text.slice(jsonAt)) as {
-        error?: { message?: unknown; type?: unknown; code?: unknown } | string;
+      const body = JSON.parse(message.slice(jsonAt)) as {
+        error?:
+          | {
+              message?: unknown;
+              type?: unknown;
+              code?: unknown;
+              param?: unknown;
+            }
+          | string;
         message?: unknown;
         detail?: unknown;
         code?: unknown;
         type?: unknown;
+        param?: unknown;
       };
       const error = body.error;
       const inner =
@@ -85,11 +97,18 @@ function parseErrorPayload(message: string): ParsedErrorPayload {
         if (typeof candidate === 'string' && candidate.trim())
           codes.push(candidate.trim().toLowerCase());
       }
+      const rawParam =
+        typeof error === 'object' && error && typeof error.param === 'string'
+          ? error.param
+          : typeof body.param === 'string'
+            ? body.param
+            : undefined;
+      if (rawParam?.trim()) param = rawParam.trim().toLowerCase();
     } catch {
-      /* Not JSON; the status line below still shortens a raw body. */
+      /* Not JSON; keep raw message intact. */
     }
   }
-  return { text, detail, codes };
+  return { raw, text, detail, codes, ...(param ? { param } : {}) };
 }
 
 /** Whether an endpoint failure reports quota or balance exhaustion rather than transient rate limits. */
@@ -139,9 +158,7 @@ export function endpointWords(message: string): string {
 }
 
 function conciseDetail(detail: string, text: string): string {
-  const picked = detail && !detail.startsWith('{') ? detail : text;
-  if (!picked || picked.startsWith('{')) return '';
-  return picked.length > 160 ? `${picked.slice(0, 157)}...` : picked;
+  return detail || text;
 }
 
 /**
@@ -210,44 +227,139 @@ export function classifyModelConnectionFailure(
 const OWN_WORDS =
   /^(?:OpenCode did not accept this key|OpenCode refused this|OpenCode wants a balance|OpenCode does not let this key use|OpenCode Go does not take this key|This key has no OpenCode Go plan)\b/;
 
+const MODEL_NOT_FOUND_CODES = new Set([
+  'model_not_found',
+  'unknown_model',
+  'invalid_model',
+  'modelnotfound',
+  'deploymentnotfound',
+]);
+
+interface ModelErrorParts {
+  full: string;
+  folded?: string;
+}
+
+function formatModelErrorParts(
+  message: string,
+  status?: number,
+  extraCodes: readonly string[] = [],
+): ModelErrorParts {
+  const code =
+    typeof status === 'number' && Number.isFinite(status) ? status : undefined;
+  const parsed = parseErrorPayload(message);
+  const { raw, text, codes } = parsed;
+  const allCodes = [
+    ...codes,
+    ...extraCodes.map((entry) => entry.trim().toLowerCase()),
+  ];
+  // These say themselves what is wrong and what to do (opencode.ts)
+  if (OWN_WORDS.test(text)) return { full: raw };
+  const diagnosis = classifyModelConnectionFailure(message, code, extraCodes);
+  const suffix = raw ? ` · ${raw}` : '';
+  const withFolded = (
+    shortReason: string,
+    tail: string,
+    extraDetail: string,
+  ): ModelErrorParts => ({
+    full: `${shortReason}${extraDetail ? ` · ${extraDetail}` : ''}${tail}`,
+    folded: extraDetail ? `${shortReason}${tail} · ctrl+o` : undefined,
+  });
+  if (diagnosis?.kind === 'quota')
+    return withFolded(
+      'Quota or credit balance exhausted',
+      '. Top up your account or switch key/model via /login or /models.',
+      raw,
+    );
+  if (diagnosis?.kind === 'dns')
+    return withFolded(
+      'Could not resolve endpoint address (DNS)',
+      '. Check network, VPN/HTTPS_PROXY, or endpoint URL via /login.',
+      raw,
+    );
+  if (diagnosis?.kind === 'proxy')
+    return withFolded(
+      'Proxy failed to reach model endpoint',
+      '. Check HTTPS_PROXY / HTTP_PROXY, proxy credentials, or VPN, then /login if URL changed.',
+      raw,
+    );
+  if (diagnosis?.kind === 'timeout')
+    return withFolded(
+      'Model endpoint timed out',
+      '. Check network stability, VPN/HTTPS_PROXY, or switch endpoint via /login.',
+      raw,
+    );
+  if (diagnosis?.kind === 'tls')
+    return withFolded(
+      'TLS connection to endpoint failed',
+      '. Check certificates, proxy/MITM, or endpoint URL via /login.',
+      raw,
+    );
+  if (diagnosis?.kind === 'network')
+    return withFolded(
+      'Could not connect to model endpoint',
+      '. Check network, VPN/HTTPS_PROXY, and endpoint base URL via /login.',
+      raw,
+    );
+  if (diagnosis?.kind === 'auth')
+    return {
+      full: `API key or authentication rejected${suffix} · /login to change the key`,
+      folded: raw
+        ? 'API key or authentication rejected · /login to change the key · ctrl+o'
+        : undefined,
+    };
+  const notFound = code === 404 || allCodes.includes('not_found_error');
+  const modelProblem =
+    allCodes.some((entry) => MODEL_NOT_FOUND_CODES.has(entry)) ||
+    (notFound && parsed.param === 'model');
+  if (modelProblem)
+    return withFolded(
+      'Unknown model',
+      '. /models lists what this endpoint offers.',
+      raw,
+    );
+  if (notFound)
+    return withFolded(
+      `Endpoint or resource not found${code ? ` (HTTP ${code})` : ''}`,
+      '. Check the endpoint URL or model name via /login or /models.',
+      raw,
+    );
+  if (text.includes('{'))
+    return withFolded(
+      `The endpoint rejected the request${code ? ` (${code})` : ''}`,
+      '.',
+      raw,
+    );
+  const firstLine = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean);
+  if (firstLine && raw.includes('\n'))
+    return { full: raw, folded: `${firstLine} · ctrl+o` };
+  return { full: raw };
+}
+
+/**
+ * A short one-line reason with `ctrl+o` when the full endpoint or runtime error
+ * carries extra detail. Returns undefined when there is nothing folded away.
+ */
+export function modelErrorFolded(
+  message: string,
+  status?: number,
+  extraCodes: readonly string[] = [],
+): string | undefined {
+  return formatModelErrorParts(message, status, extraCodes).folded;
+}
+
 /**
  * A model failure as the terminal should say it. Endpoints often answer with a JSON body;
  * quota, network, auth and bad model names explain both the cause and how to recover.
+ * Endpoint and runtime words are kept whole without truncating.
  */
 export function friendlyModelError(
   message: string,
   status?: number,
   extraCodes: readonly string[] = [],
 ): string {
-  const code =
-    typeof status === 'number' && Number.isFinite(status) ? status : undefined;
-  const { text, detail } = parseErrorPayload(message);
-  // These say themselves what is wrong and what to do (opencode.ts)
-  if (OWN_WORDS.test(text)) return text;
-  const diagnosis = classifyModelConnectionFailure(message, code, extraCodes);
-  const suffix = diagnosis?.detail ? ` · ${diagnosis.detail}` : '';
-  if (diagnosis?.kind === 'quota')
-    return `Quota or credit balance exhausted${suffix}. Top up your account or switch key/model via /login or /models.`;
-  if (diagnosis?.kind === 'dns')
-    return `Could not resolve endpoint address (DNS)${suffix}. Check network, VPN/HTTPS_PROXY, or endpoint URL via /login.`;
-  if (diagnosis?.kind === 'proxy')
-    return `Proxy failed to reach model endpoint${suffix}. Check HTTPS_PROXY / HTTP_PROXY, proxy credentials, or VPN, then /login if URL changed.`;
-  if (diagnosis?.kind === 'timeout')
-    return `Model endpoint timed out${suffix}. Check network stability, VPN/HTTPS_PROXY, or switch endpoint via /login.`;
-  if (diagnosis?.kind === 'tls')
-    return `TLS connection to endpoint failed${suffix}. Check certificates, proxy/MITM, or endpoint URL via /login.`;
-  if (diagnosis?.kind === 'network')
-    return `Could not connect to model endpoint${suffix}. Check network, VPN/HTTPS_PROXY, and endpoint base URL via /login.`;
-  if (diagnosis?.kind === 'auth')
-    return `API key or authentication rejected${suffix} · /login to change the key`;
-  const modelProblem =
-    code === 404 ||
-    /not[_\s-]?found|does not exist|unknown model|invalid model|model:/i.test(
-      detail,
-    );
-  if (modelProblem)
-    return `Unknown model${detail && detail.length < 160 && !detail.startsWith('{') ? ` · ${detail}` : ''}. /models lists what this endpoint offers.`;
-  if (text.includes('{') || text.length > 240)
-    return `The endpoint rejected the request${code ? ` (${code})` : ''}${detail && detail !== text ? ` · ${detail.slice(0, 160)}` : ''}. /models lists the models it offers.`;
-  return text;
+  return formatModelErrorParts(message, status, extraCodes).full;
 }

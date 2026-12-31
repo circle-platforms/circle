@@ -105,12 +105,15 @@ export function knowledgeChangePreview(
   );
   const main = items[0] ?? objects[0];
   const path: string[] = [];
+  const seenFolders = new Set<string>();
   for (
-    let folder = folders.get(String(main?.body.directory_id));
-    folder && path.length < 16;
-    folder = folders.get(String(folder.parent_directory))
-  )
+    let id = String(main?.body.directory_id), folder = folders.get(id);
+    folder && !seenFolders.has(id);
+    id = String(folder.parent_directory), folder = folders.get(id)
+  ) {
+    seenFolders.add(id);
     if (words(folder.name)) path.unshift(words(folder.name));
+  }
   const title =
     (main && objectLabel(main)) ||
     (name === 'memory_write' ? words(input?.title) : '');

@@ -17,7 +17,6 @@ import {
 import { fileURLToPath } from 'node:url';
 import type { MediaAttachment, Message } from './types.js';
 import {
-  MAX_ATTACHMENTS,
   fitMedia,
   mediaType,
   readMedia,
@@ -75,6 +74,7 @@ function mentionedFiles(
     try {
       const full = realpathSync(path);
       const rel = relative(root, full);
+      const info = statSync(full);
       if (
         rel === '..' ||
         rel.startsWith('..' + sep) ||
@@ -82,14 +82,13 @@ function mentionedFiles(
         isAbsolute(rel) ||
         seen.has(full) ||
         !allowed(full) ||
-        !statSync(full).isFile() ||
-        statSync(full).size > 65536
+        !info.isFile()
       )
         continue;
+      const name = rel.split(sep).join('/');
       const data = readFileSync(full);
       const body = new TextDecoder('utf-8', { fatal: true }).decode(data);
       seen.add(full);
-      const name = rel.split(sep).join('/');
       files.push({
         path: name,
         block: `<file path="${name}">\n${shown(body).trimEnd()}\n</file>`,
@@ -160,10 +159,6 @@ export async function attachPrompt(
     }
     seen.add(full);
     if (!images && mediaType(full) !== 'application/pdf') leftOut++;
-    else if (attachments.length >= MAX_ATTACHMENTS)
-      problems.push(
-        `${basename(full)} (only ${MAX_ATTACHMENTS} images or PDFs go with one message)`,
-      );
     else
       try {
         const media = await readMedia(full, signal);
@@ -187,11 +182,7 @@ export async function attachPrompt(
         } catch {
           /* The notice below still says the picture was left out. */
         }
-    } else if (attachments.length >= MAX_ATTACHMENTS)
-      problems.push(
-        `${item.filename} (only ${MAX_ATTACHMENTS} images or PDFs go with one message)`,
-      );
-    else
+    } else
       try {
         const media = fitMedia(
           Buffer.from(item.data, 'base64'),
@@ -355,7 +346,6 @@ export class FileWalk {
 function walkFiles(root: string): [string, string][] {
   const files: [string, string][] = [];
   const walk = (directory: string, path: string): void => {
-    if (files.length >= 5000) return;
     let entries: Dirent[];
     try {
       entries = readdirSync(directory, { withFileTypes: true });
@@ -370,7 +360,7 @@ function walkFiles(root: string): [string, string][] {
         !SKIP.has(entry.name)
       )
         walk(join(directory, entry.name), path + entry.name + sep);
-      else if (entry.isFile() && files.length < 5000)
+      else if (entry.isFile())
         files.push([entry.name.toLowerCase(), path + entry.name]);
     }
   };

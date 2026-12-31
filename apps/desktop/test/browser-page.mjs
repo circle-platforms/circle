@@ -765,9 +765,9 @@ try {
       document.body.append(long);
     }
   });
-  const bounded = await run('snapshot');
-  assert(bounded.length < 30100);
-  assert(bounded.endsWith('… snapshot truncated'));
+  const uncapped = await run('snapshot');
+  assert(uncapped.length > 30100);
+  assert(!uncapped.includes('… snapshot truncated'));
   // Which elements get refs, and refs that stay with their elements
   await page.goto(url + 'refs');
   const refs = await run('snapshot');
@@ -799,7 +799,7 @@ try {
   assert.match(again, /password "secret" filled/);
   assert(!again.includes('typed-by-the-person'));
   console.log(
-    'PASS browser page: visible DOM, isolated refs, frames and shadow roots, password guards, obstruction, real input, closed overlay and bounded snapshots; refs only for own actions and stable across snapshots',
+    'PASS browser page: visible DOM, isolated refs, frames and shadow roots, password guards, obstruction, real input, closed overlay and uncapped snapshots; refs only for own actions and stable across snapshots',
   );
   await writeFile(
     join(evidence, 'browser-page-metadata.json'),

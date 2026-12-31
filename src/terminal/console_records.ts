@@ -11,10 +11,7 @@ import { join } from 'node:path';
 import { isRecord, readJson, writePrivateJson } from '../settings.js';
 
 export const CONSOLE_RECORDS_FOLDER = 'terminal-consoles';
-/** The ended consoles one conversation keeps on record: past it the oldest go. */
-const MAX_ENDED = 24;
-const CONSOLE_ID = /^t[1-9][0-9]{0,8}$/;
-const MAX_TEXT = 300;
+const CONSOLE_ID = /^t[1-9][0-9]*$/;
 
 export interface ConsoleRecord {
   /** The console's id in its conversation, such as `t1`. */
@@ -40,7 +37,7 @@ export interface ConversationConsoles {
 }
 
 const text = (value: unknown): value is string =>
-  typeof value === 'string' && value.length > 0 && value.length <= MAX_TEXT;
+  typeof value === 'string' && value.length > 0;
 
 function consoleRecord(value: unknown): ConsoleRecord[] {
   if (
@@ -66,6 +63,19 @@ function consoleRecord(value: unknown): ConsoleRecord[] {
   ];
 }
 
+/** Advances a conversation's console id counter within the safe integer range. */
+export function nextConsoleCount(count: number): number {
+  if (
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    count >= Number.MAX_SAFE_INTEGER
+  )
+    throw new RangeError(
+      `console id counter ${count} cannot advance within safe integer range`,
+    );
+  return count + 1;
+}
+
 export class ConsoleRecords {
   constructor(private readonly folder: string) {}
   /**
@@ -78,43 +88,63 @@ export class ConsoleRecords {
       `${createHash('sha256').update(conversation).digest('hex').slice(0, 32)}.json`,
     );
   }
-  /** What is on record for the conversation. A file that cannot be read records nothing. */
+  /** What is on record for the conversation. A file that cannot be read records nothing; unsafe console ids throw. */
   read(conversation: string): ConversationConsoles | undefined {
     const file = this.file(conversation);
+    let saved: unknown;
     try {
       if (!existsSync(file)) return undefined;
-      const saved = readJson(file);
-      if (!isRecord(saved)) return undefined;
-      const list = (value: unknown): ConsoleRecord[] =>
-        Array.isArray(value) ? value.flatMap(consoleRecord) : [];
-      const open = list(saved.open);
-      const ended = list(saved.ended);
-      const numbers = [...open, ...ended].map((one) => Number(one.id.slice(1)));
-      return {
-        // Never below a number already given, whatever the file says
-        count: Math.max(
-          0,
-          ...numbers,
-          typeof saved.count === 'number' && Number.isSafeInteger(saved.count)
-            ? saved.count
-            : 0,
-        ),
-        open,
-        ended,
-        ...(saved.person === true ? { person: true } : {}),
-      };
+      saved = readJson(file);
     } catch {
       return undefined;
     }
+    if (!isRecord(saved)) return undefined;
+    const list = (value: unknown): ConsoleRecord[] =>
+      Array.isArray(value) ? value.flatMap(consoleRecord) : [];
+    const open = list(saved.open);
+    const ended = list(saved.ended);
+    const numbers = [...open, ...ended].map((one) => {
+      const value = Number(one.id.slice(1));
+      if (!Number.isSafeInteger(value))
+        throw new RangeError(
+          `console id ${one.id} exceeds Number.MAX_SAFE_INTEGER`,
+        );
+      return value;
+    });
+    if (
+      typeof saved.count === 'number' &&
+      !Number.isSafeInteger(saved.count) &&
+      (!Number.isFinite(saved.count) || saved.count > Number.MAX_SAFE_INTEGER)
+    )
+      throw new RangeError(
+        `console count ${saved.count} exceeds Number.MAX_SAFE_INTEGER`,
+      );
+    return {
+      // Never below a number already given, whatever the file says
+      count: Math.max(
+        0,
+        ...numbers,
+        typeof saved.count === 'number' && Number.isSafeInteger(saved.count)
+          ? saved.count
+          : 0,
+      ),
+      open,
+      ended,
+      ...(saved.person === true ? { person: true } : {}),
+    };
   }
   write(conversation: string, consoles: ConversationConsoles): void {
+    if (!Number.isSafeInteger(consoles.count) || consoles.count < 0)
+      throw new RangeError(
+        `console count ${consoles.count} is not a safe integer`,
+      );
     const file = this.file(conversation);
     mkdirSync(this.folder, { recursive: true, mode: 0o700 });
     writePrivateJson(file, {
       version: 1,
       count: consoles.count,
       open: consoles.open,
-      ended: consoles.ended.slice(-MAX_ENDED),
+      ended: consoles.ended,
       ...(consoles.person ? { person: true } : {}),
     });
   }

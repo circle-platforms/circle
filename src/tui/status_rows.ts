@@ -6,7 +6,7 @@ import { basename, sep } from 'node:path';
 import { palette, statusLight, type LampState } from '../ink/theme.js';
 import { stringWidth, truncate } from '../ink/string_width.js';
 import { EFFORT_LEVELS } from '../model.js';
-import { cacheRateLabel } from '../pricing.js';
+import { cacheRateLabel, formatUsdAmount } from '../pricing.js';
 import type { Usage } from '../types.js';
 import type { CompactionProgress } from '../compaction.js';
 
@@ -43,17 +43,6 @@ export function formatElapsed(seconds: number): string {
   const minutes = Math.floor(value / 60);
   if (minutes < 60) return `${minutes}m ${Math.floor(value) % 60}s`;
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-/** How long passed between two messages, or blank when that would read as `0s`. */
-export function gapElapsed(
-  previousMs: number | undefined,
-  created: number | string,
-): string {
-  if (previousMs === undefined) return '';
-  const at = new Date(created).getTime();
-  if (!Number.isFinite(at)) return '';
-  const text = formatElapsed((at - previousMs) / 1000);
-  return text === '0s' ? '' : text;
 }
 // `840`, `12.3k`, `7.8M`: past a million the k would grow to `7824.0k`.
 export function formatTokens(value: number): string {
@@ -126,19 +115,6 @@ export function headerRows(info: HeaderInfo, width: number): string[] {
   return [p.dim + text + p.reset, ''];
 }
 
-/** Input tokens for the context meter. A partial saved on interrupt has neither a
- * request model nor a measured input; `0/N/A` would disagree with the turn line. */
-export function contextInputOf(
-  message: { request_model?: string; usage?: Usage } | undefined,
-  model: string,
-): number | undefined {
-  const usage = message?.usage;
-  if (!usage) return undefined;
-  if (message?.request_model && message.request_model !== model)
-    return undefined;
-  if (!message?.request_model && !usage.input_tokens) return undefined;
-  return usage.input_tokens;
-}
 export interface Meters {
   usage: Usage;
   costText?: string;
@@ -311,7 +287,13 @@ export function turnUsageRow(usage: TurnUsage): string {
   const p = palette();
   const show = (n: number) =>
     usage.unreported ? (n ? formatTokens(n) + '+' : 'N/A') : formatTokens(n);
-  return `   ${p.dim}${formatElapsed(usage.seconds)} · ↑ ${show(usage.input)} · ↓ ${show(usage.output)}${p.reset}`;
+  const cost =
+    usage.cost === undefined
+      ? ''
+      : usage.cost === null || !Number.isFinite(usage.cost)
+        ? ' · N/A'
+        : ` · ${formatUsdAmount(usage.cost)}`;
+  return `   ${p.dim}${formatElapsed(usage.seconds)} · ↑ ${show(usage.input)} · ↓ ${show(usage.output)}${cost}${p.reset}`;
 }
 
 // Above the input box while a compaction runs: `auto-compacting · ████░░░░ summarizing · 12s`

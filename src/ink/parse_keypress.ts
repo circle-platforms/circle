@@ -222,22 +222,74 @@ export class InputParser {
           });
           continue;
         }
-        if (body === '13;5u' || body === '27;5;13~') {
+        if (body === '27;5;13~') {
           events.push(key('ctrl+enter'));
           continue;
         }
-        if (/^13;(?:2|3|4)u$/.test(body)) {
-          events.push(key('shift+enter'));
-          continue;
-        }
-        // Kitty keyboard protocol: Enter and Esc with no modifier. Anything else
-        // in this form used to be dropped, so the reason row never saw them.
-        if (/^13(?:;1)?u$/.test(body)) {
-          events.push(key('enter'));
-          continue;
-        }
-        if (/^27(?:;1)?u$/.test(body)) {
-          events.push(key('escape'));
+        // Kitty keyboard protocol:
+        // CSI codepoint[:shifted[:base]] ; [modifiers[:eventType]] [; text] u
+        // Release events (:3) are ignored; press (:1 / omitted) and repeat (:2) are dispatched.
+        const kitty = body.match(
+          /^(\d+)(?::(\d*))?(?::(\d*))?(?:;(\d*)(?::(\d+))?)?(?:;[\d:]*)?u$/,
+        );
+        if (kitty) {
+          const eventType = kitty[5];
+          if (eventType === '3') continue;
+          const cp = Number(kitty[1]);
+          const shiftedCp = kitty[2] ? Number(kitty[2]) : undefined;
+          const baseCp = kitty[3] ? Number(kitty[3]) : undefined;
+          const rawMod = kitty[4] ? Math.max(0, Number(kitty[4]) - 1) : 0;
+          if (rawMod > 255) continue;
+          // Ignore CapsLock (64) and NumLock (128), but never strip Super (8)/Hyper (16)/Meta (32).
+          const mod = rawMod & ~(64 | 128);
+          if (mod & ~(1 | 2 | 4)) continue;
+          const shift = Boolean(mod & 1);
+          const alt = Boolean(mod & 2);
+          const ctrl = Boolean(mod & 4);
+          const isPrintable = (n: number): boolean =>
+            n >= 32 &&
+            n <= 0x10ffff &&
+            n !== 127 &&
+            !(n >= 0x80 && n <= 0x9f) &&
+            !(n >= 0xd800 && n <= 0xdfff) &&
+            !(n >= 0xe000 && n <= 0xf8ff) &&
+            n < 0xf0000;
+          const isAsciiLetter = (n: number): boolean =>
+            (n >= 97 && n <= 122) || (n >= 65 && n <= 90);
+          if (cp === 13) {
+            events.push(
+              key(ctrl ? 'ctrl+enter' : shift || alt ? 'shift+enter' : 'enter'),
+            );
+          } else if (cp === 27) {
+            events.push(key('escape'));
+          } else if (cp === 9) {
+            events.push(key(shift ? 'shift+tab' : 'tab'));
+          } else if (cp === 127 || cp === 8) {
+            events.push(key(alt ? 'alt+backspace' : 'backspace'));
+          } else if (ctrl) {
+            const chordCp = isAsciiLetter(cp)
+              ? cp
+              : baseCp !== undefined && isAsciiLetter(baseCp)
+                ? baseCp
+                : undefined;
+            if (chordCp !== undefined) {
+              const lower = String.fromCharCode(
+                chordCp >= 65 && chordCp <= 90 ? chordCp + 32 : chordCp,
+              );
+              events.push(key((alt ? 'alt+' : '') + 'ctrl+' + lower));
+            }
+          } else {
+            const outCp =
+              shift && shiftedCp !== undefined
+                ? shiftedCp
+                : shift && cp >= 97 && cp <= 122
+                  ? cp - 32
+                  : cp;
+            if (isPrintable(outCp)) {
+              const ch = String.fromCodePoint(outCp);
+              events.push(alt ? key('alt+' + ch, ch) : key(ch, ch));
+            }
+          }
           continue;
         }
         const modified = body.match(/^(\d+);(\d+)([A-Za-z~])$/);

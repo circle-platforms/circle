@@ -265,8 +265,7 @@ export class ExtensionAPI {
       .text(String(text ?? ''))
       .replace(/[\x00-\x1f\x7f]+/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 60);
+      .trim();
     const next = line ? { text: line, lamp } : undefined;
     if (
       next?.text === this.ext.status?.text &&
@@ -278,7 +277,7 @@ export class ExtensionAPI {
   }
   /**
    * Publish data for the extension's own part of an interface, such as a page of the desktop
-   * application paired with it. JSON only, at most 64 KB, with secrets masked; null removes it.
+   * application paired with it. JSON only, with secrets masked; null removes it.
    */
   setView(data: unknown): void {
     if (data === null || data === undefined) {
@@ -295,8 +294,6 @@ export class ExtensionAPI {
     }
     if (json === undefined)
       throw new ExtensionError('a view must be data that JSON can hold');
-    if (Buffer.byteLength(json) > 65536)
-      throw new ExtensionError('a view may be at most 64 KB');
     const masked = this.ext.mask.value(JSON.parse(json));
     if (JSON.stringify(masked) === JSON.stringify(this.ext.view)) return;
     this.ext.view = masked;
@@ -492,7 +489,7 @@ export class ExtensionAPI {
     ) => unknown | Promise<unknown>,
     options: { readOnly?: boolean; approval?: boolean } = {},
   ): void {
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(name))
+    if (!/^[A-Za-z0-9_-]+$/.test(name))
       throw new ExtensionError(`invalid tool name '${name}'`);
     if (
       this.reservedTools.has(name) ||
@@ -575,7 +572,7 @@ export class ExtensionAPI {
     description: string,
     handler: ExtensionCommand['handler'],
   ): void {
-    if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(name))
+    if (!/^[a-z0-9][a-z0-9_-]*$/.test(name))
       throw new ExtensionError(`invalid command name '${name}'`);
     if (
       this.reservedCommands.has(name) ||
@@ -640,7 +637,7 @@ export class ExtensionAPI {
       throw new ExtensionError(
         'subagent spec needs name, description and system_prompt',
       );
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(spec.name))
+    if (!/^[A-Za-z0-9_-]+$/.test(spec.name))
       throw new ExtensionError('invalid subagent name');
     if (
       spec.effort !== undefined &&
@@ -827,7 +824,7 @@ export class ExtensionHost {
       )) {
         if (
           !directory.isDirectory() ||
-          !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(directory.name)
+          !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(directory.name)
         )
           continue;
         // 1.9.1 removed the bundled developer extension. A leftover folder of it
@@ -1045,10 +1042,6 @@ export class ExtensionHost {
   }
   tools(): Tool[] {
     return this.loaded().flatMap((ext) => ext.tools);
-  }
-  /** What a loaded extension last published with api.setView. */
-  view(name: string): unknown {
-    return this.loaded().find((ext) => ext.name === name)?.view;
   }
   /** The status lines set by loaded extensions, in load order. */
   statuses(): ExtensionStatus[] {
@@ -1363,20 +1356,14 @@ function manifest(path: string): {
     const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
     if (isRecord(value))
       return {
-        version:
-          typeof value.version === 'string' ? value.version.slice(0, 40) : '',
+        version: typeof value.version === 'string' ? value.version : '',
         description:
-          typeof value.description === 'string'
-            ? value.description.slice(0, 200)
-            : '',
+          typeof value.description === 'string' ? value.description : '',
         declaredCommands: Array.isArray(value.commands)
-          ? value.commands
-              .filter(
-                (name): name is string =>
-                  typeof name === 'string' &&
-                  /^[a-z][a-z0-9_-]{0,63}$/.test(name),
-              )
-              .slice(0, 32)
+          ? value.commands.filter(
+              (name): name is string =>
+                typeof name === 'string' && /^[a-z][a-z0-9_-]*$/.test(name),
+            )
           : [],
       };
   } catch {

@@ -56,7 +56,7 @@ export const common: Record<string, string> = {
   'operation failed; inspect effects before retrying':
     '操作失败，请先查看影响再重试',
   'operation outcome needs review; inspect effects before retrying':
-    '操作结果需要核对，请先查看影响再重试',
+    '操作结果需要检查，请先查看影响再重试',
   'stored operation result is unavailable; inspect effects before retrying':
     '已保存的操作结果不可用，请先查看影响再重试',
   // approval modes
@@ -350,10 +350,14 @@ export const common: Record<string, string> = {
   'asked a question': '提了一个问题',
   'changed plan mode': '切换了计划模式',
   'changed the goal': '更改了目标',
-  'loaded a skill': '加载了技能',
+  'loaded a skill': '加载了 skill',
   'ask a question': '提问',
   'plan mode': '计划模式',
   'change the goal': '更改目标',
-  'load a skill': '加载技能',
+  'load a skill': '加载 skill',
   'copy command': '复制命令',
+  'reading local tools from {servers}': '正在读取本地工具清单：{servers}',
+  'file exceeds the 4 MB preview limit': '文件超过 4 MB 预览上限',
+  'file imported into local preview; no runtime was started':
+    '文件已导入本地预览，未启动运行时',
 };

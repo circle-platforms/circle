@@ -22,9 +22,6 @@ export interface PreparedScript {
   code: string;
 }
 export const WORKFLOW_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-export const MAX_FAN_OUT = 4096;
-/** How much of a description is shown. What shows it cuts it: a saved secret is looked for in the whole. */
-export const MAX_DESCRIPTION = 1024;
 
 const lineOf = (text: string, at: number): number =>
   text.slice(0, at).split('\n').length;
@@ -447,14 +444,14 @@ export interface ScriptHost {
   call(id: number, spec: string): void;
   /** `total`: how many agents the script says the phase will run, when it said so. */
   phase(title: string, total?: number): void;
-  log(message: string): void;
+  log(message: string, code?: unknown, scenario?: unknown): void;
   done(json: string | undefined): void;
   failed(message: string): void;
   idle(): void;
 }
 export const SCRIPT_MEMORY_MB = 256;
 
-const BOOTSTRAP = String.raw`(function (host, argsJson, fanOut, fileName) {
+const BOOTSTRAP = String.raw`(function (host, argsJson, fileName) {
   'use strict';
   const G = globalThis;
   const call = host;
@@ -532,8 +529,6 @@ const BOOTSTRAP = String.raw`(function (host, argsJson, fanOut, fileName) {
   function parallel(tasks) {
     if (!Array.isArray(tasks))
       return Promise.reject(new TypeError('parallel() takes a list of functions, each starting one task'));
-    if (tasks.length > fanOut)
-      return Promise.reject(new RangeError('parallel() takes at most ' + fanOut + ' tasks; this call has ' + tasks.length));
     return Promise.all(tasks.map((task) => {
       try {
         return Promise.resolve(typeof task === 'function' ? task() : task).then((value) => value, () => null);
@@ -545,8 +540,6 @@ const BOOTSTRAP = String.raw`(function (host, argsJson, fanOut, fileName) {
   function pipeline(items, ...stages) {
     if (!Array.isArray(items))
       return Promise.reject(new TypeError('pipeline() takes a list of items, then one function per stage'));
-    if (items.length > fanOut)
-      return Promise.reject(new RangeError('pipeline() takes at most ' + fanOut + ' items; this call has ' + items.length));
     if (!stages.length || stages.some((stage) => typeof stage !== 'function'))
       return Promise.reject(new TypeError('pipeline() takes a list of items, then one function per stage'));
     return Promise.all(items.map(async (item, index) => {
@@ -567,8 +560,29 @@ const BOOTSTRAP = String.raw`(function (host, argsJson, fanOut, fileName) {
       throw new TypeError('phase(): total is a whole number, 0 or more; it was ' + String(total));
     call('phase', String(title), total);
   }
-  function log(message) {
-    call('log', text(message));
+  function log(...values) {
+    let code, scenario;
+    if (
+      values.length === 2 &&
+      values[1] &&
+      typeof values[1] === 'object' &&
+      !Array.isArray(values[1])
+    ) {
+      try {
+        const keys = Object.keys(values[1]);
+        if (
+          typeof values[1].code === 'string' &&
+          keys.every((key) => key === 'code' || key === 'scenario') &&
+          (values[1].scenario === undefined ||
+            typeof values[1].scenario === 'string')
+        ) {
+          code = values[1].code;
+          if (typeof values[1].scenario === 'string') scenario = values[1].scenario;
+          values = [values[0]];
+        }
+      } catch {}
+    }
+    call('log', values.map(text).join(' '), code, scenario);
   }
   function workflow() {
     return Promise.reject(new Error('workflow() is not available in Circle yet: run the other workflow as a step of its own'));
@@ -623,7 +637,7 @@ const bridge = (kind, first, second, third) => {
       waiting.set(id, { resolve: second, reject: third });
       post({ type: 'call', id, spec: first });
     } else if (kind === 'phase') post({ type: 'phase', title: String(first), ...(typeof second === 'number' ? { total: second } : {}) });
-    else if (kind === 'log') post({ type: 'log', message: String(first) });
+    else if (kind === 'log') post({ type: 'log', message: String(first), code: second, scenario: third });
     else if (kind === 'spent') return spent;
     else if (kind === 'done') {
       post({ type: 'done', json: typeof first === 'string' ? first : undefined });
@@ -644,7 +658,7 @@ parentPort.on('message', (message) => {
         codeGeneration: { strings: false, wasm: false },
       });
       const install = vm.runInContext(BOOTSTRAP, context);
-      const watch = install(bridge, message.args, message.fanOut, message.filename);
+      const watch = install(bridge, message.args, message.filename);
       watch(new vm.Script(message.code, { filename: message.filename }).runInContext(context));
     } else if (message.type === 'settle') {
       const target = waiting.get(message.id);
@@ -717,7 +731,6 @@ export class ScriptWorker {
         this.options.args === undefined
           ? undefined
           : JSON.stringify(this.options.args),
-      fanOut: MAX_FAN_OUT,
     });
   }
   settle(
@@ -769,7 +782,8 @@ export class ScriptWorker {
         String(message.title),
         typeof message.total === 'number' ? message.total : undefined,
       );
-    else if (message.type === 'log') this.host.log(String(message.message));
+    else if (message.type === 'log')
+      this.host.log(String(message.message), message.code, message.scenario);
     else if (message.type === 'done')
       this.host.done(
         typeof message.json === 'string' ? message.json : undefined,

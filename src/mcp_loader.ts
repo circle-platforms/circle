@@ -59,6 +59,8 @@ import type {
 } from './types.js';
 import { attachmentFromBase64 } from './media.js';
 import { isRecord } from './settings.js';
+import { parseToolReply } from './hub_tool_reply.js';
+import { messageIndex } from './message_index.js';
 import { Sandbox, secretLookingName, shellEnvironment } from './sandbox.js';
 import { readFileBytes } from './file_access.js';
 import { abortable } from './watch.js';
@@ -110,7 +112,7 @@ import {
   type McpServerConfig,
   type McpType,
 } from './mcp_config.js';
-import { formatTraceparent } from './sandbox.js';
+import { formatTraceparent, validAttributionId } from './sandbox.js';
 import { runHeadersHelper } from './mcp_headers_helper.js';
 export { replaceLongest };
 
@@ -155,8 +157,6 @@ export interface McpConnection {
   /** What the conversation and `/mcp` call the server beside its name, from the `title` of an entry in your own settings. */
   title?: string;
 }
-/** The largest file a file parameter takes unless the server's entry says otherwise. */
-export const MAX_FILE_BYTES = 32 * 1024 * 1024;
 export interface McpStatus {
   name: string;
   connection: string;
@@ -211,6 +211,8 @@ export const PLUGIN_LOGIN_REQUIRED = 'login required';
 const OWN_HEADERS = new Set([
   'circle-session-id',
   'circle-agent-id',
+  'circle-workflow-execution-id',
+  'circle-step-id',
   'traceparent',
 ]);
 /** What the manager needs from the runtime it serves. */
@@ -239,6 +241,7 @@ export interface McpServices {
   onChange?: () => void;
   /** A server finished connecting or refreshed its tools (e.g. tools/list_changed). */
   onServerTools?: (serverName: string) => void;
+  messages?: ReturnType<typeof messageIndex>;
   /** The Circle session the runtime is in now; it can change while the runtime lives. */
   sessionId?: () => string;
   /**
@@ -255,7 +258,7 @@ export interface McpServices {
   readFile?: (
     path: string,
     context: ToolContext,
-    limit: number,
+    limit?: number,
   ) => Promise<{ path: string; bytes: Buffer }>;
   /**
    * Asks the person in the question panel, as the `question` tool does: what a server asks in the middle of a call
@@ -407,14 +410,10 @@ interface SentFile {
   /** How the file is shown in place of its bytes. */
   label: string;
 }
-/** The most of a server's instructions the system prompt takes, in bytes of UTF-8. */
-export const MAX_INSTRUCTIONS = 8 * 1024;
 /**
  * A server's instructions as the system prompt takes them: line breaks and tabs kept, every
- * other control character and the bidirectional controls taken out, then `hide` applied (a
- * value cut by a control character is whole by then, and one at the cut is hidden before it),
- * and the first 8 KiB kept with a mark where the rest was cut. Nothing for a server that gave
- * none.
+ * other control character and the bidirectional controls taken out, then `hide` applied.
+ * Nothing for a server that gave none.
  */
 export function serverInstructions(
   raw: unknown,
@@ -429,16 +428,7 @@ export function serverInstructions(
         '',
       ),
   ).trim();
-  if (!text) return undefined;
-  if (Buffer.byteLength(text) <= MAX_INSTRUCTIONS) return text;
-  let size = 0;
-  let end = 0;
-  for (const char of text) {
-    size += Buffer.byteLength(char);
-    if (size > MAX_INSTRUCTIONS) break;
-    end += char.length;
-  }
-  return `${text.slice(0, end).trimEnd()}\n[cut by Circle: the server's instructions are longer than 8 KiB]`;
+  return text || undefined;
 }
 export { mcpToolName };
 export interface McpConnections {
@@ -580,15 +570,9 @@ export function buildMcpConnections(
     }
     // What a server is called is the person's to say, as what its tools may do is: not a file's that a repository can write
     if (scope !== 'project' && typeof item.title === 'string') {
-      // One line of what can be seen, 80 characters of it, none of them cut in half
-      const title = Array.from(
-        item.title
-          .replace(DIRECTION_OR_HIDDEN, '')
-          .replace(/[\s\x00-\x1f\x7f]+/g, ' ')
-          .trim(),
-      )
-        .slice(0, 80)
-        .join('')
+      const title = item.title
+        .replace(DIRECTION_OR_HIDDEN, '')
+        .replace(/[\s\x00-\x1f\x7f]+/g, ' ')
         .trim();
       if (title) connection.title = title;
     }
@@ -796,6 +780,8 @@ interface CallStore {
   traceparent: string;
   sessionId?: string;
   agentId?: string;
+  workflowExecutionId?: string;
+  stepId?: string;
   /** Fires when the call is stopped, as by esc. */
   signal?: AbortSignal;
   /** Ends the attempt under way: the stream its answer was to come on ended without it (#555). */
@@ -825,6 +811,8 @@ function requestFetch(
     const headers = new Headers(init?.headers);
     headers.delete('Circle-Session-Id');
     headers.delete('Circle-Agent-Id');
+    headers.delete('circle-workflow-execution-id');
+    headers.delete('circle-step-id');
     headers.delete('traceparent');
     // The credential of the moment: one that is renewed meanwhile goes with the next request, not with the next connection
     const token = bearer?.();
@@ -835,6 +823,11 @@ function requestFetch(
     const session = call?.sessionId ?? sessionId?.();
     if (session) headers.set('Circle-Session-Id', session);
     if (call?.agentId) headers.set('Circle-Agent-Id', call.agentId);
+    const workflowExecutionId = validAttributionId(call?.workflowExecutionId);
+    const stepId = validAttributionId(call?.stepId);
+    if (workflowExecutionId)
+      headers.set('circle-workflow-execution-id', workflowExecutionId);
+    if (stepId) headers.set('circle-step-id', stepId);
     if (call) headers.set('traceparent', call.traceparent);
     const sent = baseFetch(url, { ...init, headers });
     // The attempt of the moment: a stream of an earlier attempt that ends late does not end this one
@@ -1174,13 +1167,14 @@ type ToolResult = CallToolResult;
 /** The errors a request's chain of causes carries, outermost first. */
 function causes(error: unknown): { code?: unknown; message?: unknown }[] {
   const chain: { code?: unknown; message?: unknown }[] = [];
+  const seen = new WeakSet<object>();
   for (
     let cause = error;
-    isRecord(cause) || cause instanceof Error;
+    (isRecord(cause) || cause instanceof Error) && !seen.has(cause);
     cause = (cause as { cause?: unknown }).cause
   ) {
+    seen.add(cause);
     chain.push(cause as { code?: unknown; message?: unknown });
-    if (chain.length > 6) break;
   }
   return chain;
 }
@@ -1343,8 +1337,6 @@ const TASKS_META = {
 export const TASK_POLL_MS = 2000;
 export const TASK_POLL_MIN_MS = 250;
 export const TASK_POLL_MAX_MS = 30_000;
-/** The most questions of one task Circle answers; any after them are left. */
-export const MAX_TASK_INPUTS = 16;
 const TASK_STATUSES = new Set([
   'working',
   'input_required',
@@ -1492,22 +1484,14 @@ function structureCheck(
     return check ? check(value) : undefined;
   };
 }
-/** At most this many results of calls that sent files are kept, and this much of them. */
-export const MAX_CACHED_RESULTS = 64;
-export const MAX_CACHED_BYTES = 16 * 1024 * 1024;
 /**
  * The results of successful calls to idempotent tools that sent files, by what the call
- * sent, with the server each came from; the oldest used goes first when there are too many.
- * An idempotent call repeated has no further effect only while nothing else changed what
- * the server holds, so a server's results are forgotten whenever another call that may
- * change it is sent there, and when its connection ends.
+ * sent, with the server each came from. An idempotent call repeated has no further effect
+ * only while nothing else changed what the server holds, so a server's results are
+ * forgotten whenever another call that may change it is sent there, and when its connection ends.
  */
 class SentResults {
-  private entries = new Map<
-    string,
-    { server: string; result: ToolResult; size: number }
-  >();
-  private size = 0;
+  private entries = new Map<string, { server: string; result: ToolResult }>();
   has(key: string): boolean {
     return this.entries.has(key);
   }
@@ -1519,36 +1503,16 @@ class SentResults {
     return structuredClone(entry.result);
   }
   set(key: string, server: string, result: ToolResult): void {
-    const size = JSON.stringify(result).length;
-    if (size > MAX_CACHED_BYTES) return;
-    const earlier = this.entries.get(key);
-    if (earlier) {
-      this.entries.delete(key);
-      this.size -= earlier.size;
-    }
-    this.entries.set(key, { server, result: structuredClone(result), size });
-    this.size += size;
-    for (const [oldest, entry] of this.entries) {
-      if (
-        this.entries.size <= MAX_CACHED_RESULTS &&
-        this.size <= MAX_CACHED_BYTES
-      )
-        break;
-      this.entries.delete(oldest);
-      this.size -= entry.size;
-    }
+    this.entries.delete(key);
+    this.entries.set(key, { server, result: structuredClone(result) });
   }
   /** Forgets every result kept from one server. */
   forget(server: string): void {
     for (const [key, entry] of this.entries)
-      if (entry.server === server) {
-        this.entries.delete(key);
-        this.size -= entry.size;
-      }
+      if (entry.server === server) this.entries.delete(key);
   }
   clear(): void {
     this.entries.clear();
-    this.size = 0;
   }
 }
 /** What a result taken from the cache says before the files it was for. */
@@ -1565,6 +1529,7 @@ export const NOT_SENT =
   'not sent: the same call earlier in this session got its result, which is given again';
 /** A server Circle is connected to. */
 interface Connected {
+  messages?: Promise<ReturnType<typeof messageIndex>>;
   name: string;
   client: CircleClient;
   connection: McpConnection;
@@ -1764,20 +1729,35 @@ export class McpManager {
       {
         name: 'list_mcp_resources',
         description:
-          'List the resources MCP servers publish: their names and URIs, for read_mcp_resource. A link a tool result gives need not be in the list.',
+          'List the resources MCP servers publish: their names and URIs, for read_mcp_resource. A link a tool result gives need not be in the list. When a server has more than 10 pages, pass server and cursor from the returned note to continue.',
         parameters: {
           type: 'object',
-          properties: { server },
+          properties: {
+            server,
+            cursor: {
+              type: 'string',
+              description:
+                'Opaque pagination cursor returned by a previous list_mcp_resources call (requires server when multiple servers publish resources).',
+            },
+          },
           additionalProperties: false,
         },
         effect: effect,
         run: async (args, context) => {
+          const startCursor =
+            typeof args.cursor === 'string' && args.cursor
+              ? args.cursor
+              : undefined;
+          if (startCursor && args.server === undefined && readable.length > 1)
+            throw new Error(
+              'pass server alongside cursor when multiple MCP servers publish resources',
+            );
           const from =
             args.server === undefined ? readable : [find(args.server)];
           const lines: string[] = [];
           for (const { client, name } of from) {
-            let cursor: string | undefined;
-            // At most ten pages from a server, each asked for afresh: enough to see what it has, and never a loop
+            let cursor = startCursor;
+            const seenCursors = new Set<string>(cursor ? [cursor] : []);
             for (let page = 0; page < 10; page++) {
               const listed = await client.request(
                 {
@@ -1793,7 +1773,19 @@ export class McpManager {
                 );
               cursor = listed.nextCursor;
               if (!cursor) break;
+              if (seenCursors.has(cursor)) {
+                lines.push(
+                  `${name} · [stopped: server repeated cursor ${JSON.stringify(cursor)}]`,
+                );
+                cursor = undefined;
+                break;
+              }
+              seenCursors.add(cursor);
             }
+            if (cursor)
+              lines.push(
+                `${name} · [more resources available; call list_mcp_resources with server=${JSON.stringify(name)} and cursor=${JSON.stringify(cursor)} to continue]`,
+              );
           }
           return lines.join('\n') || 'no resources listed';
         },
@@ -1813,6 +1805,24 @@ export class McpManager {
   private signingIn = new Map<string, SignInShown>();
   // The servers as they are configured now, by name: where a server that signs in as another finds that one
   private configured = new Map<string, McpConnection>();
+  // Sign-ins finishing during an in-flight load() write here so load() does not overwrite them with stale waiting status
+  private activeLoad?: {
+    names: Set<string>;
+    changed: boolean;
+    pendingStates: Map<string, McpStatus>;
+    settled: Map<
+      string,
+      {
+        state: McpStatus;
+        server?: Connected;
+        tools: Tool[];
+        said: Map<string, ToolMarks>;
+      }
+    >;
+  };
+  private activeFor(name: string): McpManager['activeLoad'] {
+    return this.activeLoad?.names.has(name) ? this.activeLoad : undefined;
+  }
   // Additional scopes requested via 403 insufficient_scope or reauthorizeServer, scoped to this manager.
   private requiredScopes = new Map<string, string>();
   private reauthServers = new Map<string, string>();
@@ -2039,7 +2049,7 @@ export class McpManager {
   private readFile(
     path: string,
     context: ToolContext,
-    limit: number,
+    limit?: number,
   ): Promise<{ path: string; bytes: Buffer }> {
     if (this.services.readFile)
       return this.services.readFile(path, context, limit);
@@ -2059,7 +2069,7 @@ export class McpManager {
     const hide = hideFilled(filled);
     const matches = structureCheck(spec.outputSchema, validator);
     const files = fileParameters(spec.inputSchema);
-    const limit = connection.maxFileBytes ?? MAX_FILE_BYTES;
+    const limit = connection.maxFileBytes;
     // What a call sent: the session, the server's tool, each file's sha256 and the other
     // arguments. Only an idempotent tool's calls that send files are looked up by it.
     const cacheKey = (
@@ -2182,13 +2192,24 @@ export class McpManager {
                     onprogress: (notice) => report(progressText(notice)),
                   };
                   // A call that may be answered with a task says so; the server decides whether it is
-                  const asTask = this.takesTasks(target, context);
+                  const asTask = this.takesTasks(target);
+                  const workflowExecutionId = validAttributionId(
+                    store.workflowExecutionId,
+                  );
+                  const stepId = validAttributionId(store.stepId);
+                  const meta: Record<string, unknown> = {
+                    ...(asTask ? TASKS_META : {}),
+                    ...(workflowExecutionId
+                      ? { workflow_execution_id: workflowExecutionId }
+                      : {}),
+                    ...(stepId ? { step_id: stepId } : {}),
+                  };
                   const answered = await callServerTool(
                     target,
                     {
                       name: spec.name,
                       arguments: sending,
-                      ...(asTask ? { _meta: TASKS_META } : {}),
+                      ...(Object.keys(meta).length ? { _meta: meta } : {}),
                     },
                     options,
                     spec,
@@ -2334,6 +2355,100 @@ export class McpManager {
       ].join('\n');
       const framed = (body: string) => (header ? `${header}\n\n${body}` : body);
       const structured = result.structuredContent;
+      const parsedOuter = parseToolReply(result);
+      const hub = this.servers.find((s) => s.client === client);
+      const outerHubReply =
+        parsedOuter.kind === 'complete' ||
+        (parsedOuter.kind === 'error' &&
+          (parsedOuter.trace_id !== undefined ||
+            parsedOuter.error !== undefined));
+      if (outerHubReply && hub?.specs.has('read_reference')) {
+        const value = isRecord(parsedOuter.value)
+          ? parsedOuter.value
+          : undefined;
+        const first = (a: unknown) => (Array.isArray(a) ? a[0] : undefined);
+        const event =
+          parsedOuter.kind === 'error'
+            ? (first(value?.errors) ??
+              (isRecord(parsedOuter.error) ? parsedOuter.error : undefined) ??
+              first(value?.warnings) ??
+              value)
+            : (first(value?.errors) ?? first(value?.warnings) ?? value);
+        if (
+          context.resultLine &&
+          isRecord(event) &&
+          typeof event.code === 'string'
+        ) {
+          const read = async () => {
+            const signal = AbortSignal.timeout(10_000);
+            const parts: string[] = [];
+            const SHA256_HEX = /^[0-9a-f]{64}$/;
+            const seenCursors = new Set<string>();
+            let cursor: string | undefined;
+            let expectedSnapshot: string | undefined;
+            let expectedSha256: string | undefined;
+            for (let page = 0; ; page++) {
+              const args: Record<string, unknown> = {
+                pack: 'hub-doc',
+                file: 'references/messages/index.json',
+                ...(cursor ? { cursor } : {}),
+              };
+              const reply = await this.readOnly(
+                hub.name,
+                'read_reference',
+                args,
+                signal,
+              );
+              const parsed = parseToolReply(reply);
+              if (parsed.kind !== 'complete') return;
+              const file = parsed.value.skill_file;
+              if (!isRecord(file) || typeof file.text !== 'string') return;
+              const rawSha =
+                typeof file.sha256 === 'string'
+                  ? file.sha256.trim().toLowerCase()
+                  : '';
+              if (!SHA256_HEX.test(rawSha)) return;
+              if (expectedSha256 === undefined) expectedSha256 = rawSha;
+              else if (rawSha !== expectedSha256) return;
+              if (page > 0 && !parsed.page) return;
+              const pageSnapshot = parsed.page?.snapshot;
+              if (pageSnapshot !== undefined) {
+                if (expectedSnapshot === undefined)
+                  expectedSnapshot = pageSnapshot;
+                else if (pageSnapshot !== expectedSnapshot) return;
+              } else if (expectedSnapshot !== undefined) {
+                return;
+              }
+              parts.push(file.text);
+              if (!parsed.page || !parsed.page.has_more) break;
+              const next = parsed.page.next_cursor;
+              if (!next || seenCursors.has(next)) return;
+              seenCursors.add(next);
+              cursor = next;
+            }
+            if (!expectedSha256) return;
+            const fullText = parts.join('');
+            if (
+              createHash('sha256').update(fullText, 'utf8').digest('hex') !==
+              expectedSha256
+            )
+              return;
+            return messageIndex(fullText);
+          };
+          const pending = (hub.messages ??= read().catch(() => undefined));
+          const index = await pending;
+          if (!index && hub.messages === pending) delete hub.messages;
+          const lookup = index ?? this.services.messages;
+          const category =
+            event.code === 'LEASE_UNAVAILABLE'
+              ? event.call_error_category
+              : undefined;
+          const scenario = event.scenario ?? category;
+          const line = lookup?.(event.code, scenario);
+          const lineZh = lookup?.zh?.(event.code, scenario);
+          if (line || lineZh) context.resultLine(line, lineZh);
+        }
+      }
       // An error is the tool's own word, given as it is: its structure is not checked
       if (result.isError)
         throw new Error(
@@ -2471,6 +2586,9 @@ export class McpManager {
     const tools: Tool[] = [];
     const status: McpStatus[] = [];
     const hinted = new Map<string, ToolMarks>();
+    const settledServers: string[] = [];
+    let previous: Connected[] = [];
+    let loadState: NonNullable<McpManager['activeLoad']> | undefined;
     try {
       const { connections, skipped } = buildMcpConnections(servers, {
         trusted: options.trusted,
@@ -2483,6 +2601,13 @@ export class McpManager {
       this.requiredScopes.clear();
       this.reauthServers.clear();
       signal?.throwIfAborted();
+      loadState = {
+        names: new Set(connections.map((connection) => connection.name)),
+        changed: false,
+        pendingStates: new Map(),
+        settled: new Map(),
+      };
+      this.activeLoad = loadState;
       const outcomes = await Promise.allSettled(
         connections.map((connection) =>
           this.firstConnection(connection, reserved, signal),
@@ -2510,17 +2635,67 @@ export class McpManager {
       const failed = outcomes.find((outcome) => outcome.status === 'rejected');
       if (failed) throw failed.reason;
       signal?.throwIfAborted();
-      const previous = this.servers;
+      for (const [name, settled] of loadState.settled) {
+        const index = status.findIndex((item) => item.name === name);
+        const priorTools = new Set(index >= 0 ? status[index]!.tools : []);
+        const priorConnected = connected.filter((item) => item.name === name);
+        if (priorConnected.length) {
+          for (let i = connected.length - 1; i >= 0; i--) {
+            if (connected[i]!.name === name) connected.splice(i, 1);
+          }
+          await McpManager.disconnect(priorConnected);
+        }
+        if (priorTools.size) {
+          for (let i = tools.length - 1; i >= 0; i--) {
+            if (priorTools.has(tools[i]!.name)) tools.splice(i, 1);
+          }
+          for (const toolName of priorTools) hinted.delete(toolName);
+        }
+        if (index >= 0) status[index] = settled.state;
+        else status.push(settled.state);
+        if (!settled.server) continue;
+        const clash = settled.tools.find((tool) =>
+          tools.some((have) => have.name === tool.name),
+        );
+        if (clash) {
+          settled.state.error = `tool '${clash.name}' already exists`;
+          settled.state.tools = [];
+          await McpManager.disconnect([settled.server]);
+          continue;
+        }
+        connected.push(settled.server);
+        tools.push(...settled.tools);
+        for (const [toolName, hint] of settled.said) hinted.set(toolName, hint);
+        settledServers.push(name);
+      }
+      previous = this.servers;
       this.servers = connected;
       this.tools = tools;
       this.status = status;
       this.hinted = hinted;
       // A server reached again may not be the one that answered: no result is kept over it
       this.results.clear();
-      await McpManager.disconnect(previous);
+      if (this.activeLoad === loadState) this.activeLoad = undefined;
     } catch (error) {
-      await McpManager.disconnect(connected);
+      const extra = loadState
+        ? [...loadState.settled.values()].flatMap((entry) =>
+            entry.server ? [entry.server] : [],
+          )
+        : [];
+      await McpManager.disconnect([...connected, ...extra]);
       throw error;
+    } finally {
+      if (loadState && this.activeLoad === loadState)
+        this.activeLoad = undefined;
+    }
+    await McpManager.disconnect(previous);
+    for (const name of settledServers) this.services.onServerTools?.(name);
+    if (loadState && (loadState.settled.size > 0 || loadState.changed))
+      this.services.onChange?.();
+    for (const name of settledServers) {
+      if (this.lifetime.signal.aborted) break;
+      if (!this.configured.get(name)?.signInOf)
+        await this.followBorrowers(name, this.lifetime.signal);
     }
   }
   /**
@@ -2896,7 +3071,14 @@ export class McpManager {
     reauthorizing = false,
   ): void {
     const pending = this.signingIn.get(provider.server);
-    if (pending) return showSignIn(pending, state);
+    if (pending) {
+      showSignIn(pending, state);
+      this.activeFor(connection.name)?.pendingStates.set(
+        connection.name,
+        state,
+      );
+      return;
+    }
     const url = provider.authorizationUrl!.href;
     const attempt = new AbortController();
     const lifetime = AbortSignal.any([this.lifetime.signal, attempt.signal]);
@@ -2909,6 +3091,7 @@ export class McpManager {
     };
     showSignIn(shown, state);
     this.signingIn.set(provider.server, shown);
+    this.activeFor(connection.name)?.pendingStates.set(connection.name, state);
     const discovery = provider.discoveryState();
     const device = deviceEndpoint(discovery);
     const tokenEndpoint =
@@ -2938,11 +3121,16 @@ export class McpManager {
             authorization.verificationUriComplete ??
             authorization.verificationUri;
           shown.code = authorization.userCode;
+          const active = this.activeFor(connection.name);
           showSignIn(
             shown,
-            this.status.find((item) => item.name === connection.name) ?? state,
+            active
+              ? (active.pendingStates.get(connection.name) ?? state)
+              : (this.status.find((item) => item.name === connection.name) ??
+                  state),
           );
-          this.services.onChange?.();
+          if (active) active.changed = true;
+          else this.services.onChange?.();
           await (this.services.openUrl ?? openInBrowser)(shown.authorize).catch(
             () => {},
           );
@@ -2991,15 +3179,19 @@ export class McpManager {
     })()
       .catch((error: unknown) => {
         if (lifetime.aborted) return;
-        const current =
-          this.status.find((item) => item.name === connection.name) ?? state;
+        const active = this.activeFor(connection.name);
+        const current = active
+          ? (active.pendingStates.get(connection.name) ?? state)
+          : (this.status.find((item) => item.name === connection.name) ??
+            state);
         const cert = untrustedCertificateOf(error);
         if (cert) current.certificate = cert;
         else delete current.certificate;
         current.error = `sign-in failed: ${error instanceof Error ? error.message : String(error)}`;
         delete current.authorize;
         delete current.code;
-        this.services.onChange?.();
+        if (active) active.changed = true;
+        else this.services.onChange?.();
       })
       .finally(() => {
         if (!reconnecting) this.requiredScopes.delete(provider.server);
@@ -3258,14 +3450,13 @@ export class McpManager {
     this.services.onChange?.();
   }
   /**
-   * Whether a call may be answered with a task (the 2026-07-28 tasks extension): a call of the conversation itself, not
-   * a subagent's, in an interactive session, to a server on that revision that says it runs tasks.
+   * Whether a call may be answered with a task (the 2026-07-28 tasks extension): any call to a server on that revision
+   * that says it runs tasks. Subagent and non-interactive calls still stay in the foreground (see `outcome`), and where
+   * no question panel exists `elicit` cancels unanswered `input_required` requests unless a hook answers them.
    */
-  private takesTasks(client: CircleClient, context: ToolContext): boolean {
+  private takesTasks(client: CircleClient): boolean {
     const extensions = client.getServerCapabilities()?.extensions;
     return Boolean(
-      this.services.interactive &&
-      !context.identity?.agentId &&
       client.getProtocolEra() === 'modern' &&
       isRecord(extensions?.[TASKS_EXTENSION]),
     );
@@ -3420,7 +3611,7 @@ export class McpManager {
   }
   /**
    * The questions a task asks (`inputRequests`), each answered once, as a server's question in a call is, and the answers
-   * sent with `tasks/update`, at most MAX_TASK_INPUTS of a task. A question other than `elicitation/create`, or answers
+   * sent with `tasks/update`. A question other than `elicitation/create`, or answers
    * that cannot be sent, have Circle ask the server to cancel the task, and the call fails.
    */
   private async answerTask(
@@ -3435,7 +3626,6 @@ export class McpManager {
     const responses: Record<string, ElicitResult> = {};
     for (const [key, request] of Object.entries(requests)) {
       if (answered.has(key)) continue;
-      if (answered.size >= MAX_TASK_INPUTS) break;
       answered.add(key);
       if (
         !isRecord(request) ||
@@ -4045,7 +4235,9 @@ export class McpManager {
     const outcome = await this.connectServer(
       connection,
       this.reserved,
-      (name) => this.tools.some((tool) => tool.name === name && !own.has(name)),
+      (name) =>
+        !this.activeFor(connection.name) &&
+        this.tools.some((tool) => tool.name === name && !own.has(name)),
       lifetime,
     );
     if (lifetime.aborted) {
@@ -4057,9 +4249,33 @@ export class McpManager {
       if (outcome.server) await McpManager.disconnect([outcome.server]);
       return;
     }
+    const active = this.activeFor(connection.name);
+    if (active) {
+      const previous = active.settled.get(connection.name);
+      active.settled.set(connection.name, outcome);
+      if (previous?.server) await McpManager.disconnect([previous.server]);
+      return;
+    }
     const index = this.status.findIndex(
       (item) => item.name === connection.name,
     );
+    const currentBefore = index >= 0 ? this.status[index] : undefined;
+    const currentOwn = new Set(currentBefore?.tools ?? []);
+    if (outcome.server) {
+      const clash = outcome.tools.find((tool) =>
+        this.tools.some(
+          (have) => have.name === tool.name && !currentOwn.has(tool.name),
+        ),
+      );
+      if (clash) {
+        outcome.state.error = `tool '${clash.name}' already exists`;
+        outcome.state.tools = [];
+        await McpManager.disconnect([outcome.server]);
+        outcome.server = undefined;
+        outcome.tools = [];
+        outcome.said.clear();
+      }
+    }
     if (index >= 0) this.status[index] = outcome.state;
     else this.status.push(outcome.state);
     const replaced = this.servers.filter(
@@ -4070,10 +4286,10 @@ export class McpManager {
       ...(outcome.server ? [outcome.server] : []),
     ];
     this.tools = [
-      ...this.tools.filter((tool) => !own.has(tool.name)),
+      ...this.tools.filter((tool) => !currentOwn.has(tool.name)),
       ...outcome.tools,
     ];
-    for (const name of own) this.hinted.delete(name);
+    for (const name of currentOwn) this.hinted.delete(name);
     for (const [name, hint] of outcome.said) this.hinted.set(name, hint);
     this.results.forget(connection.name);
     await McpManager.disconnect(replaced);
@@ -4146,8 +4362,6 @@ export class McpManager {
       server.specs.get(toolName),
     );
     const text = JSON.stringify(response);
-    if (Buffer.byteLength(text) > 1024 * 1024)
-      throw new Error('MCP host result limit');
     this.assertNoCredentials(serverName, text);
     return response;
   }
@@ -4171,8 +4385,6 @@ export class McpManager {
       server.specs.get(toolName),
     );
     const text = JSON.stringify(result);
-    if (Buffer.byteLength(text) > 1024 * 1024)
-      throw Error('MCP host result limit');
     this.assertNoCredentials(serverName, text);
     return result;
   }

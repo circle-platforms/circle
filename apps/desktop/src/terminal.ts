@@ -3,8 +3,14 @@
 // The renderer never touches sockets: it gets state and raw device bytes through the
 // preload bridge, and returns keys and sizes the same way. A conversation's own holder
 // rule (who types, who waits) is the manager's, exactly as in the terminal interface.
+import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import {
+  loadSecrets,
+  maxSecretValueLength,
+  secretsPath,
+} from '../../../src/secrets.js';
 import {
   TerminalSessions,
   type TerminalView,
@@ -56,12 +62,12 @@ const CREDENTIAL_NAMES = new Set([
 
 // Everything the renderer names crosses this gate first, as the browser's ids do.
 const validConversation = (value: unknown): string => {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(value))
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_-]+$/.test(value))
     throw Error('invalid conversation');
   return value;
 };
 const validSession = (value: unknown): string => {
-  if (typeof value !== 'string' || !/^[a-zA-Z0-9_.:-]{1,120}$/.test(value))
+  if (typeof value !== 'string' || !/^[a-zA-Z0-9_.:-]+$/.test(value))
     throw Error('invalid terminal');
   return value;
 };
@@ -69,7 +75,7 @@ const validSession = (value: unknown): string => {
 const validProfile = (value: unknown): string => {
   if (
     typeof value !== 'string' ||
-    !/^[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]{0,99}$/.test(value)
+    !/^[^\s\x00-\x1f\x7f][^\x00-\x1f\x7f]*$/.test(value)
   )
     throw Error('invalid terminal profile');
   return value;
@@ -91,24 +97,24 @@ const validTarget = (value: unknown): TerminalTargetArgs => {
   const host = String(row.host ?? '').trim();
   // A written port and a bracketed IPv6 are taken apart by parseTarget; the shape
   // check here only keeps scheme, path and credentials out.
+  // DNS hostname limit (RFC 1035 / RFC 1123): 1..253 characters.
   if (!/^[a-zA-Z0-9._:[\]-]{1,253}$/.test(host))
     throw Error('invalid terminal host');
   const port =
     row.port === undefined || row.port === '' ? undefined : Number(row.port);
+  // TCP port range (RFC 793 / IANA): 1..65535.
   if (
     port !== undefined &&
     (!Number.isInteger(port) || port < 1 || port > 65535)
   )
     throw Error('invalid terminal port');
   const user =
-    row.user === undefined || row.user === ''
-      ? undefined
-      : String(row.user).slice(0, 100);
+    row.user === undefined || row.user === '' ? undefined : String(row.user);
   // A one-time password for SSH: carried to the connect, held in memory only.
   const password =
     row.password === undefined || row.password === ''
       ? undefined
-      : String(row.password).slice(0, 4096);
+      : String(row.password);
   return {
     transport: row.transport as 'ssh' | 'telnet',
     host,
@@ -118,21 +124,16 @@ const validTarget = (value: unknown): TerminalTargetArgs => {
   };
 };
 const validText = (value: unknown): string => {
-  if (typeof value !== 'string' || value.length > 65536)
-    throw Error('invalid terminal input');
+  if (typeof value !== 'string') throw Error('invalid terminal input');
   return value;
 };
 // The tab row's order as a window sends it: the keys of its tabs, a terminal's
 // `local:<id>` or a console's `dev:<id>`.
 const validOrder = (value: unknown): string[] => {
-  if (!Array.isArray(value) || value.length > 512)
-    throw Error('invalid terminal order');
+  if (!Array.isArray(value)) throw Error('invalid terminal order');
   const keys = new Set<string>();
   for (const key of value) {
-    if (
-      typeof key !== 'string' ||
-      !/^(?:local|dev):[A-Za-z0-9-]{1,100}$/.test(key)
-    )
+    if (typeof key !== 'string' || !/^(?:local|dev):[A-Za-z0-9-]+$/.test(key))
       throw Error('invalid terminal order');
     keys.add(key);
   }
@@ -162,6 +163,13 @@ export class TerminalPanelHost {
   // The order the person dragged each conversation's tab row into. It is kept here, not
   // in a window, so that every window shows it, and a reload or a visit home keeps it.
   private order = new Map<string, string[]>();
+  private secretMaxCache?: {
+    ino: bigint;
+    size: bigint;
+    mtimeNs: bigint;
+    ctimeNs: bigint;
+    max: number;
+  };
   constructor(
     private readonly emit: (event: TerminalEvent) => void,
     private readonly home: string,
@@ -179,6 +187,7 @@ export class TerminalPanelHost {
       save: (list) => saveProfiles(join(home, 'terminal-sessions.json'), list),
       hostkeys: new TrustedHostKeys(trustFile),
       secret: (name) => this.secret(name),
+      maxSecretLength: () => this.maxSecretLength(),
       keyFile: (path) => {
         const full = isAbsolute(path)
           ? path
@@ -193,6 +202,34 @@ export class TerminalPanelHost {
       hand: (conversation, session, reason, signal) =>
         this.hand(conversation, session, reason, signal),
     });
+  }
+  private maxSecretLength(): number {
+    const file = secretsPath(this.home);
+    let stat: ReturnType<typeof statSync>;
+    try {
+      stat = statSync(file, { bigint: true });
+    } catch {
+      this.secretMaxCache = undefined;
+      return 0;
+    }
+    const cached = this.secretMaxCache;
+    if (
+      cached &&
+      cached.ino === stat.ino &&
+      cached.size === stat.size &&
+      cached.mtimeNs === stat.mtimeNs &&
+      cached.ctimeNs === stat.ctimeNs
+    )
+      return cached.max;
+    const max = maxSecretValueLength(loadSecrets(this.home));
+    this.secretMaxCache = {
+      ino: stat.ino as bigint,
+      size: stat.size as bigint,
+      mtimeNs: stat.mtimeNs as bigint,
+      ctimeNs: stat.ctimeNs as bigint,
+      max,
+    };
+    return max;
   }
   /** The runtime worker's requests, as the supervisor routes them. */
   async agent(
@@ -442,7 +479,7 @@ export class TerminalPanelHost {
   ): Promise<TerminalState> {
     const own = validConversation(conversation);
     const name = validSession(session);
-    if (!/^local:[A-Za-z0-9-]{1,100}$/.test(name))
+    if (!/^local:[A-Za-z0-9-]+$/.test(name))
       throw Error("that is not one of the user's terminal tabs");
     if (!this.tabControl) throw Error('the runtime is not connected');
     this.tabsChanged(own, await this.tabControl(own, name, action));
@@ -490,10 +527,10 @@ export class TerminalPanelHost {
     if (
       typeof cols !== 'number' ||
       typeof rows !== 'number' ||
+      !Number.isFinite(cols) ||
+      !Number.isFinite(rows) ||
       cols < 2 ||
-      cols > 500 ||
-      rows < 2 ||
-      rows > 300
+      rows < 2
     )
       return;
     this.manager.resize(

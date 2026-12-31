@@ -74,8 +74,6 @@ export type GoalRef = Pick<SessionGoal, 'id' | 'objective'>;
 export const isGoalPrompt = (prompt: string): boolean =>
   /^\/goal(?:\s|$)/.test(spacedCommand(prompt));
 
-export const MOST_GOAL_CHARS = 8_000;
-const MOST_REVIEWS = 20;
 /** Turns of the goal in a row without a successful tool call that pause it. */
 export const MOST_IDLE_TURNS = 3;
 /** Reviews in a row that could not be read, each asked for twice, that pause it. */
@@ -196,7 +194,7 @@ export function reviewedGoal(
         : review.verdict === 'impossible'
           ? 'impossible'
           : goal.status,
-    reviews: [...goal.reviews, review].slice(-MOST_REVIEWS),
+    reviews: [...goal.reviews, review],
   };
 }
 /** The goal after a review that could not be read: it goes on, as one that is not met yet. */
@@ -245,34 +243,93 @@ const CAUSES = new Set<string>([
   'hook',
   'budget',
 ] satisfies PauseCause[]);
+export interface UnreadableGoalLocation {
+  database?: string;
+  sessionId?: string;
+}
+
+/** Thrown when a saved `session_goals` row cannot be parsed in the current format. */
+export class UnreadableGoalError extends Error {
+  readonly raw: string;
+  readonly database?: string;
+  readonly sessionId?: string;
+  constructor(reason: string, raw: string, location?: UnreadableGoalLocation) {
+    const where = location
+      ? [
+          location.database ? `database=${location.database}` : undefined,
+          location.sessionId
+            ? `session_goals.session_id=${location.sessionId}`
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(', ')
+      : '';
+    super(
+      `${reason}${where ? ` (${where})` : ''}; raw session_goals.goal: ${raw}`,
+    );
+    this.name = 'UnreadableGoalError';
+    this.raw = raw;
+    this.database = location?.database;
+    this.sessionId = location?.sessionId;
+  }
+}
+
 /**
- * A saved goal, also one of an earlier version: those had no id, a status `budget`, and did
- * not say what paused them. Nothing for a record that cannot be read: a conversation opens
- * without its goal rather than not at all.
+ * Reads a saved goal record in the current format. Throws `UnreadableGoalError` when the
+ * record cannot be parsed or uses an unsupported pre-1.27 format, rather than treating it as absent.
  */
-export function readGoal(saved: string): SessionGoal | undefined {
+export function readGoal(
+  saved: string,
+  location?: UnreadableGoalLocation,
+): SessionGoal {
   let value: unknown;
   try {
     value = JSON.parse(saved);
-  } catch {
-    return undefined;
+  } catch (error) {
+    throw new UnreadableGoalError(
+      `Could not read saved session goal: invalid JSON (${error instanceof Error ? error.message : String(error)})`,
+      saved,
+      location,
+    );
   }
-  if (!record(value)) return undefined;
-  const { objective, status, pause } = value;
-  if (typeof objective !== 'string' || !objective.trim()) return undefined;
-  if (
-    !['active', 'paused', 'complete', 'impossible', 'budget'].includes(
-      String(status),
-    )
-  )
-    return undefined;
+  if (!record(value))
+    throw new UnreadableGoalError(
+      'Could not read saved session goal: record is not a JSON object',
+      saved,
+      location,
+    );
+  const { id, objective, status, pause } = value;
+  if (typeof id !== 'string' || !id.trim())
+    throw new UnreadableGoalError(
+      'Could not read saved session goal: missing id (pre-1.27 format is not supported)',
+      saved,
+      location,
+    );
+  if (typeof objective !== 'string' || !objective.trim())
+    throw new UnreadableGoalError(
+      'Could not read saved session goal: missing objective',
+      saved,
+      location,
+    );
+  if (!['active', 'paused', 'complete', 'impossible'].includes(String(status)))
+    throw new UnreadableGoalError(
+      `Could not read saved session goal: unsupported status ${JSON.stringify(status)}`,
+      saved,
+      location,
+    );
+  if (typeof value.reason === 'string')
+    throw new UnreadableGoalError(
+      'Could not read saved session goal: pre-1.27 format with top-level reason is not supported',
+      saved,
+      location,
+    );
   const goal: SessionGoal = {
-    id: typeof value.id === 'string' && value.id ? value.id : 'saved',
+    id,
     objective,
     ...(typeof value.title === 'string' && value.title
       ? { title: value.title }
       : {}),
-    status: status === 'budget' ? 'paused' : (status as GoalStatus),
+    status: status as GoalStatus,
     turns: count(value.turns),
     tokens: count(value.tokens),
     ...(count(value.budget) ? { budget: count(value.budget) } : {}),
@@ -294,41 +351,25 @@ export function readGoal(saved: string): SessionGoal | undefined {
         model: String(row.model ?? ''),
         verdict: row.verdict,
         reason: row.reason,
-      }))
-      .slice(-MOST_REVIEWS),
+      })),
   };
-  // Only 1.27 and earlier write a `reason` beside the pause. One of them had the goal last, and left
-  // `pause` and `cut` as a later version had written them before
-  const earlier = typeof value.reason === 'string';
-  if (earlier) delete goal.cut;
   if (goal.status !== 'paused') return goal;
-  if (status === 'budget')
-    return pausedGoal(goal, 'budget', PAUSE_REASONS.budget, 0);
   if (
-    !earlier &&
-    record(pause) &&
-    CAUSES.has(String(pause.by)) &&
-    typeof pause.reason === 'string'
+    !record(pause) ||
+    !CAUSES.has(String(pause.by)) ||
+    typeof pause.reason !== 'string'
   )
-    return pausedGoal(
-      goal,
-      pause.by as PauseCause,
-      pause.reason,
-      count(pause.at),
+    throw new UnreadableGoalError(
+      'Could not read saved session goal: paused goal is missing pause details',
+      saved,
+      location,
     );
-  // An earlier version kept one `reason` for what stopped a goal and for what its last review said
-  const said = typeof value.reason === 'string' ? value.reason : '';
-  const review = goal.reviews.at(-1);
-  if (said === 'stopped by the user')
-    return pausedGoal(goal, 'interrupt', PAUSE_REASONS.interrupt, 0);
-  if (said === 'invalid goal review')
-    return pausedGoal(goal, 'review', said, 0);
-  if (said && said === review?.reason && review.verdict === 'blocked')
-    return pausedGoal(goal, 'blocked', said, 0);
-  // It wrote this where a request failed, and also where Circle was left in a turn
-  return said && said !== review?.reason && said !== 'the work turn stopped'
-    ? pausedGoal(goal, 'error', said, 0)
-    : pausedGoal(goal, 'closed', 'paused in an earlier version of Circle', 0);
+  return pausedGoal(
+    goal,
+    pause.by as PauseCause,
+    pause.reason,
+    count(pause.at),
+  );
 }
 
 export type GoalCommand =
@@ -348,11 +389,6 @@ const CONTROLS: Record<string, 'status' | 'pause' | 'resume' | 'clear'> = {
 };
 /** The text of a goal, which every request that reviews it holds. */
 export function checkObjective(text: string): string {
-  if (Array.from(text).length > MOST_GOAL_CHARS)
-    throw new AutomationRefused(
-      'over 8,000 characters · put the rest in a file, name it with @',
-      true,
-    );
   return text;
 }
 /** `[--budget N] [--] TEXT`, as `/goal` and `/goal edit` take it. */

@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto';
 import {
   graphMessages,
   validateSessionGraph,
-  validateMessages,
   type SessionGraph,
 } from './session_graph.js';
 import type { CheckpointStore } from './checkpoint_store.js';
@@ -14,28 +13,6 @@ export interface SessionMeta {
   title: string;
   workspace: string;
   model: string;
-}
-export function toJsonl(messages: Message[], meta: SessionMeta): string {
-  const header = {
-    format: 'circle-session',
-    version: 2,
-    id: meta.thread_id,
-    title: meta.title,
-    workspace: meta.workspace,
-    model: meta.model,
-    exported: new Date().toISOString(),
-  };
-  return (
-    [
-      header,
-      ...messages.map((message) => ({
-        type: 'message',
-        data: exportedMessage(message),
-      })),
-    ]
-      .map((value) => JSON.stringify(value))
-      .join('\n') + '\n'
-  );
 }
 /**
  * A message as it leaves this machine. The instruction files a conversation was given while it
@@ -96,115 +73,54 @@ export function fromJsonl(text: string): {
   messages: Message[];
   graph?: SessionGraph;
 } {
-  let header: Record<string, unknown> = {};
-  const messages: Message[] = [];
   const lines = text.split('\n');
   const first = lines.find((line) => line.trim());
-  if (first) {
-    let initial: unknown;
-    try {
-      initial = JSON.parse(first);
-    } catch {
-      throw new Error('line 1 is not JSON');
-    }
-    if (
-      isRecord(initial) &&
-      initial.format === 'circle-session' &&
-      initial.version === 3
-    ) {
-      if (lines.length !== 4 || lines[3] !== '')
-        throw new Error('invalid session bundle framing');
-      const payload: unknown = JSON.parse(lines[1]!);
-      const seal: unknown = JSON.parse(lines[2]!);
-      const body = lines.slice(0, 2).join('\n') + '\n';
-      if (
-        !isRecord(seal) ||
-        seal.type !== 'seal' ||
-        seal.algorithm !== 'sha256' ||
-        seal.digest !== createHash('sha256').update(body).digest('hex')
-      )
-        throw new Error('session bundle integrity check failed');
-      if (!isRecord(payload) || payload.type !== 'session_graph')
-        throw new Error('invalid session graph record');
-      const graph = payload.data;
-      validateSessionGraph(graph);
-      if (graph.root !== initial.id)
-        throw new Error('session bundle root does not match header');
-      // Some messages came without their text (exportedMessage), so what a summary replaced is not
-      // the file of the session that was exported, which can be in this data folder
-      const own = (path: string): string =>
-        `/conversation_history/${createHash('sha256').update(`${seal.digest}\0${path}`).digest('hex').slice(0, 24)}.jsonl`;
-      for (const { contexts, compactions } of graph.sessions) {
-        for (const { state } of contexts)
-          if (state.summary?.historyPath)
-            state.summary.historyPath = own(state.summary.historyPath);
-        for (const { snapshot } of compactions?.operations ?? [])
-          if (snapshot.historyPath)
-            snapshot.historyPath = own(snapshot.historyPath);
-      }
-      const root = graph.sessions.find(
-        (node) => node.session.id === graph.root,
-      )!;
-      return {
-        header: initial,
-        messages: graphMessages(root),
-        graph,
-      };
-    }
+  if (!first) throw new Error('no messages in it');
+  let initial: unknown;
+  try {
+    initial = JSON.parse(first);
+  } catch {
+    throw new Error('line 1 is not JSON');
   }
-  for (const [index, line] of text.split('\n').entries()) {
-    if (!line.trim()) continue;
-    let raw: unknown;
-    try {
-      raw = JSON.parse(line);
-    } catch {
-      throw new Error(`line ${index + 1} is not JSON`);
-    }
-    if (!isRecord(raw)) throw new Error(`line ${index + 1} is not an object`);
-    if (raw.format === 'circle-session') {
-      if (raw.version !== 2)
-        throw new Error('unsupported session export version');
-      header = raw;
-      continue;
-    }
-    if (!isRecord(raw.data) || raw.type !== 'message')
-      throw new Error(`line ${index + 1} is not a message`);
-    const data = raw.data;
-    if (
-      !['user', 'assistant', 'tool', 'system'].includes(String(data.role)) ||
-      typeof data.id !== 'string' ||
-      typeof data.content !== 'string'
-    )
-      throw new Error(`line ${index + 1} has an invalid message`);
-    messages.push(data as unknown as Message);
+  if (!isRecord(initial)) throw new Error('line 1 is not an object');
+  if (initial.format !== 'circle-session' || initial.version !== 3)
+    throw new Error('unsupported session export version');
+  if (lines.length !== 4 || lines[3] !== '')
+    throw new Error('invalid session bundle framing');
+  const payload: unknown = JSON.parse(lines[1]!);
+  const seal: unknown = JSON.parse(lines[2]!);
+  const body = lines.slice(0, 2).join('\n') + '\n';
+  if (
+    !isRecord(seal) ||
+    seal.type !== 'seal' ||
+    seal.algorithm !== 'sha256' ||
+    seal.digest !== createHash('sha256').update(body).digest('hex')
+  )
+    throw new Error('session bundle integrity check failed');
+  if (!isRecord(payload) || payload.type !== 'session_graph')
+    throw new Error('invalid session graph record');
+  const graph = payload.data;
+  validateSessionGraph(graph);
+  if (graph.root !== initial.id)
+    throw new Error('session bundle root does not match header');
+  // Some messages came without their text (exportedMessage), so what a summary replaced is not
+  // the file of the session that was exported, which can be in this data folder
+  const own = (path: string): string =>
+    `/conversation_history/${createHash('sha256').update(`${seal.digest}\0${path}`).digest('hex').slice(0, 24)}.jsonl`;
+  for (const { contexts, compactions } of graph.sessions) {
+    for (const { state } of contexts)
+      if (state.summary?.historyPath)
+        state.summary.historyPath = own(state.summary.historyPath);
+    for (const { snapshot } of compactions?.operations ?? [])
+      if (snapshot.historyPath)
+        snapshot.historyPath = own(snapshot.historyPath);
   }
-  if (!messages.length) throw new Error('no messages in it');
-  const pending = new Set<string>();
-  for (const message of messages) {
-    if (message.tool_calls?.length && pending.size)
-      throw new Error('new tool calls before pending results');
-    const seen = new Set<string>();
-    for (const call of message.tool_calls ?? []) {
-      if (
-        !call ||
-        typeof call.id !== 'string' ||
-        !call.id ||
-        typeof call.name !== 'string' ||
-        !isRecord(call.args) ||
-        seen.has(call.id)
-      )
-        throw new Error('invalid or duplicate tool call');
-      pending.add(call.id);
-      seen.add(call.id);
-    }
-    if (message.role === 'tool') {
-      if (!message.tool_call_id || !pending.delete(message.tool_call_id))
-        throw new Error('tool result has no matching call');
-    }
-  }
-  if (pending.size) throw new Error('export has pending tool calls');
-  validateMessages(messages);
-  return { header, messages };
+  const root = graph.sessions.find((node) => node.session.id === graph.root)!;
+  return {
+    header: initial,
+    messages: graphMessages(root),
+    graph,
+  };
 }
 export function escapeHtml(text: string): string {
   return text.replace(

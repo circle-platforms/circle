@@ -1,6 +1,7 @@
 import { lstat, open, rename, unlink, type FileHandle } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { DesktopError } from './desktop-error';
 import { createHash, randomUUID } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 import { Transform, Readable } from 'node:stream';
@@ -70,7 +71,7 @@ async function prepareSelectedFile(
   try {
     const stat = await handle.stat({ bigint: true });
     if (!stat.isFile() || stat.dev !== link.dev || stat.ino !== link.ino)
-      throw new Error('file identity changed');
+      throw new DesktopError(2001, 'file identity changed');
     if (stat.size > BigInt(MAX_BOT_FILE_BYTES))
       throw new Error('file exceeds the 100 MiB limit');
     const size = Number(stat.size);
@@ -284,7 +285,7 @@ export async function saveRemoteFile(
       handle.createWriteStream(),
     );
     if (hash.digest('hex') !== descriptor.sha256 || size !== descriptor.size)
-      throw new Error('file digest mismatch');
+      throw new DesktopError(2002, 'file digest mismatch');
     port.assertActive();
     await handle.close();
     await rename(temp, path);

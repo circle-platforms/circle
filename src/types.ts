@@ -116,6 +116,9 @@ export interface Message {
   name?: string;
   status?: 'success' | 'error';
   display?: string;
+  resultLine?: string;
+  resultLineZh?: string;
+  jobDetails?: string;
   /** Long pastes that `display` shows folded as `[Pasted text #N]`, by number. */
   pastes?: Record<string, string>;
   provider_content?: unknown[];
@@ -161,14 +164,8 @@ export interface Message {
   truncated?: boolean;
   completion?: ModelCompletion;
   recoverable?: boolean;
-  /**
-   * The record a message imported from the Python releases was read from. Sessions imported
-   * by earlier versions keep it in circle.sqlite; nothing reads it, and summary requests
-   * leave it out.
-   */
   /** Host-recorded bounded command facts; never a claim of arbitrary tree cleanup. */
   commandExecutions?: import('./command_process.js').CommandExecutionReceipt[];
-  legacy_data?: { type: string; data: Record<string, unknown> };
 }
 export type Effect = 'read' | 'write' | 'execute' | 'unknown';
 /**
@@ -205,6 +202,8 @@ export interface Tool {
    * trust (Telnet) is typed a saved secret only after the person agreed to that secret on that device.
    */
   deviceConsole?: boolean;
+  /** Output comes from a device, test host, or local pack script and reaches the model verbatim (Rule 11). */
+  rawHostOutput?: boolean;
   /**
    * For a tool marked `deviceConsole`: the arguments it types into the console. A secret named in any other argument (a host to
    * connect to, a login name) goes somewhere else than the console and asks like any other call that puts one in. Every argument
@@ -275,6 +274,7 @@ export interface Tool {
 export interface CommandResult {
   code: number | null;
   output: string;
+  timedOut?: boolean;
 }
 export interface ToolContext {
   /** A text as the model reads it, for a tool that gives a part of one: a saved secret is looked for before the cut. */
@@ -302,6 +302,7 @@ export interface ToolContext {
    * a value is none, and a part of a value would not be known for one.
    */
   named?: { args: Record<string, unknown>; fill: (text: string) => string };
+  resultLine?: (line: string | undefined, lineZh?: string) => void;
   emitAttachments?: (attachments: MediaAttachment[]) => void;
   /** Whether the model in use reads images: false when it is known not to. */
   imageInput?: boolean;

@@ -24,9 +24,12 @@ export class InputHistory {
   private at = -1;
   constructor(
     readonly path: string,
-    readonly maximum = 1000,
+    readonly maximum?: number,
   ) {
     this.refresh();
+  }
+  private trim(items: string[]): string[] {
+    return this.maximum === undefined ? items : items.slice(-this.maximum);
   }
   private read(): string[] {
     const body = historyFileOperation('read', () => {
@@ -47,24 +50,21 @@ export class InputHistory {
         'items' in data &&
         Array.isArray(data.items)
       )
-        return data.items
-          .filter(
+        return this.trim(
+          data.items.filter(
             (item): item is string =>
               typeof item === 'string' && Boolean(item.trim()),
-          )
-          .slice(-this.maximum);
+          ),
+        );
     } catch {
       /* Circle 1.7.3 and older wrote one line per entry. */
     }
-    return body
-      .split(/\r?\n/)
-      .filter((line) => line.trim())
-      .slice(-this.maximum);
+    return this.trim(body.split(/\r?\n/).filter((line) => line.trim()));
   }
   private merged(latest: string[]): string[] {
     for (const entry of this.pending)
       if (latest.at(-1) !== entry) latest = [...latest, entry];
-    return latest.slice(-this.maximum);
+    return this.trim(latest);
   }
   private refresh(): void {
     try {
@@ -86,9 +86,9 @@ export class InputHistory {
     text = text.trimEnd();
     if (!text.trim()) return true;
     if (this.pending.at(-1) !== text)
-      this.pending = [...this.pending, text].slice(-this.maximum);
+      this.pending = this.trim([...this.pending, text]);
     if (this.values.at(-1) !== text)
-      this.values = [...this.values, text].slice(-this.maximum);
+      this.values = this.trim([...this.values, text]);
     this.reset();
     return this.flush();
   }

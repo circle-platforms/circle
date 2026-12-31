@@ -6,8 +6,6 @@ import type { Review } from '../approvals.js';
 import type { ToolCall } from '../types.js';
 // Rows of change an approval card shows before "… +N more lines".
 export const APPROVAL_PREVIEW_LINES = 40;
-const MAX_CHANGE_CHARS = 256 * 1024;
-const MAX_CHANGE_LINES = 2000;
 const CONTEXT = 3;
 type Row = CardLine;
 const row = (text: string, tone?: CardLine['tone']): Row =>
@@ -36,25 +34,13 @@ export function approvalBody(
         line.match(/^\*\*\* (?:Add|Update|Delete) File:(.*)$/)?.[1]?.trim(),
       )
       .filter((file): file is string => file !== undefined);
-    const more = files.length > 6 ? ` and ${files.length - 6} more` : '';
-    return files.length
-      ? files.slice(0, 6).join(', ') + more
-      : '(a patch with no files)';
+    return files.length ? files.join(', ') : '(a patch with no files)';
   }
   if (['write_file', 'edit_file', 'delete'].includes(name))
     return String(text(args, 'file_path', 'path') ?? '');
   if (name === 'workflow') return workflowBody(args);
-  // A permission card has to show the call. Cutting a value with no mark hides
-  // what is being allowed; a long value keeps a head and says how much remains.
   return Object.entries(args)
-    .slice(0, 12)
-    .map(([key, value]) => {
-      const text = `${key}=${JSON.stringify(value) ?? String(value)}`;
-      const limit = 800;
-      return text.length <= limit
-        ? text
-        : `${text.slice(0, limit)}… (${text.length - limit} more characters)`;
-    })
+    .map(([key, value]) => `${key}=${JSON.stringify(value) ?? String(value)}`)
     .join('\n');
 }
 /** A workflow's card: what the script's meta says, where the script comes from, and its input. */
@@ -93,9 +79,7 @@ function workflowBody(args: Record<string, unknown>): string {
     typeof args.resume_from_run_id === 'string'
       ? `relaunches run ${args.resume_from_run_id}: unchanged agents return their saved results`
       : '',
-    input === undefined
-      ? ''
-      : `args=${input.length > 800 ? `${input.slice(0, 800)}… (${input.length - 800} more characters)` : input}`,
+    input === undefined ? '' : `args=${input}`,
     commands.length || tools.length
       ? 'runs in the background; approved commands and tools run without prompting again'
       : 'runs in the background; its agents ask for their own calls as they come',
@@ -115,7 +99,126 @@ function diffBody(line: string, boundary = 'EOF'): string {
   return `${line} [no newline at ${boundary}]`;
 }
 type Op = ['=' | '-' | '+', string];
-/** A shortest edit script between two lists of lines (common ends trimmed, then LCS). */
+const EXACT_DP_CELLS = 1_000_000;
+const HIRSCHBERG_CELLS = 10_000_000;
+function lcsForward(
+  a: string[],
+  a0: number,
+  a1: number,
+  b: string[],
+  b0: number,
+  b1: number,
+  out: Uint32Array,
+): void {
+  const m = b1 - b0;
+  out.fill(0, 0, m + 1);
+  for (let i = a0; i < a1; i++) {
+    let diag = 0;
+    const line = a[i]!;
+    for (let j = 0; j < m; j++) {
+      const up = out[j + 1]!;
+      if (line === b[b0 + j]) out[j + 1] = diag + 1;
+      else if (out[j]! > up) out[j + 1] = out[j]!;
+      diag = up;
+    }
+  }
+}
+function lcsBackward(
+  a: string[],
+  a0: number,
+  a1: number,
+  b: string[],
+  b0: number,
+  b1: number,
+  out: Uint32Array,
+): void {
+  const m = b1 - b0;
+  out.fill(0, 0, m + 1);
+  for (let i = a1 - 1; i >= a0; i--) {
+    let diag = 0;
+    const line = a[i]!;
+    for (let j = m - 1; j >= 0; j--) {
+      const down = out[j]!;
+      if (line === b[b0 + j]) out[j] = diag + 1;
+      else if (out[j + 1]! > down) out[j] = out[j + 1]!;
+      diag = down;
+    }
+  }
+}
+function hirschberg(
+  a: string[],
+  a0: number,
+  a1: number,
+  b: string[],
+  b0: number,
+  b1: number,
+  left: Uint32Array,
+  right: Uint32Array,
+  ops: Op[],
+): void {
+  if (a0 === a1) {
+    for (let j = b0; j < b1; j++) ops.push(['+', b[j]!]);
+    return;
+  }
+  if (b0 === b1) {
+    for (let i = a0; i < a1; i++) ops.push(['-', a[i]!]);
+    return;
+  }
+  if (a1 - a0 === 1) {
+    const line = a[a0]!;
+    let match = -1;
+    for (let j = b0; j < b1; j++) {
+      if (b[j] === line) {
+        match = j;
+        break;
+      }
+    }
+    if (match < 0) {
+      ops.push(['-', line]);
+      for (let j = b0; j < b1; j++) ops.push(['+', b[j]!]);
+      return;
+    }
+    for (let j = b0; j < match; j++) ops.push(['+', b[j]!]);
+    ops.push(['=', line]);
+    for (let j = match + 1; j < b1; j++) ops.push(['+', b[j]!]);
+    return;
+  }
+  if (b1 - b0 === 1) {
+    const line = b[b0]!;
+    let match = -1;
+    for (let i = a0; i < a1; i++) {
+      if (a[i] === line) {
+        match = i;
+        break;
+      }
+    }
+    if (match < 0) {
+      for (let i = a0; i < a1; i++) ops.push(['-', a[i]!]);
+      ops.push(['+', line]);
+      return;
+    }
+    for (let i = a0; i < match; i++) ops.push(['-', a[i]!]);
+    ops.push(['=', line]);
+    for (let i = match + 1; i < a1; i++) ops.push(['-', a[i]!]);
+    return;
+  }
+  const mid = (a0 + a1) >> 1;
+  lcsForward(a, a0, mid, b, b0, b1, left);
+  lcsBackward(a, mid, a1, b, b0, b1, right);
+  const m = b1 - b0;
+  let split = 0;
+  let best = -1;
+  for (let k = 0; k <= m; k++) {
+    const score = left[k]! + right[k]!;
+    if (score > best) {
+      best = score;
+      split = k;
+    }
+  }
+  hirschberg(a, a0, mid, b, b0, b0 + split, left, right, ops);
+  hirschberg(a, mid, a1, b, b0 + split, b1, left, right, ops);
+}
+/** A shortest edit script between two lists of lines (common ends trimmed, then LCS in bounded space). */
 function editScript(a: string[], b: string[]): Op[] {
   let start = 0;
   while (start < a.length && start < b.length && a[start] === b[start]) start++;
@@ -127,29 +230,47 @@ function editScript(a: string[], b: string[]): Op[] {
   }
   const n = endA - start;
   const m = endB - start;
-  const lcs = new Uint16Array((n + 1) * (m + 1));
-  for (let i = n - 1; i >= 0; i--)
-    for (let j = m - 1; j >= 0; j--)
-      lcs[i * (m + 1) + j] =
-        a[start + i] === b[start + j]
-          ? lcs[(i + 1) * (m + 1) + j + 1]! + 1
-          : Math.max(lcs[(i + 1) * (m + 1) + j]!, lcs[i * (m + 1) + j + 1]!);
-  const ops: Op[] = a.slice(0, start).map((line) => ['=', line]);
-  let i = 0;
-  let j = 0;
-  while (i < n || j < m) {
-    if (i < n && j < m && a[start + i] === b[start + j]) {
-      ops.push(['=', a[start + i]!]);
-      i++;
-      j++;
-    } else if (
-      j >= m ||
-      (i < n && lcs[(i + 1) * (m + 1) + j]! >= lcs[i * (m + 1) + j + 1]!)
-    )
-      ops.push(['-', a[start + i++]!]);
-    else ops.push(['+', b[start + j++]!]);
+  const ops: Op[] = [];
+  for (let i = 0; i < start; i++) ops.push(['=', a[i]!]);
+  if (n === 0) {
+    for (let j = start; j < endB; j++) ops.push(['+', b[j]!]);
+  } else if (m === 0) {
+    for (let i = start; i < endA; i++) ops.push(['-', a[i]!]);
+  } else if (n === 1 || m === 1) {
+    const empty = new Uint32Array(0);
+    hirschberg(a, start, endA, b, start, endB, empty, empty, ops);
+  } else if ((n + 1) * (m + 1) <= EXACT_DP_CELLS) {
+    const lcs = new Uint32Array((n + 1) * (m + 1));
+    for (let i = n - 1; i >= 0; i--)
+      for (let j = m - 1; j >= 0; j--)
+        lcs[i * (m + 1) + j] =
+          a[start + i] === b[start + j]
+            ? lcs[(i + 1) * (m + 1) + j + 1]! + 1
+            : Math.max(lcs[(i + 1) * (m + 1) + j]!, lcs[i * (m + 1) + j + 1]!);
+    let i = 0;
+    let j = 0;
+    while (i < n || j < m) {
+      if (i < n && j < m && a[start + i] === b[start + j]) {
+        ops.push(['=', a[start + i]!]);
+        i++;
+        j++;
+      } else if (
+        j >= m ||
+        (i < n && lcs[(i + 1) * (m + 1) + j]! >= lcs[i * (m + 1) + j + 1]!)
+      )
+        ops.push(['-', a[start + i++]!]);
+      else ops.push(['+', b[start + j++]!]);
+    }
+  } else if (n * m <= HIRSCHBERG_CELLS) {
+    const left = new Uint32Array(m + 1);
+    const right = new Uint32Array(m + 1);
+    hirschberg(a, start, endA, b, start, endB, left, right, ops);
+  } else {
+    // Very large replacements emit full deletions and additions without OOM or lost lines.
+    for (let i = start; i < endA; i++) ops.push(['-', a[i]!]);
+    for (let j = start; j < endB; j++) ops.push(['+', b[j]!]);
   }
-  for (const line of a.slice(endA)) ops.push(['=', line]);
+  for (let i = endA; i < a.length; i++) ops.push(['=', a[i]!]);
   return ops;
 }
 interface Hunk {
@@ -198,7 +319,6 @@ function range(start: number, length: number): string {
 function fileDiff(before: string, after: string): Row[] {
   const oldLines = splitKeep(before);
   const newLines = splitKeep(after);
-  if (oldLines.length + newLines.length > MAX_CHANGE_LINES * 2) return [];
   const rows: Row[] = [];
   for (const hunk of hunks(editScript(oldLines, newLines))) {
     rows.push(
@@ -230,46 +350,26 @@ function fileDiff(before: string, after: string): Row[] {
       }
     }
   }
-  return limit(rows);
-}
-function limit(rows: Row[]): Row[] {
-  if (rows.length <= MAX_CHANGE_LINES) return rows;
-  return [
-    ...rows.slice(0, MAX_CHANGE_LINES),
-    row(
-      `… +${rows.length - MAX_CHANGE_LINES} change lines not captured for display`,
-    ),
-  ];
+  return rows;
 }
 /** The change as the call states it, when the file itself cannot be read. */
 function statedChange(name: string, args: Record<string, unknown>): Row[] {
   if (name === 'write_file') {
     const content = args.content;
-    if (typeof content !== 'string') return [];
-    if (!content || content.length > MAX_CHANGE_CHARS) return [];
-    return limit(
-      content
-        .split(/\r\n|\n|\r/)
-        .slice(0, content.match(/(?:\r\n|\n|\r)$/) ? -1 : undefined)
-        .map((line, index) =>
-          row(`+${String(index + 1).padStart(3)}  ${line}`, 'added'),
-        ),
-    );
+    if (typeof content !== 'string' || !content) return [];
+    return content
+      .split(/\r\n|\n|\r/)
+      .slice(0, content.match(/(?:\r\n|\n|\r)$/) ? -1 : undefined)
+      .map((line, index) =>
+        row(`+${String(index + 1).padStart(3)}  ${line}`, 'added'),
+      );
   }
   if (name === 'edit_file') {
     const old = text(args, 'old_string', 'oldString');
     const replacement = text(args, 'new_string', 'newString');
     if (typeof old !== 'string' || typeof replacement !== 'string') return [];
-    if (old.length + replacement.length > MAX_CHANGE_CHARS)
-      return [
-        row(
-          `Replacement exceeds ${MAX_CHANGE_CHARS} characters; preview omitted`,
-        ),
-      ];
     const oldLines = splitKeep(old);
     const newLines = splitKeep(replacement);
-    if (oldLines.length + newLines.length > MAX_CHANGE_LINES * 2)
-      return [row('Replacement has too many lines; preview omitted')];
     const parts = hunks(editScript(oldLines, newLines));
     if (!parts.length) return [];
     const rows = [row('@@ replacement @@')];
@@ -282,34 +382,28 @@ function statedChange(name: string, args: Record<string, unknown>): Row[] {
             kind === '+' ? 'added' : kind === '-' ? 'removed' : undefined,
           ),
         );
-    return limit(rows);
+    return rows;
   }
   if (name === 'apply_patch') {
     const patch = args.patchText;
     if (typeof patch !== 'string') return [];
-    if (patch.length > MAX_CHANGE_CHARS)
-      return [
-        row(`Patch exceeds ${MAX_CHANGE_CHARS} characters; preview omitted`),
-      ];
     const body = patch
       .split('*** Begin Patch')
       .at(-1)!
       .split('*** End Patch')[0]!;
-    return limit(
-      body
-        .split(/\r\n|\n|\r/)
-        .filter(Boolean)
-        .map((line) =>
-          row(
-            line,
-            line.startsWith('+')
-              ? 'added'
-              : line.startsWith('-')
-                ? 'removed'
-                : undefined,
-          ),
+    return body
+      .split(/\r\n|\n|\r/)
+      .filter(Boolean)
+      .map((line) =>
+        row(
+          line,
+          line.startsWith('+')
+            ? 'added'
+            : line.startsWith('-')
+              ? 'removed'
+              : undefined,
         ),
-    );
+      );
   }
   return [];
 }
@@ -322,7 +416,7 @@ function fileText(
     const target = resolve(path);
     if (!existsSync(target)) return '';
     const stat = statSync(target);
-    if (!stat.isFile() || stat.size > MAX_CHANGE_CHARS) return undefined;
+    if (!stat.isFile()) return undefined;
     return new TextDecoder('utf-8', { fatal: true }).decode(
       readFileSync(target),
     );

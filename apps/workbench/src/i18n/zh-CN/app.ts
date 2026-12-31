@@ -16,14 +16,14 @@ export const app: Record<string, string> = {
   inspector: '检查器',
   'global search': '全局搜索',
   'sessions, files, pages or past messages': '会话、文件、页面或以往消息',
-  'plugin page': '插件页面',
+  'plugin page': '连接页面',
   'session · {workspace}': '会话 · {workspace}',
   page: '页面',
   file: '文件',
   'message history': '消息记录',
   'no results': '无结果',
   // the main view
-  'plugin disabled': '插件已停用',
+  'plugin disabled': '连接已停用',
   'Records and execution state have been preserved.':
     '记录和执行状态都已保留。',
   'manage interface components': '管理界面组件',

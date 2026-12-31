@@ -777,19 +777,6 @@ function parse(
       }
       return null;
     },
-    listSelectors(prefix = '', options = {}) {
-      const limit = options.limit ?? Number.POSITIVE_INFINITY;
-      const out: string[] = [];
-      for (const [isSection, index] of order) {
-        if (out.length >= limit) break;
-        const selector = isSection
-          ? sections[index]!.selector
-          : blocks[index]!.selector;
-        if (selector !== null && selector.startsWith(prefix))
-          out.push(selector);
-      }
-      return out;
-    },
     [QUOTATION_UNITS]() {
       // Sections and blocks in document order, each a slice of the text without NUL; a section encloses its blocks
       // and subsections, so a sentence across two blocks resolves to the section around them.

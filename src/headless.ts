@@ -5,29 +5,27 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { rpcJob } from './rpc_codec.js';
 import type { Message, Usage } from './types.js';
 import { NotListedError } from './opencode.js';
-import {
-  answerJobsBeforeLeaving,
-  jobWaitMs,
-  turnsStartedByJobs,
-} from './job_wake.js';
+import { answerJobsBeforeLeaving, jobWaitMs } from './job_wake.js';
 import {
   automationText,
   type AutomationNotice,
 } from './session_automation_text.js';
 import { isGoalPrompt } from './session_goal.js';
 import { spacedCommand } from './tui/slash_commands.js';
+import { ModelCompletionFailure } from './model_completion.js';
 import { UsageError } from './usage_error.js';
 /** What a goal's line in the conversation tells, for a program: how it stands after the event. */
 function goalRecord(
   notice: AutomationNotice,
 ): Record<string, unknown> | undefined {
   if (notice.kind !== 'goal') return undefined;
-  const { event, by, was, goal } = notice;
+  const { event, by, was, goal, unreadable } = notice;
   return {
     type: 'goal',
     event,
     ...(by ? { by } : {}),
     ...(was === undefined ? {} : { was }),
+    ...(unreadable ? { unreadable } : {}),
     ...goal,
   };
 }
@@ -222,23 +220,23 @@ function argSummary(name: string, values: Record<string, unknown>): string {
     }
     return '';
   }
-  const { kind, name: named, batch, autoid } = values;
+  const { kind, name: named, batch, item_id } = values;
   if (typeof kind === 'string' && kind && typeof named === 'string' && named)
     return clip(`kind=${kind}, name='${named}'`);
   if (
     typeof batch === 'string' &&
     batch &&
-    autoid !== undefined &&
-    autoid !== null &&
-    autoid !== ''
+    item_id !== undefined &&
+    item_id !== null &&
+    item_id !== ''
   )
-    return clip(`${batch} · ${String(autoid)}`);
+    return clip(`${batch} · ${String(item_id)}`);
   for (const key of [
     'file_path',
     'path',
     'name',
     'batch',
-    'autoid',
+    'item_id',
     'query',
     'pattern',
   ]) {
@@ -314,9 +312,7 @@ export class HeadlessProgress {
         );
       } else if (!subagent) {
         const first = output.split('\n')[0];
-        this.say(
-          `  ⎿ ${first ? Array.from(first).slice(0, 100).join('') : 'failed'}`,
-        );
+        this.say(`  ⎿ ${first || 'failed'}`);
       }
     } else if (
       event.kind === 'info' &&
@@ -376,15 +372,6 @@ export class HeadlessProgress {
   finish(): void {
     if (this.verbose || this.notRun) this.write(this.summary());
   }
-  /**
-   * The notices print mode left unread, because jobs had started as many turns in a row as they may: nobody is left
-   * to be told by a conversation, so the jobs and the limit are said here, always, on one line.
-   */
-  unreadNotices(jobs: string[], most: number): void {
-    this.write(
-      `Notices not read after ${turnsStartedByJobs(most)} (CIRCLE_JOB_WAKES sets the limit): ${jobs.join(', ')}.`,
-    );
-  }
 }
 export interface HeadlessOptions {
   json?: boolean;
@@ -430,6 +417,14 @@ export async function runPrint(
 ): Promise<number> {
   const progress =
     options.progress ?? new HeadlessProgress(options.verbose, options.yolo);
+  const errorLine = (code: string | undefined, text: string) => {
+    const lookup =
+      options.verbose || options.json || !code ? undefined : runtime.messages;
+    const indexed = lookup?.('circle.' + code);
+    process.stderr.write(
+      (indexed ? `${indexed}\n✖ ${text}` : '✖ ' + text) + '\n',
+    );
+  };
   let answer = '';
   /** Set by a goal: whether it ended as it should counts, not whether there is an answer. */
   let code: number | undefined;
@@ -494,14 +489,15 @@ export async function runPrint(
           )?.content ?? '';
       if (code) {
         const why = goal?.pause?.reason ?? goal?.review?.reason;
-        process.stderr.write(
-          `✖ goal ${goal?.status ?? 'stopped'}${why ? ` · ${why}` : ''}\n`,
+        errorLine(
+          goal ? 'goal_not_completed' : undefined,
+          `goal ${goal?.status ?? 'status unknown'}${why ? ` · ${why}` : ''}`,
         );
         break;
       }
     }
     if (options.waitJobs !== false && !code) {
-      const left = await answerJobsBeforeLeaving(runtime, {
+      await answerJobsBeforeLeaving(runtime, {
         delay: (ms) => delay(ms, undefined, { signal: waiting.signal }),
         carryOn: () => {
           waiting.signal.throwIfAborted();
@@ -512,14 +508,6 @@ export async function runPrint(
           if (later !== undefined) answer = later;
         },
       });
-      // Standard output stays the last answer; the notices that were not read are told on standard error
-      if (left?.why === 'limit')
-        progress.unreadNotices(
-          runtime.jobs
-            .waitingNotices(runtime.session.id)
-            .map((notice) => notice.id),
-          left.most,
-        );
     }
   } catch (error) {
     const stopped = waiting.signal.aborted;
@@ -530,7 +518,16 @@ export async function runPrint(
         : error instanceof Error
           ? error.message
           : String(error);
-    process.stderr.write(`✖ ${message}\n`);
+    errorLine(
+      stopped
+        ? 'turn_interrupted'
+        : error instanceof UsageError
+          ? 'invalid_command'
+          : error instanceof ModelCompletionFailure
+            ? 'turn_failed'
+            : undefined,
+      message,
+    );
     if (error instanceof UsageError) return 2;
     return message === 'Interrupted' ? 130 : 1;
   } finally {

@@ -1,20 +1,13 @@
 import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, posix, relative, sep } from 'node:path';
 import { AUTO_MEMORY_FOLDER } from './paths.js';
-import {
-  filesUnder,
-  partNote,
-  SearchClock,
-  WALK_LIMITS,
-} from './folder_walk.js';
+import { filesUnder, SearchClock } from './folder_walk.js';
 import { isNamedFolder, type Sandbox } from './sandbox.js';
 import type { ToolContext } from './types.js';
 import { MAX_LINE_CHARS } from './file_read.js';
-import { MAX_SECRET, shownPart, wholeUpTo } from './secrets.js';
+import { shownPart } from './secrets.js';
 
-export const GREP_DEFAULT_MAX_COUNT = 1000;
 const GREP_WINDOW_CHARS = 240;
-const GREP_WINDOWS = 5;
 const lowSurrogate = (text: string, at: number): boolean =>
   /[\uDC00-\uDFFF]/.test(text[at] ?? '');
 export function matchedLine(
@@ -36,9 +29,7 @@ export function matchedLine(
       found.set(at, Math.max(pattern.length, found.get(at) ?? 0));
   const hits = found.size;
   const windows: string[] = [];
-  for (const [at, size] of [...found]
-    .sort(([one], [other]) => one - other)
-    .slice(0, GREP_WINDOWS)) {
+  for (const [at, size] of [...found].sort(([one], [other]) => one - other)) {
     let start = Math.max(0, at - GREP_WINDOW_CHARS);
     if (lowSurrogate(line, start)) start--;
     let end = Math.min(line.length, at + size + GREP_WINDOW_CHARS);
@@ -48,21 +39,15 @@ export function matchedLine(
       `    char_offset ${offset}: ${start > 0 ? '…' : ''}${shownPart(line, start, end, shown)}${end < line.length ? '…' : ''}`,
     );
   }
-  return `[line of ${length} characters with ${hits} match${hits === 1 ? '' : 'es'}${hits > windows.length ? `, the first ${windows.length} shown` : ''}; read_file with char_offset and char_limit reads more of it]\n${windows.join('\n')}`;
+  return `[line of ${length} characters with ${hits} match${hits === 1 ? '' : 'es'}; read_file with char_offset and char_limit reads more of it]\n${windows.join('\n')}`;
 }
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-/** What an answer may come to with its notes. A longer one is put aside, and the model is sent its two ends alone. */
-const RESULT_LIMIT = 20000 * 4;
-const TRUNCATION_GUIDANCE =
-  '... [results truncated, try being more specific with your parameters]';
 export const GREP_TRUNCATION_NOTE =
   'Note: the search stopped early at the maximum match count. ' +
   'The matches above are valid but incomplete. Narrow the search (a more specific pattern or a ' +
   'narrower path), or raise max_count, to see the rest.';
-const SKIP_REASONS = ['too_big', 'not_utf8', 'unreadable'] as const;
+const SKIP_REASONS = ['not_utf8', 'unreadable'] as const;
 type SkipReason = (typeof SKIP_REASONS)[number];
 const SKIP_LABELS: Record<SkipReason, string> = {
-  too_big: `over the ${MAX_FILE_BYTES / (1024 * 1024)} MB limit`,
   not_utf8: 'not UTF-8 text',
   unreadable: 'not readable',
 };
@@ -145,7 +130,6 @@ function spelledIn(line: string, folded: string[][]): string | undefined {
   }
   return undefined;
 }
-const SPELLINGS = 3;
 /** How long a search that found nothing looks for the text in another case. */
 const OTHER_CASE_MS = 1000;
 function otherCaseNote(
@@ -156,12 +140,10 @@ function otherCaseNote(
 ): string {
   const many = (count: number, one: string): string =>
     `${count} ${one}${count === 1 ? '' : 's'}`;
-  const shown = [...as].slice(0, SPELLINGS).map((text) => `\`${text}\``);
-  const more = as.size - shown.length;
+  const shown = [...as].map((text) => `\`${text}\``);
   return (
     `Note: the search is case-sensitive. Ignoring case, ${whole ? '' : 'at least '}${many(lines, 'line')} in ` +
-    `${many(files, 'file')} would match, written ${shown.join(', ')}` +
-    `${more > 0 ? ` and ${many(more, 'other way')}` : ''}.`
+    `${many(files, 'file')} would match, written ${shown.join(', ')}.`
   );
 }
 /** The first piece of each alternative that a line holds. */
@@ -208,7 +190,8 @@ export const GREP_SCHEMA: Record<string, unknown> = {
     max_count: {
       type: 'integer',
       minimum: 1,
-      description: `Cap on matches across all files, ${GREP_DEFAULT_MAX_COUNT} unless set. A hit cap truncates and says so.`,
+      description:
+        'Optional cap on matches across all files; all matches are returned unless set. A hit cap truncates and says so.',
     },
   },
   required: ['pattern'],
@@ -226,23 +209,6 @@ function includeMatcher(pattern: string): (rel: string) => boolean {
 
 function looksLikeRegex(pattern: string): boolean {
   return /\||\.\*|\.\+|\\[.wWdDsSbB(){}[\]|+*?^$]/.test(pattern);
-}
-
-function truncate(
-  text: string,
-  limit: number,
-  shown: (text: string) => string = (text) => text,
-): string {
-  // As the model reads it: a name can be longer than its value
-  if (Math.max(text.length, shown(text).length) <= limit) return text;
-  const room = Math.max(0, limit - TRUNCATION_GUIDANCE.length - 1);
-  let kept = room;
-  for (;;) {
-    const { length } = shown(text.slice(0, kept));
-    if (length <= room) break;
-    kept = Math.min(kept - 1, Math.floor((kept * room) / length));
-  }
-  return `${text.slice(0, wholeUpTo(text, kept, shown))}\n${TRUNCATION_GUIDANCE}`;
 }
 
 function inside(root: string, path: string): string | undefined {
@@ -309,11 +275,9 @@ export function readSearchableFile(
       if (target.isDirectory()) return { excluded: true };
       // A pipe would be waited on for good
       if (!target.isFile()) return { skip: 'unreadable' };
-      if (target.size > MAX_FILE_BYTES) return { skip: 'too_big' };
       data = readFileSync(real);
     } else {
       if (!info.isFile() && !info.isDirectory()) return { skip: 'unreadable' };
-      if (info.size > MAX_FILE_BYTES) return { skip: 'too_big' };
       data = readFileSync(file);
     }
     if (data.includes(0)) return { excluded: true, as: 'a binary file' };
@@ -352,9 +316,9 @@ export async function grepSearch(
     );
   const cap =
     args.max_count === undefined || args.max_count === null
-      ? GREP_DEFAULT_MAX_COUNT
+      ? Infinity
       : Number(args.max_count);
-  if (!Number.isInteger(cap) || cap < 1)
+  if (cap !== Infinity && (!Number.isInteger(cap) || cap < 1))
     throw new Error('max_count must be a positive integer');
   const matcher =
     typeof args.glob === 'string' && args.glob
@@ -363,23 +327,15 @@ export async function grepSearch(
   const base = sandbox.resolvePath(
     typeof args.path === 'string' && args.path ? args.path : '.',
   );
-  const clock = new SearchClock(WALK_LIMITS, signal);
+  const clock = new SearchClock(signal);
   let files: string[] = [];
-  /** The folder holds more than the search went through. */
-  let part = false;
   let root = base;
   let directory = false;
   try {
     if (statSync(base).isDirectory()) {
       directory = true;
       root = realpathSync(base);
-      ({ files, stopped: part } = await filesUnder(
-        '**/*',
-        root,
-        clock,
-        signal,
-        true,
-      ));
+      ({ files } = await filesUnder('**/*', root, signal, true));
       const kept: string[] = [];
       for (const rel of files) {
         await clock.pause();
@@ -401,12 +357,10 @@ export async function grepSearch(
   /** The lines that match, by file: the number of each and, where they are shown, how. */
   const results = new Map<string, [number, string][]>();
   const counts: Record<SkipReason, number> = {
-    too_big: 0,
     not_utf8: 0,
     unreadable: 0,
   };
   let total = 0;
-  let room = RESULT_LIMIT + 2 * MAX_SECRET;
   let truncated = false;
   let excluded: string | undefined;
   const search = async (alternatives: string[][]): Promise<void> => {
@@ -418,10 +372,6 @@ export async function grepSearch(
     for (const reason of SKIP_REASONS) counts[reason] = 0;
     for (const file of files) {
       await clock.pause();
-      if (clock.over) {
-        part = true;
-        return;
-      }
       const read = readSearchableFile(sandbox, file, root, directory);
       if ('excluded' in read) {
         excluded = read.as;
@@ -455,13 +405,11 @@ export async function grepSearch(
           return;
         }
         if (!results.has(shown)) results.set(shown, []);
-        // A copy: a part of a text keeps the whole of it in memory. No more of them than fit
-        // into the answer, which has the files in this order
+        // A copy: a part of a text keeps the whole of it in memory.
         const row =
-          mode === 'content' && room >= 0
+          mode === 'content'
             ? Buffer.from(matchedLine(line, held, shownText)).toString()
             : '';
-        room -= row.length;
         results.get(shown)!.push([index + 1, row]);
         total++;
       }
@@ -487,7 +435,7 @@ export async function grepSearch(
     let whole = true;
     for (const file of files) {
       await clock.pause();
-      if (Date.now() > until || clock.over) {
+      if (Date.now() > until) {
         whole = false;
         break;
       }
@@ -511,14 +459,9 @@ export async function grepSearch(
   if (!directory && !results.size) {
     const reason = SKIP_REASONS.find((reason) => counts[reason] > 0);
     if (reason || excluded)
-      return (
-        notSearched(
-          show(base),
-          `is ${reason ? SKIP_LABELS[reason] : excluded}`,
-        ) +
-        (reason === 'too_big'
-          ? ' Read the part you need with read_file (offset and limit).'
-          : '')
+      return notSearched(
+        show(base),
+        `is ${reason ? SKIP_LABELS[reason] : excluded}`,
       );
   }
   let body: string;
@@ -531,24 +474,14 @@ export async function grepSearch(
       .join('\n');
   else {
     const rows: string[] = [];
-    // No further than the cut below looks
-    let room = RESULT_LIMIT + 2 * MAX_SECRET;
-    const add = (row: string) => {
-      rows.push(row);
-      room -= row.length + 1;
-    };
     for (const path of paths) {
-      if (room < 0) break;
-      add(`${path}:`);
-      for (const [line, row] of results.get(path)!) {
-        if (room < 0) break;
-        add(`  ${line}: ${row}`);
-      }
+      rows.push(`${path}:`);
+      for (const [line, row] of results.get(path)!)
+        rows.push(`  ${line}: ${row}`);
     }
     body = rows.join('\n');
   }
   const notes: string[] = [];
-  if (part) notes.push(partNote(clock));
   const missed = notSearchedNote(counts);
   if (missed) notes.push(missed);
   if (truncated) notes.push(GREP_TRUNCATION_NOTE);
@@ -564,5 +497,5 @@ export async function grepSearch(
     if (other) notes.push(other);
   }
   const after = notes.length ? `\n\n${notes.join('\n\n')}` : '';
-  return truncate(body, RESULT_LIMIT - after.length, shownText) + after;
+  return body + after;
 }

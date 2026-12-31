@@ -12,7 +12,7 @@ import { useRuntime } from '../app/context';
 import { Button, Modal, FIELD, OptionRow, SECTION } from '../components/common';
 import { t } from '../i18n';
 
-const NAME = /^[A-Z][A-Z0-9_]{0,63}$/;
+const NAME = /^[A-Z][A-Z0-9_]*$/;
 const MASK = '••••••••';
 // A name like these is a password's: the dialog keeps it secret unless told otherwise
 const SECRET_NAME =

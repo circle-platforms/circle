@@ -26,10 +26,6 @@ export const ACTIONS: Record<string, string> = {
   'job.background': 'ctrl+b',
   newline: 'ctrl+j',
 };
-// Names that development builds before 1.0 used.
-const ALIASES: Record<string, string> = {
-  'command.background': 'job.background',
-};
 export function loadRemap(home = circleHome()): {
   remap: Record<string, string>;
   problems: string[];
@@ -53,7 +49,7 @@ export function loadRemap(home = circleHome()): {
       problems: ['keybindings.json should be an object of action: key'],
     };
   for (const [action, value] of Object.entries(raw)) {
-    const key = ACTIONS[ALIASES[action] ?? action];
+    const key = ACTIONS[action];
     if (!key) {
       problems.push(`unknown action '${action}' in keybindings.json`);
       continue;

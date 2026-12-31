@@ -12,12 +12,20 @@ import {
   progressClass,
 } from 'circle-design/components/progress';
 import { BASE } from 'circle-design/base';
+import { pickNoticeLine } from '../model/indexed-line';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowDownToLine, RotateCw } from 'lucide-react';
 import type { UpdateAction, UpdateState } from '../../../desktop/src/contracts';
+import { formatDesktopError } from '../model/desktop-error-text';
 import { desktopHost } from '../host';
 import { useRuntime } from '../app/context';
-import { Button, ConfirmMain, CopyableText, Modal } from '../components/common';
+import {
+  Button,
+  ConfirmMain,
+  CopyableText,
+  Modal,
+  TechDetails,
+} from '../components/common';
 import { t } from '../i18n';
 import { updateActions } from './update-actions';
 
@@ -122,6 +130,14 @@ export function VersionRequirementBanner() {
     }
   }, [autoTrigger, requirement, state, held]);
   if (!active || !requirement) return null;
+  const summary =
+    state?.phase === 'failed'
+      ? pickNoticeLine(snapshot.runtime, 'update_failed')
+      : requirement.status === 'updating'
+        ? pickNoticeLine(snapshot.runtime, 'update_started')
+        : requirement.status === 'pending'
+          ? pickNoticeLine(snapshot.runtime, 'update_required')
+          : undefined;
   const text =
     requirement.status === 'updating'
       ? t(
@@ -154,7 +170,13 @@ export function VersionRequirementBanner() {
             { version: state.version },
           )
         : state?.phase === 'failed'
-          ? t('update failed: {error}', { error: state.error })
+          ? state.errorNumber !== undefined
+            ? formatDesktopError({
+                message: state.error,
+                errorNumber: state.errorNumber,
+                errorLevel: state.errorLevel ?? 'error',
+              }).inline
+            : t('update failed: {error}', { error: state.error })
           : state?.phase === 'installing'
             ? t('restarting…')
             : '';
@@ -170,18 +192,30 @@ export function VersionRequirementBanner() {
           size={16}
           aria-hidden="true"
         />
-        <p className={`${BANNER_PARTS.body} version-requirement-banner-text`}>
-          <span className={BANNER_PARTS.title} role="status">
-            {text}
-          </span>
-          {meta && (
+        <div className={`${BANNER_PARTS.body} version-requirement-banner-text`}>
+          {summary ? (
+            <TechDetails
+              summary={
+                <span className={BANNER_PARTS.title} role="status">
+                  {summary}
+                </span>
+              }
+            >
+              {text} {state?.phase === 'failed' && meta}
+            </TechDetails>
+          ) : (
+            <span className={BANNER_PARTS.title} role="status">
+              {text}
+            </span>
+          )}
+          {meta && !(summary && state?.phase === 'failed') && (
             <span
               className={`${BANNER_PARTS.text} version-requirement-banner-meta`}
             >
               {meta}
             </span>
           )}
-        </p>
+        </div>
         <div
           className={`${BANNER_PARTS.actions} version-requirement-banner-actions`}
         >
@@ -362,7 +396,13 @@ export function UpdateControl() {
               : state.phase === 'installing'
                 ? t('restarting…')
                 : state.phase === 'failed'
-                  ? t('update failed: {error}', { error: state.error })
+                  ? state.errorNumber !== undefined
+                    ? formatDesktopError({
+                        message: state.error,
+                        errorNumber: state.errorNumber,
+                        errorLevel: state.errorLevel ?? 'error',
+                      }).inline
+                    : t('update failed: {error}', { error: state.error })
                   : '';
   return (
     <div className="update-control" data-phase={state.phase}>

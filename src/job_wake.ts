@@ -2,11 +2,7 @@ import { isModelFailure } from './model_guard.js';
 import type { AgentRuntime } from './runtime.js';
 import type { JobHold } from './job_notice_words.js';
 
-export {
-  turnsStartedByJobs,
-  waitingSentence,
-  type JobHold,
-} from './job_notice_words.js';
+export { waitingSentence, type JobHold } from './job_notice_words.js';
 
 export interface JobWakeHost {
   hasNotice(): boolean;
@@ -18,28 +14,16 @@ export interface JobWakeHost {
 }
 
 const SETTLE_MS = 1000;
-// Bounded at 20 so multi-stage job chains complete without allowing runaway wake loops.
-const MOST_WAKES_IN_A_ROW = 20;
-export function mostWakesInARow(
-  env: Record<string, string | undefined> = process.env,
-): number {
-  const configured = Number(env.CIRCLE_JOB_WAKES);
-  return Number.isInteger(configured) && configured >= 1
-    ? configured
-    : MOST_WAKES_IN_A_ROW;
-}
 const RETRY_AFTER_MS = [15_000, 60_000, 240_000];
 
 export class JobWake {
   private timer?: ReturnType<typeof setTimeout>;
   private settleAt = 0;
-  private wakes = 0;
   private held = false;
   private failures = 0;
   private retryAt = 0;
   private owed = false;
   private told = false;
-  private readonly most = mostWakesInARow();
   constructor(
     private readonly host: JobWakeHost,
     private readonly options: { timed: boolean } = { timed: true },
@@ -50,14 +34,8 @@ export class JobWake {
   /** A turn is to read what ended: it has been held up only for a moment. */
   get due(): boolean {
     return (
-      !this.held &&
-      this.wakes < this.most &&
-      !this.host.closed() &&
-      (this.owed || this.host.hasNotice())
+      !this.held && !this.host.closed() && (this.owed || this.host.hasNotice())
     );
-  }
-  get wakesInARow(): number {
-    return this.wakes;
   }
   jobEnded(): void {
     this.settleAt = Date.now() + SETTLE_MS;
@@ -69,18 +47,14 @@ export class JobWake {
   }
   personSent(): void {
     this.held = false;
-    this.wakes = 0;
     this.failures = 0;
     this.retryAt = 0;
     this.owed = false;
     this.told = false;
   }
-  countWake(): void {
-    this.wakes++;
-  }
   check(): void {
     if (this.host.closed()) return;
-    if (this.held || this.wakes >= this.most) {
+    if (this.held) {
       if (this.host.hasNotice()) this.hold();
       return;
     }
@@ -90,7 +64,6 @@ export class JobWake {
       this.look();
       return;
     }
-    this.wakes++;
     void this.host.start(this.owed).then(
       () => {
         this.failures = 0;
@@ -106,8 +79,6 @@ export class JobWake {
           if (this.host.holding) this.look();
           return;
         }
-        // Failed wake turns do not count toward the consecutive wake cap.
-        this.wakes--;
         this.owed = true;
         this.retryAt = Date.now() + wait;
         this.look();
@@ -120,10 +91,7 @@ export class JobWake {
       this.look();
       return;
     }
-    this.told =
-      this.host.holding(
-        this.held ? { why: 'stopped' } : { why: 'limit', most: this.most },
-      ) !== false;
+    this.told = this.host.holding({ why: 'stopped' }) !== false;
     if (!this.told) this.look();
   }
   private look(): void {
@@ -160,39 +128,43 @@ export async function answerJobsBeforeLeaving(
     delay: (ms: number) => Promise<unknown>;
     wake: () => Promise<void>;
     carryOn?: () => boolean;
-    wakesSoFar?: number;
   },
-): Promise<JobHold | undefined> {
+): Promise<void> {
   const carryOn = options.carryOn ?? (() => true);
-  const deadline = Date.now() + jobWaitMs();
+  let deadline = Date.now() + jobWaitMs();
   for (const job of runtime.jobs
     .list()
     .filter((job) => job.kind === 'adopted' && job.status === 'running'))
     await runtime.jobs.stop(job.id, 'exit');
-  let wakes = options.wakesSoFar ?? 0;
   // A workflow run can last for hours, far past the window that ends the wait for other jobs, and
   // stopping it there cancels the agents that still run. While one runs and CIRCLE_JOB_WAIT is not
   // set, the wait lasts until the run ends or carryOn stops it; an explicit CIRCLE_JOB_WAIT applies
-  // to every job, a workflow's included.
-  let workflowDeadline = deadline;
+  // to every job, a workflow's included. Recompute the wait deadline after each wake so a workflow
+  // or job started in a wake turn is not stopped by an earlier deadline.
+  const waitDeadline = (base: number): number =>
+    process.env.CIRCLE_JOB_WAIT === undefined &&
+    runtime.jobs
+      .list(runtime.session.id)
+      .some(
+        (job) =>
+          job.status === 'running' && job.startedBy !== 'user' && job.workflow,
+      )
+      ? Number.POSITIVE_INFINITY
+      : base;
+  let workflowDeadline = waitDeadline(deadline);
   while (Date.now() < workflowDeadline && carryOn()) {
     if (runtime.jobs.hasNotices(runtime.session.id, true)) {
-      const most = mostWakesInARow();
-      if (wakes >= most) return { why: 'limit', most };
       await options.delay(SETTLE_MS);
       if (!carryOn()) return;
-      wakes++;
       await options.wake();
+      deadline = Date.now() + jobWaitMs();
+      workflowDeadline = waitDeadline(deadline);
     } else {
       const running = runtime.jobs
         .list(runtime.session.id)
         .filter((job) => job.status === 'running' && job.startedBy !== 'user');
       if (!running.length) return;
-      workflowDeadline =
-        process.env.CIRCLE_JOB_WAIT === undefined &&
-        running.some((job) => job.workflow)
-          ? Number.POSITIVE_INFINITY
-          : deadline;
+      workflowDeadline = waitDeadline(deadline);
       if (Date.now() >= workflowDeadline) return;
       await options.delay(50);
     }

@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { IndexedError, installedMessages } from './message_index.js';
 import { UsageError } from './usage_error.js';
 import { INSTALL_SCHEMA, validRepo } from './install_layout.js';
 import { inside, runningFrom, type Run } from './install_processes.js';
@@ -173,13 +174,14 @@ export async function uninstallInstalled(
   if (args.includes('--help') || args.includes('-h')) {
     out.write(
       [
-        'usage: circle uninstall [--purge] [--yes]',
+        'usage: circle uninstall [--purge] [--yes] [--verbose]',
         '',
         'Remove this Circle installation: the circle command, every installed',
         'version, the installation receipt, and the PATH lines the installer added.',
         'Sessions, settings and credentials stay in the data folder.',
         'circle uninstall --purge deletes that folder too.',
         '--yes skips the confirmation.',
+        '--verbose prints full messages.',
         '',
       ].join('\n'),
     );
@@ -187,13 +189,19 @@ export async function uninstallInstalled(
   }
   let purge = false;
   let yes = false;
+  let verbose = false;
   for (const arg of args)
     if (arg === '--purge') purge = true;
     else if (arg === '--yes' || arg === '-y') yes = true;
-    else throw new UsageError('usage: circle uninstall [--purge] [--yes]');
+    else if (arg === '--verbose') verbose = true;
+    else
+      throw new UsageError(
+        'usage: circle uninstall [--purge] [--yes] [--verbose]',
+      );
   const prefix = env.CIRCLE_INSTALL_PREFIX;
   if (!prefix)
-    throw new Error(
+    throw new IndexedError(
+      'installation_change_unavailable',
       'circle uninstall requires an installer-managed installation',
     );
   let receipt: { schema: string; repo: string; binDir: string; prefix: string };
@@ -201,7 +209,12 @@ export async function uninstallInstalled(
     receipt = JSON.parse(
       readFileSync(join(prefix, 'installation.json'), 'utf8'),
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      throw new IndexedError(
+        'installation_damaged',
+        'invalid installation receipt',
+      );
     // Uninstall is also the way out of a broken installation, so a receipt that cannot be
     // read still has to say what is wrong.
     throw new Error('invalid installation receipt');
@@ -218,12 +231,18 @@ export async function uninstallInstalled(
   // Any kept version may uninstall the whole installation, not only the active one; unlike
   // update, a broken release is no reason to stop — that is when people uninstall.
   if (!inside(root, join(realPrefix, 'versions')))
-    throw new Error('this program does not run from that installation');
+    throw new IndexedError(
+      'installation_change_unavailable',
+      'this program does not run from that installation',
+    );
   const home = env.HOME || env.USERPROFILE || '';
   const dataHome =
     deps.dataHome ?? circleHome(env.CIRCLE_HOME?.trim() || undefined);
   if (purge && resolve(dataHome) === resolve(homedir()))
-    throw new Error('--purge would delete your home folder');
+    throw new IndexedError(
+      'installation_change_unavailable',
+      '--purge would delete your home folder',
+    );
   let versions: string[] = [];
   try {
     versions = readdirSync(join(realPrefix, 'versions'));
@@ -236,7 +255,8 @@ export async function uninstallInstalled(
     run,
   );
   if (pids.length)
-    throw new Error(
+    throw new IndexedError(
+      'installation_change_unavailable',
       `circle is still running from this installation (process ${pids.join(', ')}). ` +
         'Close those sessions, then run circle uninstall again. Nothing was changed.',
     );
@@ -287,6 +307,12 @@ export async function uninstallInstalled(
       // Anything but yes keeps the installation, silently as a declined prompt elsewhere.
       if (!/^y(es)?$/i.test((answer ?? '').trim())) return 1;
     }
+    // Read the optional display index while the installation is still intact.
+    const messages =
+      out.isTTY && !verbose && home
+        ? installedMessages(join(home, '.agents', 'skills'))
+        : undefined;
+    let scheduled = false;
     const warnings: string[] = [];
     let runningFolder: string | undefined;
     // An installer default puts the launcher folder inside the prefix (Windows: <prefix>\bin).
@@ -341,6 +367,7 @@ export async function uninstallInstalled(
           '-Command',
           script,
         ]);
+        scheduled = true;
       } catch (error) {
         warnings.push(
           `could not schedule the removal of ${[launcher, ...(runningFolder ? [runningFolder] : [])].join(' and ')}: ${
@@ -349,14 +376,19 @@ export async function uninstallInstalled(
         );
       }
     }
-    out.write(`removed circle ${VERSION}\n`);
+    const result = warnings.length
+      ? messages?.('circle.cleanup_incomplete')
+      : platform !== 'win32'
+        ? messages?.('circle.uninstall_completed')
+        : undefined;
+    const removedDetail = `removed circle ${VERSION}`;
+    out.write((result ? `${result} · ${removedDetail}` : removedDetail) + '\n');
     if (purge) out.write(`removed the data folder ${dataHome}\n`);
     else
       out.write(
         `kept the data folder ${dataHome}; circle uninstall --purge removes it too\n`,
       );
-    if (platform === 'win32')
-      out.write('the last files go when this session ends\n');
+    if (scheduled) out.write('the last files go when this session ends\n');
     for (const warning of warnings) out.write(`warning: ${warning}\n`);
     return 0;
   } finally {

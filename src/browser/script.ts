@@ -65,7 +65,6 @@ const FIELDS: Record<StepAction, string[]> = {
 };
 /** Seconds a step waits for its element or text unless it says otherwise. */
 export const DEFAULT_TIMEOUT = 10;
-const MAX_SECONDS = 600;
 
 /** The kind of a step: its one action key. */
 export const stepAction = (step: Step): StepAction =>
@@ -104,15 +103,8 @@ function locator(value: unknown, where: string): Locator {
   };
 }
 const seconds = (value: unknown, where: string, what: string) => {
-  if (
-    typeof value !== 'number' ||
-    !Number.isFinite(value) ||
-    value <= 0 ||
-    value > MAX_SECONDS
-  )
-    throw Error(
-      `${where}: ${what} is a number of seconds, up to ${MAX_SECONDS}`,
-    );
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0)
+    throw Error(`${where}: ${what} is a positive number of seconds`);
   return value;
 };
 const text = (value: unknown, where: string, what: string, empty = false) => {
@@ -208,9 +200,17 @@ export function checkStep(value: unknown, number: number): Step {
     case 'absent':
       step[action] = text(given, where, action);
       break;
-    case 'wait':
-      step.wait = seconds(given, where, 'wait');
+    case 'wait': {
+      const waitSeconds = seconds(given, where, 'wait');
+      const waitMs = waitSeconds * 1000;
+      // JS IEEE-754 safe integer precision cap on milliseconds (~285,616 years): larger waits lose precision when subtracting timer chunks.
+      if (!Number.isFinite(waitMs) || waitMs > Number.MAX_SAFE_INTEGER)
+        throw Error(
+          `${where}: wait in milliseconds exceeds Number.MAX_SAFE_INTEGER`,
+        );
+      step.wait = waitSeconds;
       break;
+    }
   }
   if (value.timeout !== undefined)
     step.timeout = seconds(value.timeout, where, 'timeout');
@@ -300,7 +300,7 @@ export function describeLocator(element: Locator): string {
 
 // ---- %NAME% in a step
 
-const ANY_NAME = /%([A-Z][A-Z0-9_]{0,63})%/g;
+const ANY_NAME = /%([A-Z][A-Z0-9_]*)%/g;
 /** Where a step's %NAME% takes its value: the replay's own, Circle's variables, its secrets. */
 export class ScriptValues {
   constructor(

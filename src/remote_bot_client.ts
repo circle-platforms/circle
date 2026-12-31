@@ -195,8 +195,6 @@ const DECISIONS: Readonly<Record<string, string>> = {
 };
 /** The contract's page of a list: at most this many conversations, and the cursor of the next page. */
 const LIST_PAGE = 100;
-/** The pages a list is read through; a member's list longer than this says there is more. */
-const LIST_PAGES = 50;
 
 interface Planned {
   wire: Record<string, unknown>;
@@ -234,7 +232,7 @@ function plan(op: Record<string, unknown>): Planned {
       },
     };
   }
-  const { action: _action, query, mindmap, after, before, ...rest } = op;
+  const { action: _action, query, file, after, before, ...rest } = op;
   const window = {
     after: instant('after', after),
     before: instant('before', before),
@@ -244,7 +242,7 @@ function plan(op: Record<string, unknown>): Planned {
       action: 'list_conversations',
       ...rest,
       ...(query !== undefined ? { query } : {}),
-      ...(mindmap !== undefined ? { mindmap } : {}),
+      ...(file !== undefined ? { file } : {}),
     },
     everyPage: true,
     ...(window.after !== undefined || window.before !== undefined
@@ -325,7 +323,12 @@ async function listed(
   const kept: ListedConversation[] = [];
   let first: Record<string, unknown> | undefined;
   let next: string | undefined;
-  for (let page = 0; page < LIST_PAGES; page++) {
+  const seenCursors = new Set<string>(
+    typeof planned.wire.cursor === 'string' && planned.wire.cursor
+      ? [planned.wire.cursor]
+      : [],
+  );
+  for (;;) {
     const result = await post(
       port,
       {
@@ -341,11 +344,16 @@ async function listed(
       ? (result.conversations as ListedConversation[])
       : [];
     kept.push(...items);
-    next =
+    const cursor =
       typeof result.nextCursor === 'string' && result.nextCursor
         ? result.nextCursor
         : undefined;
-    if (next === undefined) break;
+    if (cursor === undefined || seenCursors.has(cursor)) {
+      next = cursor !== undefined ? cursor : undefined;
+      break;
+    }
+    seenCursors.add(cursor);
+    next = cursor;
   }
   const { after, before } = planned.window ?? {};
   const conversations =

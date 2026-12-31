@@ -131,16 +131,16 @@
   max-width: 100%;
 }
 
-/* Every empty mode starts its icon at the same height and spaces its lines the same,
-   whatever comes after them (the terminal's button) and whatever box holds them (the
-   browser's page box starts under its address row). */
+/* Every empty mode centres its icon and lines both ways, whatever comes after them (the
+   terminal's button) and whatever box holds them (the browser's page box starts under its
+   address row). */
 .inspector .pane-empty {
-  justify-content: flex-start;
+  justify-content: center;
   gap: 6px;
-  padding: calc(50vh - 120px) 24px 24px;
+  padding: 24px;
 }
 .inspector .ch-browser-page > .pane-empty.browser-empty {
   inset: -48px 0 0 0;
   gap: 6px;
-  padding: calc(50vh - 120px) 24px 24px;
+  padding: 24px;
 }

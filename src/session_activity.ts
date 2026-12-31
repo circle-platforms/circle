@@ -15,7 +15,6 @@ const STATE_WORDS = new Set([
   'failed',
   'interrupted',
 ]);
-const SUMMARY_MAX_CHARS = 120;
 
 function sanitizeSummary(text: string): string | undefined {
   const clean = text
@@ -24,10 +23,7 @@ function sanitizeSummary(text: string): string | undefined {
     .trim();
   if (!clean || /^\d+$/.test(clean) || /^[0-9a-f]{7,64}$/i.test(clean))
     return undefined;
-  const chars = Array.from(clean);
-  return chars.length <= SUMMARY_MAX_CHARS
-    ? clean
-    : chars.slice(0, SUMMARY_MAX_CHARS - 1).join('') + '…';
+  return clean;
 }
 
 function stripInlineMarks(text: string): string {

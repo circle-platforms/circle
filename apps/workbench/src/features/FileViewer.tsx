@@ -6,6 +6,8 @@ import { segClass } from 'circle-design/components/segmented';
 import { tagClass } from 'circle-design/components/tag';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { BASE } from 'circle-design/base';
+import { fileNotice } from '../../../../src/file_notice';
+import { pickNoticeLine } from '../model/indexed-line';
 import { useSources } from '../components/SourceNavigation';
 import { desktopHost } from '../host';
 import { macKeyboard } from '../model/shortcuts';
@@ -21,6 +23,7 @@ import {
   Notice,
   Status,
   EMPTY_STATE,
+  TechDetails,
 } from '../components/common';
 import { t, tn } from '../i18n';
 import {
@@ -109,7 +112,9 @@ export function FileViewer({
     projected?.draft ?? projected?.content ?? '',
   );
   const [selection, setSelection] = useState<IRange>();
-  const [error, setError] = useState('');
+  const [{ error, code }, report] = useState({ error: '', code: '' });
+  const setError = (error: string, code = '') => report({ error, code });
+  const errorLine = pickNoticeLine(snapshot.runtime, code);
   const [conflict, setConflict] = useState<EditorDocument | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveQueued, setSaveQueued] = useState(false);
@@ -309,6 +314,7 @@ export function FileViewer({
             deleted && prior
               ? t('file deleted on disk; your changes are kept')
               : message,
+            fileNotice(cause),
           );
         })
         .finally(() => {
@@ -330,6 +336,7 @@ export function FileViewer({
     const failure = () =>
       setError(
         t('unsaved changes could not be backed up; keep this window open'),
+        'changes_may_be_lost',
       );
     window.addEventListener('circle-editor-change', update);
     window.addEventListener('circle-editor-persistence-error', failure);
@@ -478,7 +485,10 @@ export function FileViewer({
           };
           void readCurrent().catch((cause) => {
             if (alive && reads.get(target) === readVersion && target === path)
-              setError(String(cause instanceof Error ? cause.message : cause));
+              setError(
+                String(cause instanceof Error ? cause.message : cause),
+                fileNotice(cause),
+              );
           });
         }
       });
@@ -676,7 +686,10 @@ export function FileViewer({
       }
     } catch (cause) {
       if (!selected()) return;
-      setError(String(cause instanceof Error ? cause.message : cause));
+      setError(
+        String(cause instanceof Error ? cause.message : cause),
+        all ? undefined : fileNotice(cause, true),
+      );
       try {
         const disk = await workspaceCall<EditorDocument>(
           target.sessionId,
@@ -765,15 +778,20 @@ export function FileViewer({
         </div>
       </section>
     );
+  const details = errorLine && (
+    <TechDetails summary={t('details')}>{error}</TechDetails>
+  );
   if (!document)
     return (
       <section className={DRAWER_PARTS.file}>
         <div className={`${EMPTY_STATE} empty-state`}>
-          <h3 className={EMPTY_PARTS.title}>{t('file not found')}</h3>
+          <h3 className={EMPTY_PARTS.title}>
+            {errorLine || t('file not found')}
+          </h3>
           {error && (
-            <p className={EMPTY_PARTS.text} role="alert">
-              {error}
-            </p>
+            <div className={EMPTY_PARTS.text} role="alert">
+              {details || error}
+            </div>
           )}
           <Button onClick={onClose}>{t('back to conversation')}</Button>
         </div>
@@ -855,61 +873,64 @@ export function FileViewer({
         </Button>
       </div>
       {error && (
-        <Notice
-          tone="fail"
-          page
-          role="alert"
-          className="editor-notice"
-          actions={
-            missing || moved || conflict ? (
-              <>
-                {missing && (
-                  <Button
-                    className={bannerActionClass()}
-                    disabled={readOnly || saving}
-                    onClick={() => perform(() => save(false, true))}
-                  >
-                    {t('restore file with your changes')}
-                  </Button>
-                )}
-                {moved && (
-                  <Button
-                    className={bannerActionClass()}
-                    onClick={() => {
-                      setSelection(undefined);
-                      void navigate(moved.path);
-                    }}
-                  >
-                    {t('open possible moved file: {path}', {
-                      path: moved.path,
-                    })}
-                  </Button>
-                )}
-                {conflict && (
-                  <Button
-                    className={bannerActionClass()}
-                    onClick={() => {
-                      setMode('diff');
-                      setReadingOwner(null);
-                      setDocument(conflict);
-                      setEditorDocument(workspaceId, conflict);
-                      setError(
-                        t(
-                          'file changed on disk; review the diff before saving',
-                        ),
-                      );
-                      setConflict(null);
-                    }}
-                  >
-                    {t('review disk changes')}
-                  </Button>
-                )}
-              </>
-            ) : undefined
-          }
-        >
-          {error}
-        </Notice>
+        <>
+          <Notice
+            tone="fail"
+            page
+            role="alert"
+            className="editor-notice"
+            actions={
+              missing || moved || conflict ? (
+                <>
+                  {missing && (
+                    <Button
+                      className={bannerActionClass()}
+                      disabled={readOnly || saving}
+                      onClick={() => perform(() => save(false, true))}
+                    >
+                      {t('restore file with your changes')}
+                    </Button>
+                  )}
+                  {moved && (
+                    <Button
+                      className={bannerActionClass()}
+                      onClick={() => {
+                        setSelection(undefined);
+                        void navigate(moved.path);
+                      }}
+                    >
+                      {t('open possible moved file: {path}', {
+                        path: moved.path,
+                      })}
+                    </Button>
+                  )}
+                  {conflict && (
+                    <Button
+                      className={bannerActionClass()}
+                      onClick={() => {
+                        setMode('diff');
+                        setReadingOwner(null);
+                        setDocument(conflict);
+                        setEditorDocument(workspaceId, conflict);
+                        setError(
+                          t(
+                            'file changed on disk; review the diff before saving',
+                          ),
+                        );
+                        setConflict(null);
+                      }}
+                    >
+                      {t('review disk changes')}
+                    </Button>
+                  )}
+                </>
+              ) : undefined
+            }
+          >
+            {errorLine || error}
+          </Notice>
+          {details}
+        </>
       )}
       <NativeCodeEditor
         key={`${workspaceId}:${path}`}

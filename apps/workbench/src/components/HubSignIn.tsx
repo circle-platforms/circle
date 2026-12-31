@@ -151,7 +151,6 @@ export function HubReloginForm({
             onChange={(event) => setAccount(event.target.value)}
             autoComplete="username"
             spellCheck={false}
-            maxLength={512}
             disabled={busy}
           />
         </div>
@@ -167,7 +166,6 @@ export function HubReloginForm({
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             autoComplete="current-password"
-            maxLength={2048}
             disabled={busy}
           />
         </div>

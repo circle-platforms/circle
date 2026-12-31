@@ -362,8 +362,10 @@ export function classifyCommand(
   platform: string = process.platform,
   /** Where this run's commands may name a certificate or key. Unset, nowhere. */
   keys?: KeyFolder,
+  seen: Set<string> = new Set(),
 ): Review {
-  if (depth > 3) return review('ASK_FORCED', 'nested too deep to read');
+  if (seen.has(command)) return review('ASK', 'runs a shell command');
+  seen.add(command);
   const tokens = commandTokens(command, platform);
   if (!tokens) return review('ASK_FORCED', 'command could not be parsed');
   let forced: Review | undefined;
@@ -383,7 +385,6 @@ export function classifyCommand(
         shellCode !== undefined &&
         token === shellCode &&
         keys?.covers(basename(token)) &&
-        depth < 3 &&
         commandTokens(token, platform)
       )
         continue;
@@ -423,6 +424,7 @@ export function classifyCommand(
         depth + 1,
         platform,
         keys,
+        seen,
       );
       if (nested.verdict === 'DENY') return nested;
       if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -476,6 +478,7 @@ export function classifyCommand(
             depth + 1,
             platform,
             keys,
+            seen,
           );
           if (nested.verdict === 'DENY') return nested;
           if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -490,6 +493,7 @@ export function classifyCommand(
           depth + 1,
           platform,
           keys,
+          seen,
         );
         if (nested.verdict === 'DENY') return nested;
         if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -508,6 +512,7 @@ export function classifyCommand(
           depth + 1,
           platform,
           keys,
+          seen,
         );
         if (nested.verdict === 'DENY') return nested;
         if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -567,6 +572,7 @@ export function classifyCommand(
       depth + 1,
       platform,
       keys,
+      seen,
     );
     if (nested.verdict === 'DENY') return nested;
     if (nested.verdict === 'ASK_FORCED') forced = nested;
@@ -620,9 +626,10 @@ export function criticalRemoval(
   workspace: string,
   home: string = homedir(),
   platform: string = process.platform,
-  depth = 0,
+  seen: Set<string> = new Set(),
 ): string | undefined {
-  if (depth > 3) return undefined;
+  if (seen.has(command)) return undefined;
+  seen.add(command);
   // A substitution in backquotes is read as the one in $(…) is
   const tokens = commandTokens(
     command.replace(/`([^`]*)`/g, '$($1)'),
@@ -672,7 +679,7 @@ export function criticalRemoval(
         workspace,
         home,
         platform,
-        depth + 1,
+        seen,
       );
       if (nested) return nested;
     }
@@ -695,13 +702,7 @@ export function criticalRemoval(
     }
   }
   for (const match of command.matchAll(/\$\(([^()]*)\)/g)) {
-    const nested = criticalRemoval(
-      match[1]!,
-      workspace,
-      home,
-      platform,
-      depth + 1,
-    );
+    const nested = criticalRemoval(match[1]!, workspace, home, platform, seen);
     if (nested) return nested;
   }
   return undefined;
@@ -876,7 +877,7 @@ export class ApprovalStore {
   }
   private save(thread: string, data: StoreData): void {
     mkdirSync(this.root, { recursive: true });
-    writePrivateJson(this.path(thread), { ...data, log: data.log.slice(-200) });
+    writePrivateJson(this.path(thread), data);
   }
   rules(thread: string): Rule[] {
     return this.load(thread).rules;

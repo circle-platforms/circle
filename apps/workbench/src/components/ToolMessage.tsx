@@ -385,7 +385,10 @@ function GenericToolMessage({
         >
           <Icon size={14} className={TOOLCALL_PARTS.icon} aria-hidden />
           <code className={TOOLCALL_PARTS.verb} title={tool.name}>
-            {agentToolTitle(tool.name)}
+            {(tool.resultLine || tool.resultLineZh) &&
+            tool.name.startsWith('mcp__')
+              ? tool.name.split('__').at(-1)
+              : agentToolTitle(tool.name)}
           </code>
         </button>
         {tool.filePath ? (

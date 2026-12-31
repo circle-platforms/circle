@@ -119,12 +119,6 @@ export interface HookDefinition {
   skillData?: string;
   /** PostToolUse only: the hook also gets a PNG of the page the conversation's browser shows, as a file. */
   screenshot?: boolean;
-  /**
-   * Moved from the format before this one: the hook keeps the input fields it was written for, the shell it ran in
-   * (cmd.exe on Windows), its plain-text and failure meanings, and a Stop hook its limit of blocks (`loopLimit`).
-   */
-  legacy?: boolean;
-  loopLimit?: number;
 }
 
 /** A hook the configuration defines: what `/hooks` and the settings list. */
@@ -145,11 +139,6 @@ export interface LoadedHooks {
   /** What moving hooks files of the format before this one did, said once. */
   notes: string[];
 }
-
-/** Commands are text a shell or a program gets: a NUL cannot be passed, and a page of text is not a command. */
-const MAX_COMMAND = 4000;
-/** At most this many hooks from one file. */
-const MAX_HOOKS = 1024;
 
 /**
  * A matcher as written. `*`, empty or none matches everything. Only letters, digits, `_`, `-`, spaces, commas and
@@ -218,12 +207,7 @@ function platformCommand(
 }
 
 function usableText(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    !!value.trim() &&
-    value.length <= MAX_COMMAND &&
-    !value.includes('\0')
-  );
+  return typeof value === 'string' && !!value.trim() && !value.includes('\0');
 }
 
 export interface HookOrigin {
@@ -280,13 +264,6 @@ export function parseHooks(
           : '';
       group.hooks.forEach((entry, index) => {
         const at = `${where}.hooks[${index}]`;
-        if (hooks.length >= MAX_HOOKS) {
-          if (hooks.length === MAX_HOOKS)
-            problems.push(
-              `at most ${MAX_HOOKS} hooks are loaded from one file`,
-            );
-          return;
-        }
         const read = parseHandler(entry, event as HookEvent, at, platform);
         if (typeof read === 'string') {
           problems.push(read);
@@ -377,15 +354,6 @@ function parseHandler(
   for (const field of ['statusMessage', 'name'] as const)
     if (entry[field] !== undefined && typeof entry[field] !== 'string')
       return `${at}: ${field} must be text`;
-  if (entry.legacy !== undefined && typeof entry.legacy !== 'boolean')
-    return `${at}: legacy must be true or false`;
-  if (
-    entry.loopLimit !== undefined &&
-    (typeof entry.loopLimit !== 'number' ||
-      !Number.isInteger(entry.loopLimit) ||
-      entry.loopLimit < 1)
-  )
-    return `${at}: loopLimit must be a whole number from 1`;
   const shown = [command, ...(args ?? [])].join(' ');
   const named =
     typeof entry.name === 'string' && entry.name.trim()
@@ -408,10 +376,6 @@ function parseHandler(
       : {}),
     name: named.replace(/\s+/g, ' ') || 'hook',
     ...(entry.screenshot === true ? { screenshot: true } : {}),
-    ...(entry.legacy === true ? { legacy: true } : {}),
-    ...(typeof entry.loopLimit === 'number'
-      ? { loopLimit: Math.min(entry.loopLimit, 20) }
-      : {}),
   };
 }
 
@@ -550,12 +514,6 @@ export function loadHooks(options: HookLoadOptions): LoadedHooks {
           skillData: join(options.home, SKILL_DATA_FOLDER, pack),
         });
     }
-    // The format before this one, which a pack cannot be moved out of in place: its files are checked
-    if (isFile(join(directory, 'hooks.json')))
-      errors.push({
-        file: join(directory, 'hooks.json'),
-        message: `pack ${pack} has hooks in the old format, which is not read: its hooks belong in hooks/hooks.json or in its SKILL.md frontmatter`,
-      });
   }
   let skills: ReturnType<typeof discoverSkills> = [];
   try {
@@ -583,15 +541,6 @@ export function loadHooks(options: HookLoadOptions): LoadedHooks {
       continue;
     }
     const directory = dirname(skill.path);
-    // The format before this one, which Circle moves only out of its own skill folders: elsewhere it is named
-    if (
-      isFile(join(directory, 'hooks.json')) &&
-      !isFile(join(directory, 'pack.json'))
-    )
-      errors.push({
-        file: join(directory, 'hooks.json'),
-        message: `skill ${skill.name} has hooks in the format before this one, which is not read: they belong in its SKILL.md frontmatter`,
-      });
     if (value === undefined) continue;
     const key = skill.name.toLowerCase();
     // An installed pack's skill: its hooks are the pack's, checked with its files, with its data folder
@@ -618,20 +567,8 @@ export function loadHooks(options: HookLoadOptions): LoadedHooks {
   }
   // `once` is honoured in a skill's frontmatter only
   for (const hook of hooks) if (hook.source !== 'skill') hook.once = false;
-  // A project hooks file of the format before this one moves once the folder is trusted: until then it waits too
-  if (
-    !options.trusted &&
-    isFile(join(options.workspace, '.circle', 'hooks.json'))
-  )
-    held = true;
   const disabled = hooksDisabled(read);
   if (disabled)
     return { hooks: [], errors, untrusted: held, disabled, notes: [] };
   return { hooks, errors, untrusted: held, disabled, notes: [] };
-}
-
-/** A hooks file next to a skill's SKILL.md: the format before this one. */
-export function oldSkillHooksFile(skillPath: string): string | undefined {
-  const file = join(dirname(skillPath), 'hooks.json');
-  return existsSync(file) ? file : undefined;
 }

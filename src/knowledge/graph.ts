@@ -19,9 +19,6 @@ export interface ValidateGraphOptions {
   trustedObjects?: ReadonlySet<string>;
   cacheBytes?: number;
 }
-const MAX_GRAPH_OBJECTS = 100_000;
-const MAX_GRAPH_DEPTH = 512;
-export const MAX_LOCAL_SOURCE_BYTES = 32 * 1024 * 1024;
 class GraphObjects implements ReadonlyMap<string, SyncObject> {
   private readonly ids = new Set<string>();
   private readonly cache = new Map<
@@ -187,34 +184,27 @@ export function validateGraph(
     typeof options === 'boolean' ? undefined : options.cacheBytes;
   const objects = new GraphObjects(read, cacheBytes),
     active = new Set<string>();
-  const visit = (id: string, depth: number): void => {
+  const visit = (id: string): void => {
     if (active.has(id)) failure('object cycle');
     if (objects.has(id)) return;
-    if (depth > MAX_GRAPH_DEPTH || objects.size >= MAX_GRAPH_OBJECTS)
-      failure('graph limit');
     active.add(id);
     const object = read(id);
     objects.add(id, object);
-    if (
-      object.kind === 'source_revision' &&
-      object.body.size > MAX_LOCAL_SOURCE_BYTES
-    )
-      failure('local source byte limit');
-    for (const child of references(object)) visit(child, depth + 1);
+    for (const child of references(object)) visit(child);
     if (object.kind === 'source_revision') {
       if (
         trustedObjects?.has(id) &&
         object.body.chunks.every((chunk) => trustedObjects.has(chunk))
       ) {
         for (const chunk of object.body.chunks) {
-          visit(chunk, depth + 1);
+          visit(chunk);
           requireKind(objects, chunk, 'bytes');
         }
       } else {
         const hash = createHash('sha256');
         let size = 0;
         for (const chunk of object.body.chunks) {
-          visit(chunk, depth + 1);
+          visit(chunk);
           const bytes = requireKind(
             objects,
             chunk,
@@ -222,8 +212,7 @@ export function validateGraph(
           ) as SyncObject<'bytes'>;
           const raw = decodeBase64(bytes.body.bytes_base64);
           size += raw.length;
-          if (size > object.body.size || size > MAX_LOCAL_SOURCE_BYTES)
-            failure('raw source size');
+          if (size > object.body.size) failure('raw source size');
           hash.update(raw);
         }
         if (
@@ -235,7 +224,7 @@ export function validateGraph(
     }
     active.delete(id);
   };
-  visit(snapshotId, 0);
+  visit(snapshotId);
   const snapshot = requireKind(
     objects,
     snapshotId,
@@ -294,10 +283,9 @@ export function validateGraph(
   )
     failure('exactly one root directory');
   const resolving = new Set<string>();
-  const locate = (id: string, depth = 0): string | null => {
+  const locate = (id: string): string | null => {
     if (paths.has(id)) return paths.get(id)!;
-    if (resolving.has(id) || depth > MAX_GRAPH_DEPTH)
-      failure('directory cycle or depth');
+    if (resolving.has(id)) failure('directory cycle');
     const item = directories.get(id);
     if (!item) return failure('directory missing');
     resolving.add(id);
@@ -310,7 +298,7 @@ export function validateGraph(
       const parent =
         object.body.parent_directory === null
           ? ''
-          : locate(object.body.parent_directory, depth + 1);
+          : locate(object.body.parent_directory);
       if (item.heads.length === 1)
         result =
           parent === null
@@ -417,50 +405,6 @@ export function hasAncestor(
     if (object) queue.push(...objectParents(object));
   }
   return false;
-}
-
-export function findLowestCommonAncestor(
-  objects: ReadonlyMap<string, SyncObject>,
-  heads: readonly string[],
-): string | null {
-  if (heads.length === 0) return null;
-  if (heads.length === 1) return heads[0]!;
-  const ancestorSets = heads.map((head) => {
-    const seen = new Set<string>(),
-      queue = [head];
-    while (queue.length) {
-      const id = queue.pop()!;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const object = objects.get(id);
-      if (object) queue.push(...objectParents(object));
-    }
-    return seen;
-  });
-  const common = [...ancestorSets[0]!].filter((id) =>
-    ancestorSets.every((set) => set.has(id)),
-  );
-  const maxima = common.filter(
-    (id) =>
-      !common.some((other) => other !== id && hasAncestor(objects, other, id)),
-  );
-  return maxima.length === 1 ? maxima[0]! : null;
-}
-
-export function resolveEffectiveHead(
-  graph: SnapshotGraph,
-  item: SyncItem,
-): { head: string | null; conflicted: boolean } {
-  if (
-    item.heads.length === 1 &&
-    !graph.conflicts.some((c) => c.item_id === item.item_id)
-  )
-    return { head: item.heads[0]!, conflicted: false };
-  const lca = findLowestCommonAncestor(graph.objects, item.heads);
-  return {
-    head: lca && graph.objects.get(lca)?.kind !== 'deletion' ? lca : null,
-    conflicted: true,
-  };
 }
 
 export function assertSuccessor(

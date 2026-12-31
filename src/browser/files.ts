@@ -12,17 +12,15 @@ import { basename, extname, isAbsolute, join } from 'node:path';
 // The files a conversation's browser takes and gives: what may go to a page's file input,
 // and where a download is kept and under what name.
 
-/** The largest file the model may give a page. */
-export const MAX_UPLOAD = 50 * 1024 * 1024;
 export interface UploadFile {
   path: string;
   name: string;
   size: number;
 }
 /**
- * The files behind full paths, as the page would get them: each an existing ordinary file
- * of at most 50 MB, by its real path. A file with other names on disk (hard links) is
- * refused: its other name could be one the model may not read.
+ * The files behind full paths, as the page would get them: each an existing ordinary file,
+ * by its real path. A file with other names on disk (hard links) is refused: its other name
+ * could be one the model may not read.
  */
 export function uploadFiles(paths: string[]): UploadFile[] {
   return paths.map((path) => {
@@ -40,19 +38,41 @@ export function uploadFiles(paths: string[]): UploadFile[] {
       throw Error(
         `${name} has other names on disk (hard links); copy it first`,
       );
-    if (stat.size > MAX_UPLOAD) throw Error(`${name} is larger than 50 MB`);
     return { path: real, name, size: stat.size };
   });
 }
 /** The system's Downloads folder, where a browser keeps what it downloads. */
 export const downloadsFolder = () => join(homedir(), 'Downloads');
+// POSIX NAME_MAX = 255 bytes / Windows NTFS = 255 UTF-16 code units; keep <= 240
+// to leave room for freePath's ` (n)` suffix and the extension.
+const MAX_NAME_UNITS = 240;
+function trimFileName(name: string): string {
+  const unitLen = (value: string) =>
+    process.platform === 'win32'
+      ? value.length
+      : Buffer.byteLength(value, 'utf8');
+  if (unitLen(name) <= MAX_NAME_UNITS) return name;
+  const ext = extname(name);
+  const keepExt = ext && unitLen(ext) <= MAX_NAME_UNITS ? ext : '';
+  const stem = keepExt ? name.slice(0, name.length - keepExt.length) : name;
+  const budget = MAX_NAME_UNITS - (keepExt ? unitLen(keepExt) : 0);
+  let used = 0;
+  let out = '';
+  for (const ch of stem) {
+    const len = unitLen(ch);
+    if (used + len > budget) break;
+    out += ch;
+    used += len;
+  }
+  return `${out}${keepExt}`;
+}
 /** A site's name for a download, made safe as a file name on every system. */
 export function downloadName(suggested: string): string {
-  const name = basename(suggested.replace(/\\/g, '/'))
+  const raw = basename(suggested.replace(/\\/g, '/'))
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
-    .replace(/^[\s.]+|[\s.]+$/g, '')
-    .slice(0, 200);
+    .replace(/^[\s.]+|[\s.]+$/g, '');
+  const name = trimFileName(raw).replace(/^[\s.]+|[\s.]+$/g, '');
   return name && !/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(name)
     ? name
     : 'download';

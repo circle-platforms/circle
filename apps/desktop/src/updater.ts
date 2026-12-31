@@ -8,6 +8,7 @@
 // does not start Circle again until the helper belongs to root. Any other copy (Windows
 // outside the .msi's folder, a bundle macOS runs from a translocated path or that may not be
 // written, a Linux folder that may not be written) offers the release page instead.
+import { DesktopError, readDesktopErrorMeta } from './desktop-error';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { constants, createReadStream, readFileSync, statSync } from 'node:fs';
@@ -622,7 +623,7 @@ export class Updater {
         asset,
       );
       if ((await sha256(file)) !== expected)
-        throw Error(`${asset} does not match its checksum`);
+        throw new DesktopError(4001, `${asset} does not match its checksum`);
       const staged = await this.unpack(found, file, directory, version);
       if (found.kind === 'bundle') {
         const asar = join(staged, 'Contents/Resources/app.asar');
@@ -642,7 +643,15 @@ export class Updater {
       return this.set({ phase: 'ready', version });
     } catch (error) {
       await this.remove(folder).catch(() => {});
-      return this.set({ phase: 'failed', version, error: message(error) });
+      const meta = readDesktopErrorMeta(error);
+      return this.set({
+        phase: 'failed',
+        version,
+        error: message(error),
+        ...(meta
+          ? { errorNumber: meta.errorNumber, errorLevel: meta.errorLevel }
+          : {}),
+      });
     }
   }
   private async unpack(

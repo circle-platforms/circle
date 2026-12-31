@@ -169,9 +169,9 @@ export const BED_TOOLS: StubTool[] = [
     _meta: { ...INTERACTIVE_META },
   },
   {
-    name: 'bed/recheck',
+    name: 'bed/inspect',
     description:
-      'Re-verify gateway rules identity, device IP/build changes, credentials, and reachability before compile (13-2/14-3).',
+      'Compare observed gateway rules identity, device IP/build changes, credentials, and reachability against registration without mutating it.',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -184,9 +184,24 @@ export const BED_TOOLS: StubTool[] = [
     annotations: { ...READ },
   },
   {
+    name: 'bed/apply_inspection',
+    description:
+      'Apply a previously recorded bed/inspect observation to registration under ownership and version checks.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'inspection_id'],
+      properties: {
+        bed_id: { type: 'string' },
+        inspection_id: { type: 'string' },
+      },
+    },
+    annotations: { ...MUTATE },
+  },
+  {
     name: 'bed/precheck',
     description:
-      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@1, 11-3).',
+      'Run strictly read-only structured pre-compile or pre-dispatch environment precheck (env-precheck-contract@2, 11-3).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -233,16 +248,29 @@ export const BED_TOOLS: StubTool[] = [
     _meta: { ...INTERACTIVE_META },
   },
   {
-    name: 'bed/onboarding_progress',
+    name: 'bed/get_onboarding',
     description:
-      'Read, save, or reset per-environment onboarding checkpoints so interrupted onboarding resumes cleanly (S11-10).',
+      'Read per-environment onboarding checkpoints for the current user without modifying state (S11-10).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['bed_id', 'action'],
+      required: ['bed_id'],
       properties: {
         bed_id: { type: 'string' },
-        action: { type: 'string', enum: ['get', 'set', 'reset'] },
+      },
+    },
+    annotations: { ...READ },
+  },
+  {
+    name: 'bed/save_onboarding',
+    description:
+      'Save per-environment onboarding checkpoints for the current user so interrupted onboarding resumes cleanly (S11-10).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        bed_id: { type: 'string' },
         current_step: { type: 'string' },
         completed_step: { type: 'string' },
         pending_steps: { type: 'array', items: { type: 'string' } },
@@ -252,9 +280,40 @@ export const BED_TOOLS: StubTool[] = [
     annotations: { ...MUTATE, idempotentHint: true, openWorldHint: false },
   },
   {
-    name: 'bed/upgrade',
+    name: 'bed/reset_onboarding',
     description:
-      'Upgrade devices of a bed via version-server after disclosing estimated duration and confirming (09-3/Step 15).',
+      'Reset per-environment onboarding checkpoints for the current user (S11-10).',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id'],
+      properties: {
+        bed_id: { type: 'string' },
+      },
+    },
+    annotations: { ...MUTATE, idempotentHint: true, openWorldHint: false },
+  },
+  {
+    name: 'bed/plan_upgrade',
+    description:
+      'Plan a build upgrade via version-server and disclose affected devices and estimated duration without installing.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['bed_id', 'target_build'],
+      properties: {
+        bed_id: { type: 'string' },
+        target_build: { type: 'string' },
+        multi_version_switch: { type: 'boolean' },
+        require_confirmation: { type: 'boolean' },
+      },
+    },
+    annotations: { ...READ },
+  },
+  {
+    name: 'bed/apply_upgrade',
+    description:
+      'Execute a previously planned build upgrade via version-server after disclosing estimated duration and confirming (09-3/Step 15).',
     inputSchema: {
       type: 'object',
       additionalProperties: false,
@@ -263,6 +322,7 @@ export const BED_TOOLS: StubTool[] = [
         bed_id: { type: 'string' },
         target_build: { type: 'string' },
         confirmed: { type: 'boolean' },
+        plan: { type: 'string' },
         multi_version_switch: { type: 'boolean' },
         require_confirmation: { type: 'boolean' },
       },
@@ -706,8 +766,8 @@ export function listedBeds(call: BedCall | undefined): string[] {
 }
 
 /**
- * The steps an answer to bed/onboarding_progress says are done: the answer of a get names them in square brackets, and has
- * none to name when the component holds no record.
+ * The steps an answer to bed/get_onboarding or bed/save_onboarding says are done: the answer names them in square brackets,
+ * and has none to name when the component holds no record.
  */
 export function stepsDoneIn(answer: string): string[] {
   const named = /已完成 \[([^\]]*)\]/.exec(answer)?.[1];
@@ -1203,18 +1263,17 @@ export async function startBedServer(
     };
   };
 
-  /** mcp-server.ts: the parsing of bed/onboarding_progress's arguments; store.ts: onboardingProgress. */
-  const progressOf = (caller: Caller, args: Json): Outcome => {
-    const action = args.action;
-    if (
-      typeof args.bed_id !== 'string' ||
-      args.bed_id === '' ||
-      (action !== 'get' && action !== 'set' && action !== 'reset')
-    )
+  /** mcp-server.ts: bed/get_onboarding, bed/save_onboarding, bed/reset_onboarding; store.ts: onboardingProgress. */
+  const progressOf = (
+    caller: Caller,
+    action: 'get' | 'set' | 'reset',
+    args: Json,
+  ): Outcome => {
+    if (typeof args.bed_id !== 'string' || args.bed_id === '')
       return {
         ok: false,
         code: 'invalid_parameters',
-        text: '参数无效：bed/onboarding_progress 需要 bed_id 和 action（get/set/reset）。',
+        text: '参数无效：缺少有效的 bed_id。',
       };
     const bedId = args.bed_id;
     const existingBed = beds.get(bedId);
@@ -1357,7 +1416,12 @@ export async function startBedServer(
         if (tool === 'bed/list') return list(member);
         if (tool === 'bed/register') return register(member, args);
         if (tool === 'bed/acquire') return acquire(member, args);
-        if (tool === 'bed/onboarding_progress') return progressOf(member, args);
+        if (tool === 'bed/get_onboarding')
+          return progressOf(member, 'get', args);
+        if (tool === 'bed/save_onboarding')
+          return progressOf(member, 'set', args);
+        if (tool === 'bed/reset_onboarding')
+          return progressOf(member, 'reset', args);
         return {
           ok: false,
           code: 'invalid_parameters',

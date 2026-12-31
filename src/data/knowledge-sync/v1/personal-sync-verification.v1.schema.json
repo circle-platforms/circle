@@ -33,7 +33,6 @@
       ]
     },
     "positions": {
-      "maxItems": 500,
       "type": "array",
       "items": {
         "type": "object",
@@ -41,7 +40,7 @@
           "ground": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 99
+            "maximum": 9007199254740991
           },
           "code": {
             "type": "string"
@@ -55,7 +54,6 @@
       }
     },
     "parser_locks": {
-      "maxItems": 100,
       "type": "array",
       "items": {
         "type": "object",
@@ -84,7 +82,6 @@
       }
     },
     "codes": {
-      "maxItems": 100,
       "type": "array",
       "items": {
         "type": "string"
@@ -100,7 +97,6 @@
     "object",
     "status",
     "rule_version",
-    "scanner",
     "parser_lock",
     "codes",
     "checked_at"

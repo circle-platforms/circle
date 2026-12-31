@@ -8,22 +8,22 @@ export const agentTools: Record<string, string> = {
   'Propose a personal knowledge change': '提出个人知识变更',
   'Propose canonical revisions and byte chunks against expected_head. Inventories are generated locally. Every change needs person confirmation, including auto mode.':
     '对指定版本提出知识变更，每次均须本人确认，自动模式也不例外。',
-  'Share knowledge with a team': '分享到团队…',
+  'Share knowledge with a team': '分享到公共空间…',
   'Share the current synced, qualified knowledge or memory as an independent team copy. Always requires person confirmation; local-only mode and missing mappings refuse sharing.':
-    '将已同步且符合条件的知识或记忆复制到团队，每次须本人确认；仅本机模式或缺少关联时不可分享。',
+    '将已同步且符合条件的知识或记忆复制到公共空间，每次须本人确认；仅本机模式或缺少关联时不可分享。',
   'Propose a personal memory change': '提出个人记忆变更',
   'Create, replace, enable, disable or delete personal memory against expected_head. Always requires person confirmation; credential and size checks run before persistence.':
     '按期望版本新增、编辑、启停或删除个人记忆。每次均须本人确认，保存前会检查凭据和大小。',
 
   'propose follow-up tasks': '建议后续任务',
   'proposed follow-up tasks': '已提出后续任务建议',
-  'schedule agents': '调度子 Agent',
-  'schedule read-only agents': '调度只读子 Agent',
-  'agent progress': '子 Agent 进度',
-  'cancel agent task': '取消子 Agent 任务',
-  'retry agent task': '重试子 Agent 任务',
-  'agent artifacts': '子 Agent 产物',
-  'scheduled agents': '已调度子 Agent',
-  'checked agent progress': '已查看子 Agent 进度',
-  'updated agent scheduling': '已更新子 Agent 调度',
+  'schedule agents': '调度子代理',
+  'schedule read-only agents': '调度只读子代理',
+  'agent progress': '子代理进度',
+  'cancel agent task': '取消子代理任务',
+  'retry agent task': '重试子代理任务',
+  'agent artifacts': '子代理产物',
+  'scheduled agents': '已调度子代理',
+  'checked agent progress': '已查看子代理进度',
+  'updated agent scheduling': '已更新子代理调度',
 };

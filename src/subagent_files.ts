@@ -34,7 +34,6 @@ export const AGENT_COLORS = [
   'pink',
   'cyan',
 ] as const;
-export const MAX_PRELOADED_SKILLS = 32;
 const NOT_FOR_PACKS = ['hooks', 'mcpServers', 'permissionMode'] as const;
 
 export interface SubagentFileInfo {
@@ -90,7 +89,7 @@ export function subagentSources(
   return [...unique];
 }
 
-const NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const NAME = /^[A-Za-z0-9_-]+$/;
 
 function markdownFiles(directory: string): string[] {
   let found: string[];
@@ -258,8 +257,7 @@ function readFields(
     if (given(skills)) {
       const list = listOf(skills);
       if (!list) return 'skills must be skill names, as a list or on one line';
-      if (list.length)
-        found.skills = [...new Set(list)].slice(0, MAX_PRELOADED_SKILLS);
+      if (list.length) found.skills = [...new Set(list)];
     }
     if (!pack) {
       const servers = value('mcpServers');
@@ -398,7 +396,7 @@ export function readSubagentFolder(
     const claimed = (basics.name || stem).trim();
     if (!NAME.test(claimed)) {
       problems.push(
-        `${path}: '${claimed}' is not a name (letters, digits, _ and -, up to 64)`,
+        `${path}: '${claimed}' is not a name (letters, digits, _ and -)`,
       );
       continue;
     }
@@ -443,7 +441,7 @@ export function readSubagentFolder(
     agents.push({
       spec: {
         name: claimed,
-        description: description.slice(0, 1024),
+        description,
         system_prompt: prompt,
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
