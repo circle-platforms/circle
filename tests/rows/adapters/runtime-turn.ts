@@ -2437,14 +2437,23 @@ export async function run(rawInput: unknown): Promise<unknown> {
       }
       renameSync(parent, parent + '-moved');
       writeFileSync(parent, 'a file now');
+      const fileParentTrusted = isFolderTrusted(both, workspace);
+      const fileParentOtherUntrusted = isFolderTrusted(
+        untrustFolder(both, other),
+        other,
+      );
+      if (!permissionsHold) {
+        if (fileParentTrusted !== true || fileParentOtherUntrusted !== false)
+          throw new Error(
+            `unexpected file-parent trust result: ${JSON.stringify({ fileParentTrusted, fileParentOtherUntrusted })}`,
+          );
+        return { skipped: 'permissions-do-not-hold' };
+      }
       return {
         chmodTrusted,
         chmodOtherUntrusted,
-        fileParentTrusted: isFolderTrusted(both, workspace),
-        fileParentOtherUntrusted: isFolderTrusted(
-          untrustFolder(both, other),
-          other,
-        ),
+        fileParentTrusted,
+        fileParentOtherUntrusted,
       };
     } finally {
       rmSync(root, { recursive: true, force: true });

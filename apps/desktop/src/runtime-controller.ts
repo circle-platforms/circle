@@ -389,8 +389,8 @@ import {
 /** A folder as it was when the person opened it. */
 interface WorkspaceBinding {
   canonical: string;
-  dev: number;
-  ino: number;
+  dev: string;
+  ino: string;
 }
 const WORKSPACE_ELSEWHERE =
   'workspace root changed; reopen and authorize the folder';
@@ -1655,8 +1655,8 @@ export class RuntimeController {
     let now: WorkspaceBinding | undefined;
     try {
       const canonical = realpathSync.native(workspace);
-      const { dev, ino } = statSync(canonical);
-      now = { canonical, dev, ino };
+      const { dev, ino } = statSync(canonical, { bigint: true });
+      now = { canonical, dev: String(dev), ino: String(ino) };
     } catch {
       /* Nothing there, or nothing this user may look at. */
     }
@@ -1670,15 +1670,15 @@ export class RuntimeController {
   private bindWorkspace(workspace: string): void {
     requireFolder(workspace);
     const canonical = realpathSync.native(workspace);
-    const { dev, ino } = statSync(canonical);
-    const now = { canonical, dev, ino };
+    const info = statSync(canonical, { bigint: true });
+    const now = { canonical, dev: String(info.dev), ino: String(info.ino) };
     for (const name of [workspace, canonical]) {
       const bound = this.workspaceRoots.get(name);
       if (bound && bound.canonical !== canonical)
         throw Error(WORKSPACE_ELSEWHERE);
     }
     const bound = this.workspaceRoots.get(canonical);
-    if (bound && (bound.dev !== dev || bound.ino !== ino))
+    if (bound && (bound.dev !== now.dev || bound.ino !== now.ino))
       this.adoptWorkspace(now);
     for (const name of [workspace, canonical])
       if (!this.workspaceRoots.has(name)) this.workspaceRoots.set(name, now);

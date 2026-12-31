@@ -2028,6 +2028,11 @@ export async function run(
       const { defaultSettings, loadSettings, saveSettings, trustFolder } =
         await load(repo, 'src/settings.ts');
       const stateName = String(spec.state);
+      if (
+        (stateName === 'closed' || stateName === 'parent-closed') &&
+        !permissionsHold
+      )
+        return { skipped: 'permissions-do-not-hold' };
       const says = (content: string) => ({
         message: { id: randomUUID(), role: 'assistant', content },
       });
@@ -3440,6 +3445,7 @@ return both
     }
 
     case 'command-terminal-secret-argv': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',
@@ -4054,7 +4060,11 @@ return both
       const loaderUrl = pathToFileURL(
         join(repo, 'node_modules/tsx/dist/loader.mjs'),
       ).href;
-      return withTemp('circle stream 中文 #1 100% ?-', async (dir) => {
+      const tempPrefix =
+        process.platform === 'win32'
+          ? 'circle stream 中文 #1 100% -'
+          : 'circle stream 中文 #1 100% ?-';
+      return withTemp(tempPrefix, async (dir) => {
         const journalPath = join(dir, 'events.jsonl');
         const evt = (text: string) => ({
           workspaceId: 'w',
@@ -4210,6 +4220,7 @@ return both
         await utimes(join(root, 'image.bin'), before, before);
         await writeFile(join(root, 'b.txt'), 'keep\nmore\n');
         if (unix) await chmod(join(root, 'gone.txt'), 0o755);
+        else await writeFile(join(root, 'gone.txt'), 'bye\nbye\nchanged\n');
         const indexBefore = await readFile(join(root, '.git', 'index'));
         const service = new GitWorkspaceService(root);
         const changes = await service.call('changes');

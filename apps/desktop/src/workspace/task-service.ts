@@ -108,8 +108,8 @@ export function readTaskLimits(
 /** A start confirmation is tied to the granted directory identity, never just its name. */
 export interface TaskSettingsWorkspace {
   canonical: string;
-  dev: number;
-  ino: number;
+  dev: string;
+  ino: string;
 }
 /** An absent checkpoint is the normal automatic-start policy. A present one requires explicit starts. */
 export function readTaskSettingsRecovery(
@@ -138,12 +138,10 @@ export function readTaskSettingsRecovery(
         typeof row.canonical !== 'string' ||
         !isAbsolute(row.canonical) ||
         seen.has(row.canonical) ||
-        typeof row.dev !== 'number' ||
-        !Number.isInteger(row.dev) ||
-        row.dev < 0 ||
-        typeof row.ino !== 'number' ||
-        !Number.isInteger(row.ino) ||
-        row.ino < 0
+        typeof row.dev !== 'string' ||
+        !/^\d+$/.test(row.dev) ||
+        typeof row.ino !== 'string' ||
+        !/^\d+$/.test(row.ino)
       )
         throw Error('invalid task settings workspace');
       seen.add(row.canonical);

@@ -337,6 +337,7 @@ export class ExternalFileGrants {
         'credential or key files cannot be read without a grant',
       );
     const parent = dirname(path);
+    const realParent = realpathSync.native(resolve(parent));
     const documents = new WorkspaceDocuments(parent, {
       credentialFiles: [
         ...(this.options.credentialFiles ?? []),
@@ -344,7 +345,7 @@ export class ExternalFileGrants {
       ],
       maxBytes: this.options.maxBytes,
     });
-    if (documents.root !== parent)
+    if (documents.root !== realParent)
       throw new DocumentPathError('external file parent moved; read it again');
     return documents;
   }

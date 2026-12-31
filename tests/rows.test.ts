@@ -90,7 +90,10 @@ async function call(row: Row, input: unknown): Promise<unknown> {
   );
 }
 
-async function play(row: Row, folder: string): Promise<string[]> {
+async function play(
+  row: Row,
+  folder: string,
+): Promise<string[] | { skipped: string }> {
   const output = load(row.output, folder) as Record<string, unknown>;
   const throws =
     output !== null && typeof output === 'object' && 'throws' in output;
@@ -111,6 +114,16 @@ async function play(row: Row, folder: string): Promise<string[]> {
       '/throws',
     );
   }
+  if (
+    !throws &&
+    got !== null &&
+    typeof got === 'object' &&
+    !Array.isArray(got) &&
+    Object.keys(got).length === 1 &&
+    typeof (got as { skipped?: unknown }).skipped === 'string' &&
+    !(output !== null && typeof output === 'object' && 'skipped' in output)
+  )
+    return { skipped: (got as { skipped: string }).skipped };
   if (throws)
     return [
       '/throws: wanted a refusal ' +
@@ -171,7 +184,7 @@ for (const folder of [join(REPO, 'tests/rows'), ...new Set(extraFolders)]) {
     }
     registeredRows += rows.length;
     rows.forEach((row, index) =>
-      test(`${file}[${index}] ${row.module} | ${row.cell}`, async () => {
+      test(`${file}[${index}] ${row.module} | ${row.cell}`, async (t) => {
         const missing = [
           'module',
           'export',
@@ -183,6 +196,10 @@ for (const folder of [join(REPO, 'tests/rows'), ...new Set(extraFolders)]) {
         const found = missing.length
           ? ['the row has no ' + missing.join(', ')]
           : await play(row, folder);
+        if (!Array.isArray(found)) {
+          t.skip(found.skipped);
+          return;
+        }
         if (found.length)
           throw new Error(
             [

@@ -1,6 +1,7 @@
 // Replay adapter for runtime, workbench, and i18n parity decisions.
 // All apps/desktop and apps/workbench imports are dynamic so root tsc (NodeNext)
 // never parses extensionless bundler-mode imports inside apps/.
+import { execFile } from 'node:child_process';
 import { createDecipheriv, createHash, randomUUID } from 'node:crypto';
 import {
   chmodSync,
@@ -27,6 +28,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { deserialize } from 'node:v8';
+import { promisify } from 'node:util';
 import stripAnsi from 'strip-ansi';
 import { browserPage } from '../../../src/browser/page.js';
 import { CheckpointStore } from '../../../src/checkpoint_store.js';
@@ -156,13 +158,17 @@ const HAN = /\p{Script=Han}/u;
 const load = (repo: string, rel: string): Promise<AnyMod> =>
   import(pathToFileURL(join(repo, rel)).href) as Promise<AnyMod>;
 
+const execFileAsync = promisify(execFile);
+const permissionsHold =
+  process.platform !== 'win32' && process.getuid?.() !== 0;
+
 async function withTempDir<T>(
   prefix: string,
   run: (dir: string) => T | Promise<T>,
   opts: { real?: boolean } = {},
 ): Promise<T> {
   const raw = mkdtempSync(join(tmpdir(), prefix));
-  const dir = opts.real ? realpathSync(raw) : raw;
+  const dir = opts.real ? realpathSync.native(raw) : raw;
   try {
     return await run(dir);
   } finally {
@@ -3139,21 +3145,25 @@ const handlers: Record<
         let ioReadErrno: string | null = null;
         let ioSaveErrno: string | null = null;
         let ioRemoveErrno: string | null = null;
-        chmodSync(ioPath, 0o000);
-        try {
-          ioReadErrno = errnoOf(() => readPendingDeletes(ioHome));
-          ioSaveErrno = errnoOf(() =>
-            savePendingDelete(ioHome, {
-              id: 'new-io',
-              sessions: ['s2'],
-              files: [],
-              unsentImages: [],
-              projects: workspace,
-            }),
-          );
-          ioRemoveErrno = errnoOf(() => removePendingDelete(ioHome, 'keep-1'));
-        } finally {
-          chmodSync(ioPath, 0o600);
+        if (permissionsHold) {
+          chmodSync(ioPath, 0o000);
+          try {
+            ioReadErrno = errnoOf(() => readPendingDeletes(ioHome));
+            ioSaveErrno = errnoOf(() =>
+              savePendingDelete(ioHome, {
+                id: 'new-io',
+                sessions: ['s2'],
+                files: [],
+                unsentImages: [],
+                projects: workspace,
+              }),
+            );
+            ioRemoveErrno = errnoOf(() =>
+              removePendingDelete(ioHome, 'keep-1'),
+            );
+          } finally {
+            chmodSync(ioPath, 0o600);
+          }
         }
         const ioCorruptCount = readdirSync(ioHome).filter((n) =>
           n.startsWith('pending-deletes.corrupt-'),
@@ -3335,7 +3345,7 @@ const handlers: Record<
           }
           modelReceivedPng1 = JSON.stringify(
             appModel.requests[0]?.messages ?? [],
-          ).includes(png1);
+          ).includes(JSON.stringify(png1).slice(1, -1));
           png1KeptAfterSend = existsSync(png1);
           viewUnsentEmptyAfterSend =
             (internals.view.unsentImages?.size ?? 0) === 0;
@@ -3393,7 +3403,7 @@ const handlers: Record<
           if (!appDeleted) await appRuntime.close();
         }
 
-        return {
+        const result = {
           discarded,
           discardedGone,
           pendingExists,
@@ -3441,6 +3451,26 @@ const handlers: Record<
           png3AfterDelete,
           ownersAfterDelete,
         };
+        if (!permissionsHold) {
+          if (
+            !result.modelReceivedPng1 ||
+            !result.corruptBackupExact ||
+            !result.keptDuringFailure ||
+            !result.resultGoneAfterFlush ||
+            !result.unsentGoneAfterFlush ||
+            result.ownersAfterAttach ||
+            result.ownersAfterDelete ||
+            !result.png1AfterEscEsc ||
+            !result.png1KeptAfterSend ||
+            result.png2AfterOverwrite ||
+            result.png3AfterDelete
+          )
+            throw new Error(
+              `non-permission pending-delete checks failed: ${JSON.stringify(result)}`,
+            );
+          return { skipped: 'permissions-do-not-hold' };
+        }
+        return result;
       }),
     );
   },
@@ -4746,19 +4776,36 @@ const handlers: Record<
       const sampleToken = 'ghp_' + 'a'.repeat(24);
       const bearerLine = 'Authorization: Bearer example-token-value-12345';
       const logFile = join(root, 'ci.log');
-      const fakeGh = join(root, 'fake-gh.sh');
       writeFileSync(
         logFile,
         `build\tstep\t${sampleToken}\nbuild\tstep\t${bearerLine}\n`,
         'utf8',
       );
-      writeFileSync(
-        fakeGh,
-        `#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "view" ] && [ "$4" = "--log-failed" ]; then\n  cat ${JSON.stringify(logFile)}\n  exit 0\nfi\nexit 1\n`,
-        'utf8',
-      );
-      chmodSync(fakeGh, 0o755);
-      const delivery = new DeliveryService(root, fakeGh);
+      const fakeGh = join(root, 'fake-gh.sh');
+      let delivery;
+      if (process.platform === 'win32') {
+        const script = join(root, 'fake-gh.mjs');
+        writeFileSync(
+          script,
+          `import { readFileSync } from 'node:fs';\nconst a = process.argv.slice(2);\nif (a[0] === 'run' && a[1] === 'view' && a[3] === '--log-failed') { process.stdout.write(readFileSync(${JSON.stringify(logFile)}, 'utf8')); process.exit(0); }\nprocess.exit(1);\n`,
+          'utf8',
+        );
+        delivery = new DeliveryService(root, process.execPath);
+        delivery.gh = async (args: string[]) =>
+          (
+            await execFileAsync(process.execPath, [script, ...args], {
+              encoding: 'utf8',
+            })
+          ).stdout;
+      } else {
+        writeFileSync(
+          fakeGh,
+          `#!/bin/sh\nif [ "$1" = "run" ] && [ "$2" = "view" ] && [ "$4" = "--log-failed" ]; then\n  cat ${JSON.stringify(logFile)}\n  exit 0\nfi\nexit 1\n`,
+          'utf8',
+        );
+        chmodSync(fakeGh, 0o755);
+        delivery = new DeliveryService(root, fakeGh);
+      }
       try {
         const result = (await delivery.call('logs', { runId: 42 })) as {
           text: string;
@@ -4855,10 +4902,19 @@ const handlers: Record<
             kind: 'pty-group',
             descendantCoverage: { state: 'unknown', observedAt: Date.now() },
           },
-          launch: {
-            file: '/bin/sh',
-            args: ['-c', `printf '${marker}_A\\n${marker}_B\\n'`],
-          },
+          launch:
+            process.platform === 'win32'
+              ? {
+                  file: process.execPath,
+                  args: [
+                    '-e',
+                    `console.log(${JSON.stringify(marker + '_A')}); console.log(${JSON.stringify(marker + '_B')});`,
+                  ],
+                }
+              : {
+                  file: '/bin/sh',
+                  args: ['-c', `printf '${marker}_A\\n${marker}_B\\n'`],
+                },
           cwd: workspace,
           env: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
           outputPath: runLog,
@@ -4957,7 +5013,12 @@ const handlers: Record<
   desktopBangShellSingleCopy(_input, repo) {
     return withFixture(repo, { native: false }, async (f) => {
       const marker = 'SINGLE_COPY_BANG_19';
-      const ran = await f.call('shell', { command: `printf '${marker}\\n'` });
+      const ran = await f.call('shell', {
+        command:
+          process.platform === 'win32'
+            ? `echo ${marker}`
+            : `printf '${marker}\\n'`,
+      });
       await f.controller.close();
       const ledgerDir = join(f.data, 'workspace-operations');
       const key = readFileSync(join(ledgerDir, 'result.key'));
@@ -6129,10 +6190,12 @@ const handlers: Record<
         )?.properties?.limit ?? {};
       const searchLimitHasMaximum = Object.hasOwn(limitSchema, 'maximum');
 
-      // 7. safeAttachmentName respects POSIX UTF-8 255-byte limit while preserving extension.
+      // 7. safeAttachmentName respects POSIX UTF-8 255-byte limit (or NTFS 255 UTF-16 code units on Windows) while preserving extension.
       const attachmentName = safeAttachmentName(`${'汉'.repeat(255)}.pdf`);
       const attachmentUtf8BytesOk =
-        Buffer.byteLength(attachmentName, 'utf8') <= 255;
+        process.platform === 'win32'
+          ? attachmentName.length <= 255
+          : Buffer.byteLength(attachmentName, 'utf8') <= 255;
       const attachmentEndsWithPdf = attachmentName.endsWith('.pdf');
 
       return {

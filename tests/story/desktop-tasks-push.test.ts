@@ -2288,16 +2288,25 @@ test('GitHub 鉴权、凭据隔离与推送前置保护：登录隔离、影子�
     {
       const authRoot = join(root, 'push-auth');
       await mkdir(authRoot);
-      const stubGh = join(authRoot, 'gh-stub');
-      await writeFile(
-        stubGh,
-        `#!${process.execPath}
-const args = process.argv.slice(2);
+      const stubGh = join(
+        authRoot,
+        process.platform === 'win32' ? 'gh-stub.cmd' : 'gh-stub',
+      );
+      const stubBody = `const args = process.argv.slice(2);
 if (args[0] !== 'auth' || args[1] !== 'git-credential' || args[2] !== 'get') process.exit(1);
 let s=''; process.stdin.setEncoding('utf8'); process.stdin.on('data',c=>s+=c);
-process.stdin.on('end',()=>{ process.stdout.write('protocol=https\\nhost=github.com\\nusername=x-access-token\\npassword=' + (process.env.GH_TOKEN||'') + '\\n'); });`,
-      );
-      await chmod(stubGh, 0o755);
+process.stdin.on('end',()=>{ process.stdout.write('protocol=https\\nhost=github.com\\nusername=x-access-token\\npassword=' + (process.env.GH_TOKEN||'') + '\\n'); });`;
+      if (process.platform === 'win32') {
+        const stubScript = join(authRoot, 'gh-stub.mjs');
+        await writeFile(stubScript, stubBody);
+        await writeFile(
+          stubGh,
+          `@echo off\r\n"${process.execPath}" "${stubScript}" %*\r\n`,
+        );
+      } else {
+        await writeFile(stubGh, `#!${process.execPath}\n${stubBody}`);
+        await chmod(stubGh, 0o755);
+      }
       const authEnv = isolatedEnv({
         HOME: authRoot,
         USERPROFILE: authRoot,

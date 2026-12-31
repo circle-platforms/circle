@@ -994,7 +994,8 @@ async function runCase(
               trusted: true,
             })
             .items.find((item) => item.kind === 'instructions')
-            ?.text.split(', ') ?? [];
+            ?.text.split(', ')
+            .map((p) => p.replaceAll('\\', '/')) ?? [];
         const openRuntime = (
           options: Partial<RuntimeOptions> = {},
         ): AgentRuntime =>

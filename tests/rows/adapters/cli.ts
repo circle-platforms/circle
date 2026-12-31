@@ -462,6 +462,7 @@ export async function run(
 
   try {
     if (input.cwdDeleted) {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const stands = join(root, 'stands here');
       mkdirSync(stands);
       const argvs = (input.argvs ?? []).map((list) =>

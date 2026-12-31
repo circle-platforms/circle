@@ -47,11 +47,16 @@ export class KeyFolder {
     if (!folder) return false;
     try {
       const real = canonicalPath(folder);
-      const root = [folder, real].find((one) => word.includes(one + sep));
+      const norm = (value: string) =>
+        sep === '\\' ? value.replace(/\\/g, '/') : value;
+      const normWord = norm(word);
+      const root = [folder, real].find((one) =>
+        normWord.includes(norm(one) + '/'),
+      );
       if (!root) return false;
-      const at = word.indexOf(root + sep);
+      const at = normWord.indexOf(norm(root) + '/');
       // `--cert=/a/b.pem` or `file=@/a/b.pem`, and no other file that is closed before it
-      const before = word.slice(0, at);
+      const before = normWord.slice(0, at);
       if (
         !/(?:^|[=,:;@\s])$/.test(before) ||
         before.includes('/') ||
@@ -61,8 +66,12 @@ export class KeyFolder {
       )
         return false;
       const rest = word.slice(at + root.length + 1);
-      const name = root + sep + rest;
-      if (!/^[\p{L}\p{M}\p{N}._@+%/-]+$/u.test(rest) || resolve(name) !== name)
+      const name = word.slice(at, at + root.length + 1 + rest.length);
+      const allowedRest =
+        sep === '\\'
+          ? /^[\p{L}\p{M}\p{N}._@+%\\/-]+$/u
+          : /^[\p{L}\p{M}\p{N}._@+%/-]+$/u;
+      if (!allowedRest.test(rest) || norm(resolve(name)) !== norm(name))
         return false;
       // After `${HOME}` or `$(pwd)` it is the end of another path
       for (let from = -1; (from = text.indexOf(name, from + 1)) >= 0;)

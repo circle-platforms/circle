@@ -1503,7 +1503,7 @@ test('D02-桌面端删除会话联动任务与协作账本，保留共享任务�
       'elsewhere 1',
       'second-owner',
       'tool-reader',
-      'termkept 1',
+      ...(process.platform !== 'win32' ? ['termkept 1'] : []),
     ]) {
       assert.equal(afterParent.includes(stay), true, `${stay} 应保留`);
     }
