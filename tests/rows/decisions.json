@@ -1084,13 +1084,15 @@
     ],
     "output": {
       "allRefused": true,
+      "symlinkKubeRefused": true,
+      "symlinkSshRefused": true,
       "notesContent": "hello\n",
       "siblingAuthRefused": true,
       "siblingKeyRefused": true,
       "explicitGrantPathMatches": true
     },
     "cell": "desktop | ungranted-external-read | refuses-credentials-and-keys",
-    "why": "Auto-mode ungranted external reads must refuse auth.json, .credentials.json, *.key, .npmrc, .pypirc, and .kube/config."
+    "why": "Auto-mode ungranted external reads must refuse auth.json, .credentials.json, *.key, .npmrc, .pypirc, .kube/config, and symlinked parent paths to .kube or .ssh."
   },
   {
     "module": "apps/workbench/src/model/stop-key.ts",

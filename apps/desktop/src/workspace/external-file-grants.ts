@@ -5,6 +5,7 @@ import {
   basename,
   dirname,
   isAbsolute,
+  join,
   relative,
   resolve,
   sep,
@@ -324,20 +325,30 @@ export class ExternalFileGrants {
   }
   /** The folder of a file that is read without a grant, for the host whose mode allows it: the paths no grant can cover stay closed, as do key and credential files kept closed in auto mode. */
   ungranted(path: string): WorkspaceDocuments {
-    this.credentials(path);
-    const parts = path.split(sep).map((part) => part.toLowerCase());
-    if (
-      parts.some(
-        (part) =>
-          AUTO_READ_CLOSED_FOLDERS.includes(part) ||
-          AUTO_READ_CLOSED_FILES.some((pattern) => wildcard(pattern, part)),
+    const checkClosed = (candidate: string): void => {
+      this.credentials(candidate);
+      const parts = candidate.split(/[\\/]/).map((part) => part.toLowerCase());
+      if (
+        parts.some(
+          (part) =>
+            AUTO_READ_CLOSED_FOLDERS.includes(part) ||
+            AUTO_READ_CLOSED_FILES.some((pattern) => wildcard(pattern, part)),
+        )
       )
-    )
-      throw new DocumentPathError(
-        'credential or key files cannot be read without a grant',
-      );
+        throw new DocumentPathError(
+          'credential or key files cannot be read without a grant',
+        );
+    };
+    checkClosed(path);
     const parent = dirname(path);
     const realParent = realpathSync.native(resolve(parent));
+    const resolvedTarget = join(realParent, basename(path));
+    checkClosed(resolvedTarget);
+    try {
+      checkClosed(realpathSync.native(resolvedTarget));
+    } catch (error) {
+      if (error instanceof DocumentPathError) throw error;
+    }
     const documents = new WorkspaceDocuments(parent, {
       credentialFiles: [
         ...(this.options.credentialFiles ?? []),

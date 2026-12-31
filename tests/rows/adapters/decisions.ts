@@ -13,6 +13,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   utimesSync,
   writeFileSync,
@@ -5082,7 +5083,9 @@ const handlers: Record<
           'apps/desktop/src/workspace/external-file-grants.ts',
         );
         const kubeDir = join(root, '.kube');
+        const sshDir = join(root, '.ssh');
         mkdirSync(kubeDir, { recursive: true });
+        mkdirSync(sshDir, { recursive: true });
         const closedPaths = [
           join(root, 'auth.json'),
           join(root, '.credentials.json'),
@@ -5094,6 +5097,12 @@ const handlers: Record<
         ];
         for (const path of closedPaths)
           writeFileSync(path, 'content\n', 'utf8');
+        writeFileSync(join(sshDir, 'config'), 'Host example\n', 'utf8');
+        const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+        const safeLinkKube = join(root, 'safe-link-kube');
+        const safeLinkSsh = join(root, 'safe-link-ssh');
+        symlinkSync(kubeDir, safeLinkKube, linkType);
+        symlinkSync(sshDir, safeLinkSsh, linkType);
         const notesPath = join(root, 'notes.txt');
         writeFileSync(notesPath, 'hello\n', 'utf8');
         const grants = new ExternalFileGrants();
@@ -5108,6 +5117,22 @@ const handlers: Record<
               );
             }
           });
+          const refusesWith = (path: string, pattern: RegExp) => {
+            try {
+              grants.ungranted(path);
+              return false;
+            } catch (err) {
+              return pattern.test((err as Error).message);
+            }
+          };
+          const symlinkKubeRefused = refusesWith(
+            join(safeLinkKube, 'config'),
+            /credential or key files cannot be read without a grant/,
+          );
+          const symlinkSshRefused = refusesWith(
+            join(safeLinkSsh, 'config'),
+            /credential or private application files cannot be granted/,
+          );
           const docs = grants.ungranted(notesPath);
           try {
             const notesContent = (await docs.read('notes.txt')).content;
@@ -5128,6 +5153,8 @@ const handlers: Record<
             );
             return {
               allRefused,
+              symlinkKubeRefused,
+              symlinkSshRefused,
               notesContent,
               siblingAuthRefused,
               siblingKeyRefused,
