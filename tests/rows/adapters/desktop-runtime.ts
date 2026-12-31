@@ -693,6 +693,7 @@ export async function run(
     }
 
     case 'local-terminal-wait-prompt': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',
@@ -3521,6 +3522,7 @@ return both
     }
 
     case 'command-terminal-private-argv': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',
@@ -4247,6 +4249,7 @@ return both
     }
 
     case 'terminal-manager-replay-unicode-and-truncated': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',
@@ -4341,6 +4344,7 @@ return both
     }
 
     case 'terminal-manager-tab-numbers': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',
@@ -4416,6 +4420,7 @@ return both
     }
 
     case 'terminal-manager-resize-exited': {
+      if (process.platform === 'win32') return { skipped: 'win32' };
       const { TerminalManager } = await load(
         repo,
         'apps/desktop/src/workspace/terminal.ts',

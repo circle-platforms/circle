@@ -859,7 +859,7 @@ export async function run(
             cmd,
             DEFAULT_CREDENTIAL_FILES,
             0,
-            'linux',
+            process.platform,
             keys,
           );
           return { verdict: r.verdict, reason: r.reason };

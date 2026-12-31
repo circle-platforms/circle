@@ -3339,7 +3339,10 @@ setInterval(()=>{},1000);`,
             id: toolCallId,
             name: 'execute',
             args: {
-              command: `exec ${quotePosix(process.execPath)} 'command-input.cjs'`,
+              command:
+                process.platform === 'win32'
+                  ? `"${process.execPath}" "command-input.cjs"`
+                  : `exec ${quotePosix(process.execPath)} 'command-input.cjs'`,
               timeout: 600,
               background: false,
             },
@@ -3405,7 +3408,10 @@ setInterval(()=>{},1000);`,
         sessionId: parentId,
         name: 'shell',
         payload: {
-          command: `${quotePosix(process.execPath)} manual-unknown.cjs`,
+          command:
+            process.platform === 'win32'
+              ? `"${process.execPath}" manual-unknown.cjs`
+              : `${quotePosix(process.execPath)} manual-unknown.cjs`,
           quiet: true,
         },
       };

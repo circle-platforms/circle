@@ -5044,7 +5044,8 @@ const handlers: Record<
           for (const entry of readdirSync(dir, { withFileTypes: true })) {
             const full = join(dir, entry.name);
             if (entry.isDirectory()) found.push(...findMatching(full));
-            else if (full.endsWith(virtualPath)) found.push(full);
+            else if (full.replaceAll('\\', '/').endsWith(virtualPath))
+              found.push(full);
           }
           return found;
         };
