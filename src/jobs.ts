@@ -445,6 +445,7 @@ export class JobRegistry {
     own?: readonly string[],
     screen?: ScreenRows,
     redacted?: (one: Redacted) => void,
+    secretNames?: readonly string[],
   ) => string = identityShown;
   private entries = new Set<Entry>();
   private jobs = new Map<string, Entry>();
@@ -657,7 +658,14 @@ export class JobRegistry {
       origin?.displayCommand ??
       (entry.ready
         ? undefined
-        : this.redact(entry.command, entry.owner.sessionId));
+        : this.redact(
+            entry.command,
+            entry.owner.sessionId,
+            undefined,
+            undefined,
+            undefined,
+            origin?.secretNames,
+          ));
     const job: Job = {
       ...entry.owner,
       id,
@@ -692,12 +700,25 @@ export class JobRegistry {
     return readHead(entry.path, RESULT_BYTES, identityShown);
   }
   /** Saved secrets only: raw model-facing job output is not heuristically masked. */
-  private masked(text: string, sessionId: string): string {
-    return this.redact(text, sessionId);
+  private masked(
+    text: string,
+    sessionId: string,
+    secretNames?: readonly string[],
+  ): string {
+    return this.redact(
+      text,
+      sessionId,
+      undefined,
+      undefined,
+      undefined,
+      secretNames,
+    );
   }
   /** The last line of what a job says is what its row shows. */
   private said(job: Job, text: string): void {
-    job.detail = this.masked(text, job.sessionId).split('\n').at(-1);
+    job.detail = this.masked(text, job.sessionId, job.origin?.secretNames)
+      .split('\n')
+      .at(-1);
     this.emit('job_updated', job);
   }
   private emit(
@@ -850,6 +871,10 @@ export class JobRegistry {
         this.redact(
           error instanceof Error ? error.message : String(error),
           entry.execution!.executionSessionId,
+          undefined,
+          undefined,
+          undefined,
+          entry.owner.origin?.secretNames,
         ),
         { flag: 'a' },
       );
@@ -1746,7 +1771,14 @@ export class JobRegistry {
   waitingNotices(sessionId: string): { id: string; line: string }[] {
     return (this.notices.get(sessionId) ?? []).filter(mayWake).map((job) => ({
       id: job.id,
-      line: this.redact(noticeLine(job).replace(/^◆ /, ''), sessionId),
+      line: this.redact(
+        noticeLine(job).replace(/^◆ /, ''),
+        sessionId,
+        undefined,
+        undefined,
+        undefined,
+        job.origin?.secretNames,
+      ),
     }));
   }
   takeNotices(sessionId: string, ids?: string[]): Message[] {
@@ -1757,26 +1789,41 @@ export class JobRegistry {
       pending.filter((job) => !taken.includes(job)),
     );
     if (!taken.length) return [];
-    const mask = withSecretLookahead(
-      (text: string) => this.masked(text, sessionId),
-      () => secretLookahead(this.redact),
-      () => secretByteLookaheadOf(this.redact),
-    );
+    const maskFor = (secretNames?: readonly string[]) =>
+      withSecretLookahead(
+        (text: string) => this.masked(text, sessionId, secretNames),
+        () => secretLookahead(this.redact),
+        () => secretByteLookaheadOf(this.redact),
+      );
+    const mask = maskFor();
     const noticeMaskFor = (job: Job) =>
-      job.kind === 'shell' ? identityShown : mask;
+      job.origin?.secretNames?.length
+        ? maskFor(job.origin.secretNames)
+        : job.kind === 'shell'
+          ? identityShown
+          : mask;
     const numbered = taken.filter(
       (j) => j.workflow?.line || j.workflow?.lineZh,
     );
     const details = numbered
-      .map((j) => j.report || jobNotice(j, noticeMaskFor(j)))
+      .map((j) => {
+        const noticeMask = noticeMaskFor(j);
+        return noticeMask(j.report || jobNotice(j, noticeMask));
+      })
       .join('\n');
     const resultLine =
       taken.some((j) => j.workflow?.line) &&
-      taken.map((j) => j.workflow?.line ?? noticeLine(j)).join('\n');
+      taken
+        .map((j) => noticeMaskFor(j)(j.workflow?.line ?? noticeLine(j)))
+        .join('\n');
     const resultLineZh =
       taken.some((j) => j.workflow?.lineZh) &&
       taken
-        .map((j) => j.workflow?.lineZh ?? j.workflow?.line ?? noticeLine(j))
+        .map((j) =>
+          noticeMaskFor(j)(
+            j.workflow?.lineZh ?? j.workflow?.line ?? noticeLine(j),
+          ),
+        )
         .join('\n');
     const commandExecutions = taken.flatMap((job) => {
       const receipt = commandExecutionReceipt(job.execution);
@@ -1784,8 +1831,11 @@ export class JobRegistry {
     });
     const reminderBody = `<system-reminder data-source="circle-jobs">\n${taken
       .map((job) => {
-        const notice = escapeReminder(jobNotice(job, noticeMaskFor(job)));
-        return job.kind === 'shell' ? notice : this.redact(notice, sessionId);
+        const noticeMask = noticeMaskFor(job);
+        const notice = escapeReminder(jobNotice(job, noticeMask));
+        return job.kind === 'shell' && !job.origin?.secretNames?.length
+          ? notice
+          : noticeMask(notice);
       })
       .join('\n\n')}\n\nThis is a background-job notice.\n</system-reminder>`;
     return [
@@ -1793,13 +1843,15 @@ export class JobRegistry {
         id: randomUUID(),
         role: 'user',
         content: reminderBody,
-        display: this.redact(taken.map(noticeLine).join('\n'), sessionId),
+        display: taken
+          .map((job) => noticeMaskFor(job)(noticeLine(job)))
+          .join('\n'),
         internal: 'job_notice',
         ...(resultLine || resultLineZh
           ? {
-              ...(resultLine ? { resultLine: mask(resultLine) } : {}),
-              ...(resultLineZh ? { resultLineZh: mask(resultLineZh) } : {}),
-              jobDetails: mask(details),
+              ...(resultLine ? { resultLine } : {}),
+              ...(resultLineZh ? { resultLineZh } : {}),
+              jobDetails: details,
             }
           : {}),
         ...(commandExecutions.length ? { commandExecutions } : {}),

@@ -105,7 +105,7 @@ import { RemoteBot } from '../../../src/remote_bot.js';
 import { defaultRunOptions } from '../../../src/run_options.js';
 import { AgentRuntime } from '../../../src/runtime.js';
 import { Sandbox } from '../../../src/sandbox.js';
-import { secretRedactor } from '../../../src/secrets.js';
+import { saveSecret, secretRedactor } from '../../../src/secrets.js';
 import {
   fallbackDiscovery,
   parseDiscovery,
@@ -7375,6 +7375,174 @@ const handlers: Record<
       await mcp.close();
       rmSync(root, { recursive: true, force: true });
     }
+  },
+
+  async jobOriginSecretRedaction(_input, repo) {
+    const { RuntimeController } = await load(
+      repo,
+      'apps/desktop/src/runtime-controller.ts',
+    );
+    const tokenSecret = 'synthetic-hub-token-rcb';
+    const otherSecret = 'synthetic-other-secret-rcb';
+    return withTempDir('circle-dec-job-secret-', async (root) => {
+      const home = join(root, 'home');
+      const workspace = join(root, 'workspace');
+      const data = join(root, 'data');
+      const skillsRoot = join(root, 'skills');
+      const packDir = join(skillsRoot, 'demo');
+      mkdirSync(home, { recursive: true });
+      mkdirSync(workspace, { recursive: true });
+      mkdirSync(data, { recursive: true });
+      mkdirSync(join(packDir, 'tools'), { recursive: true });
+      saveSecret(home, 'HUB_TOKEN', tokenSecret);
+      saveSecret(home, 'OTHER_SECRET', otherSecret);
+      const printScript = join(workspace, 'print-secrets.cjs');
+      writeFileSync(
+        printScript,
+        `console.log(${JSON.stringify(`HUB=${tokenSecret} OTHER=${otherSecret}`)});\n`,
+        'utf8',
+      );
+      const cmd =
+        process.platform === 'win32'
+          ? `"${process.execPath}" "${printScript}"`
+          : `'${process.execPath.replaceAll("'", "'\\''")}' '${printScript.replaceAll("'", "'\\''")}'`;
+      const controller = new RuntimeController({
+        home,
+        userHome: home,
+        workspace,
+        dataFolder: data,
+        model: new ScriptedModel(),
+        emit: () => {},
+      });
+      try {
+        const sessionId = controller.snapshot().activeSessionId;
+        const runtime = (
+          controller as unknown as {
+            runtimes: Map<string, AgentRuntime>;
+          }
+        ).runtimes.get(sessionId)!;
+        const withSecret = await runtime.jobs.startShell(cmd, {
+          sessionId,
+          origin: {
+            executionSessionId: sessionId,
+            secretNames: ['HUB_TOKEN'],
+          },
+        });
+        const withoutSecret = await runtime.jobs.startShell(cmd, {
+          sessionId,
+          origin: { executionSessionId: sessionId },
+        });
+        const skillScript = `console.log('checked:' + process.argv.slice(2).join(' ') + ' other=' + ${JSON.stringify(otherSecret)});\n`;
+        writeFileSync(join(packDir, 'tools', 'echo.mjs'), skillScript, 'utf8');
+        writeFileSync(
+          join(packDir, 'pack.json'),
+          JSON.stringify({
+            schema: 'pack@1',
+            id: 'demo',
+            version: '1.0.0',
+            files: [
+              {
+                path: 'tools/echo.mjs',
+                sha256: createHash('sha256').update(skillScript).digest('hex'),
+                size: Buffer.byteLength(skillScript),
+              },
+            ],
+          }),
+          'utf8',
+        );
+        const tools = buildTools(new Sandbox(workspace, data), {
+          jobs: runtime.jobs,
+          localSkills: {
+            root: skillsRoot,
+            home,
+            settings: () => defaultSettings(),
+            secrets: () => runtime.runSecrets(),
+            variables: () => runtime.runVariables(),
+            nodeExecutable: process.execPath,
+          },
+        });
+        const skillRun = tools.find((tool) => tool.name === 'skill_run')!;
+        await skillRun.run(
+          {
+            pack: 'demo',
+            script: 'tools/echo.mjs',
+            args: ['--tok', tokenSecret],
+            background: true,
+          },
+          {
+            sessionId,
+            callId: 'skill-rcb',
+            signal: new AbortController().signal,
+            secretNames: ['HUB_TOKEN'],
+            rawArgs: {
+              pack: 'demo',
+              script: 'tools/echo.mjs',
+              args: ['--tok', '%HUB_TOKEN%'],
+              background: true,
+            },
+          },
+        );
+        const skillJob = runtime.jobs
+          .list(sessionId)
+          .find((job) => job.origin?.toolCallId === 'skill-rcb')!;
+        await runtime.jobs.wait(
+          [withSecret.id, withoutSecret.id, skillJob.id],
+          10,
+          new AbortController().signal,
+        );
+        const snapshotJobs = controller.snapshot().jobs as Array<{
+          id: string;
+          output?: string;
+        }>;
+        const jobOut = (id: string) =>
+          snapshotJobs.find((j) => j.id === `${sessionId}:${id}`)?.output ?? '';
+        const notices = runtime.jobs.takeNotices(sessionId);
+        const noticeById = (id: string) =>
+          notices
+            .flatMap((m) =>
+              m.content
+                .replace(/^<system-reminder[^>]*>\n/, '')
+                .replace(
+                  /\n\nThis is a background-job notice\.\n<\/system-reminder>$/,
+                  '',
+                )
+                .split('\n\n'),
+            )
+            .find((part) => part.startsWith(`${id} `)) ?? '';
+        const withOut = jobOut(withSecret.id);
+        const withoutOut = jobOut(withoutSecret.id);
+        const skillOut = jobOut(skillJob.id);
+        const withNotice = noticeById(withSecret.id);
+        const withoutNotice = noticeById(withoutSecret.id);
+        const skillNotice = noticeById(skillJob.id);
+        return {
+          withSecretOutput: withOut.trim(),
+          withoutSecretOutput: withoutOut.trim(),
+          withSecretNoticeMasked:
+            withNotice.includes('HUB=%HUB_TOKEN%') &&
+            withNotice.includes(`OTHER=${otherSecret}`) &&
+            !withNotice.includes(tokenSecret),
+          withoutSecretNoticeRaw:
+            withoutNotice.includes(`HUB=${tokenSecret}`) &&
+            withoutNotice.includes(`OTHER=${otherSecret}`),
+          skillOriginSecretNames: skillJob.origin?.secretNames ?? null,
+          skillDisplayKeepsPlaceholder: Boolean(
+            skillJob.command?.includes('%HUB_TOKEN%') &&
+            !skillJob.command?.includes(tokenSecret),
+          ),
+          skillOutputMasked:
+            skillOut.includes('checked:--tok %HUB_TOKEN%') &&
+            !skillOut.includes(tokenSecret) &&
+            skillOut.includes(`other=${otherSecret}`),
+          skillNoticeMasked:
+            skillNotice.includes('checked:--tok %HUB_TOKEN%') &&
+            !skillNotice.includes(tokenSecret) &&
+            skillNotice.includes(`other=${otherSecret}`),
+        };
+      } finally {
+        await controller.close();
+      }
+    });
   },
 };
 

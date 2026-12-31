@@ -855,6 +855,9 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
           startedBy: 'model' as const,
         };
         const raw = Array.isArray(args.args) ? args.args.map(String) : [];
+        const displayArgs = Array.isArray(context.rawArgs?.args)
+          ? context.rawArgs.args.map(String)
+          : raw;
         try {
           return await runScript(
             {
@@ -882,10 +885,13 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
                   executionSessionId: context.sessionId,
                   toolCallId: context.callId,
                   ...(context.identity ? { identity: context.identity } : {}),
+                  ...(context.secretNames
+                    ? { secretNames: [...context.secretNames] }
+                    : {}),
                   displayCommand: [
                     string(args, 'pack'),
                     string(args, 'script'),
-                    ...raw,
+                    ...displayArgs,
                   ].join(' '),
                   description: `${string(args, 'pack')} ${string(args, 'script')}`,
                 },

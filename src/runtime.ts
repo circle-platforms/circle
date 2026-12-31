@@ -1289,10 +1289,17 @@ export class AgentRuntime {
       () => this.runVariables(),
     );
     this.jobs.redact = withSecretLookahead(
-      (text, sessionId, own = [], screen, redacted) =>
-        this.redact(
+      (text, sessionId, own = [], screen, redacted, secretNames) => {
+        const used: Record<string, string> = {};
+        if (secretNames?.length) {
+          const all = this.runSecrets();
+          for (const name of secretNames) {
+            if (Object.hasOwn(all, name)) used[name] = all[name]!;
+          }
+        }
+        return this.redact(
           text,
-          {},
+          used,
           () => [
             // A job or a hook that closing ended can still say something once the store is closed
             ...(this.store.open ? written(this.store.messages(sessionId)) : []),
@@ -1300,7 +1307,8 @@ export class AgentRuntime {
           ],
           screen,
           redacted,
-        ),
+        );
+      },
       () => secretLookahead(this.redact),
       () => secretByteLookaheadOf(this.redact),
     );

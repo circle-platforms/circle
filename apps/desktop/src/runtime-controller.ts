@@ -3662,7 +3662,7 @@ export class RuntimeController {
   }
   /** A job's tail, read again only when its file has grown. An ended job's never changes. */
   private jobOutput(
-    job: Pick<BackgroundJob, 'outputPath' | 'status' | 'sessionId'>,
+    job: Pick<BackgroundJob, 'outputPath' | 'status' | 'sessionId' | 'origin'>,
     outputs: Map<string, JobOutput>,
     runtime: AgentRuntime,
   ): string {
@@ -3671,7 +3671,15 @@ export class RuntimeController {
       outputs.set(job.outputPath, known);
       return known.text;
     }
-    const shown = (text: string) => runtime.jobs.redact(text, job.sessionId);
+    const shown = (text: string) =>
+      runtime.jobs.redact(
+        text,
+        job.sessionId,
+        undefined,
+        undefined,
+        undefined,
+        job.origin?.secretNames,
+      );
     let size: number | undefined;
     let text: string;
     try {

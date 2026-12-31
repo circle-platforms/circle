@@ -1425,5 +1425,27 @@
     },
     "cell": "knowledge-sync | fallback-and-omitted-object-kinds | syncs-only-pack-manifest-and-preserves-local-items",
     "why": "When discovery falls back or omits optional object_kinds, sync must still project only pack_manifest instead of entering invalid state or dropping local memory/directory items; local inventory_page over 500 items must also validate cleanly."
+  },
+  {
+    "module": "src/jobs.ts",
+    "export": "JobRegistry",
+    "adapter": "decisions",
+    "input": [
+      {
+        "case": "jobOriginSecretRedaction"
+      }
+    ],
+    "output": {
+      "withSecretOutput": "HUB=%HUB_TOKEN% OTHER=synthetic-other-secret-rcb",
+      "withoutSecretOutput": "HUB=synthetic-hub-token-rcb OTHER=synthetic-other-secret-rcb",
+      "withSecretNoticeMasked": true,
+      "withoutSecretNoticeRaw": true,
+      "skillOriginSecretNames": ["HUB_TOKEN"],
+      "skillDisplayKeepsPlaceholder": true,
+      "skillOutputMasked": true,
+      "skillNoticeMasked": true
+    },
+    "cell": "secrets | job-origin-secret-redaction | masks-only-expanded-secret-names",
+    "why": "Background jobs that actually expanded /secrets must redact only origin.secretNames in job.output, notices, and skill_run displayCommand while leaving unexpanded secrets and jobs without secretNames verbatim."
   }
 ]

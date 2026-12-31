@@ -363,6 +363,9 @@ export function packTool(options: {
               executionSessionId: context.sessionId,
               toolCallId: context.callId,
               ...(context.identity ? { identity: context.identity } : {}),
+              ...(context.secretNames
+                ? { secretNames: [...context.secretNames] }
+                : {}),
               displayCommand: [pack, declaration.script, ...argv].join(' '),
               description: `${pack} ${declaration.name}`,
             },
