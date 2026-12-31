@@ -1003,11 +1003,18 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
               .map((job) =>
                 jobNotice(
                   job,
-                  job.kind === 'shell'
+                  job.kind === 'shell' && !job.origin?.secretNames?.length
                     ? identityShown
                     : withSecretLookahead(
                         (text: string) =>
-                          hooks.jobs!.redact(text, job.sessionId),
+                          hooks.jobs!.redact(
+                            text,
+                            job.sessionId,
+                            undefined,
+                            undefined,
+                            undefined,
+                            job.origin?.secretNames,
+                          ),
                         () => secretLookahead(hooks.jobs!.redact),
                         () => secretByteLookaheadOf(hooks.jobs!.redact),
                       ),

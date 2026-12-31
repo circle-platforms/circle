@@ -12,6 +12,7 @@ import {
   plainJobOutput,
   shownEnd,
   type Job,
+  type JobRegistry,
 } from '../jobs.js';
 import {
   SECRET_BOUNDARY_LOOKAHEAD,
@@ -211,7 +212,7 @@ const ROW_BYTES = 2_048;
 // the one that gives way first when the row runs out of room.
 export function jobActivity(
   job: Job,
-  shown: (text: string, sessionId: string) => string = identityShown,
+  shown: JobRegistry['redact'] = identityShown,
 ): string {
   const waiting = job.pending
     ? ` · ${job.pending} message${job.pending === 1 ? '' : 's'} waiting`
@@ -234,7 +235,15 @@ export function jobActivity(
         line,
         ROW_BYTES,
         withSecretLookahead(
-          (text: string) => shown(text, job.sessionId),
+          (text: string) =>
+            shown(
+              text,
+              job.sessionId,
+              undefined,
+              undefined,
+              undefined,
+              job.origin?.secretNames,
+            ),
           () => secretLookahead(shown),
           () => secretByteLookaheadOf(shown),
         ),
@@ -288,7 +297,7 @@ export function jobRows(
     // The job whose row the mouse is on.
     hover?: string;
     // What a job printed, as it is shown.
-    jobText?: (text: string, sessionId: string) => string;
+    jobText?: JobRegistry['redact'];
   },
 ): string[] {
   if (!jobs.length) return [];

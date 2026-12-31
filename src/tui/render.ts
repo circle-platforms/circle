@@ -21,7 +21,13 @@ import {
 import type { Picker } from '../ink/components/picker.js';
 import { planRows } from '../ink/components/plan_panel.js';
 import type { UserShellView } from '../user_shell.js';
-import { outputTail, plainJobOutput, shownEnd, type Job } from '../jobs.js';
+import {
+  outputTail,
+  plainJobOutput,
+  shownEnd,
+  type Job,
+  type JobRegistry,
+} from '../jobs.js';
 import {
   SECRET_BOUNDARY_LOOKAHEAD,
   identityShown,
@@ -182,7 +188,7 @@ export interface ScreenState {
   otherSessions?: { id: string; title: string; waiting: boolean }[];
   jobDetail?: Job;
   /** What a job printed, as it is shown: a saved secret's value reads as its name. */
-  jobText?: (text: string, sessionId: string) => string;
+  jobText?: JobRegistry['redact'];
   // This conversation's live device terminals for the strip, and the one the page shows.
   terminals?: TerminalView[];
   terminalDetail?: TerminalSession;
@@ -1232,7 +1238,15 @@ export function renderScreen(
         PAGE_BYTES,
         jobText
           ? withSecretLookahead(
-              (value: string) => jobText(value, job.sessionId),
+              (value: string) =>
+                jobText(
+                  value,
+                  job.sessionId,
+                  undefined,
+                  undefined,
+                  undefined,
+                  job.origin?.secretNames,
+                ),
               () => secretLookahead(jobText),
               () => secretByteLookaheadOf(jobText),
             )

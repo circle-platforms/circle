@@ -338,6 +338,9 @@ export function packTool(options: {
         startedBy: 'model' as const,
       };
       const argv = packToolArgv(declaration.args, input, variables);
+      const displayArgv = context.rawArgs
+        ? packToolArgv(declaration.args, context.rawArgs, variables)
+        : argv;
       return runScript(
         {
           root,
@@ -366,7 +369,9 @@ export function packTool(options: {
               ...(context.secretNames
                 ? { secretNames: [...context.secretNames] }
                 : {}),
-              displayCommand: [pack, declaration.script, ...argv].join(' '),
+              displayCommand: [pack, declaration.script, ...displayArgv].join(
+                ' ',
+              ),
               description: `${pack} ${declaration.name}`,
             },
           },
