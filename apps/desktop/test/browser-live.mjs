@@ -497,7 +497,8 @@ await writeFile(
             {
               type: 'command',
               name: 'keep the page',
-              command: `${JSON.stringify(process.execPath)} ${JSON.stringify(join(temp, 'hook-screenshot.mjs'))}`,
+              command: process.execPath,
+              args: [join(temp, 'hook-screenshot.mjs')],
               screenshot: true,
             },
           ],
