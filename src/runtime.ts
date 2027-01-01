@@ -1,4 +1,3 @@
-import { prepareKnowledgeShare } from './knowledge/sharing.js';
 import {
   requirementFromDiscovery,
   requirementFromTaskPacksResult,
@@ -360,7 +359,6 @@ const BUILTIN_TOOL_NAMES = new Set([
   'knowledge_search',
   'knowledge_read',
   'knowledge_write',
-  'knowledge_share',
   'memory_write',
   'ls',
   'read_file',
@@ -1655,21 +1653,6 @@ export class AgentRuntime {
         this.options.home,
         this.options.knowledgeAccess,
       ),
-      knowledgeShare: (args, signal) =>
-        prepareKnowledgeShare({
-          service: new KnowledgeService(
-            this.options.home,
-            this.options.knowledgeAccess,
-          ),
-          connection: this.knowledge,
-          binding: () => this.options.settings.knowledge_sync.binding,
-          snapshot: String(args.snapshot),
-          object: String(args.object),
-          ...(typeof args.team_path === 'string'
-            ? { teamPath: args.team_path }
-            : {}),
-          signal,
-        }),
       fileMutations: this.options.fileMutations,
       captures: this.captures,
       jobs: this.jobs,

@@ -7,7 +7,6 @@ export const TOOL_SHORT_NAMES: Record<string, string> = {
   knowledge_search: 'KnowledgeSearch',
   knowledge_read: 'KnowledgeRead',
   knowledge_write: 'KnowledgeWrite',
-  knowledge_share: 'KnowledgeShare',
   memory_write: 'MemoryWrite',
   read_file: 'Read',
   write_file: 'Write',

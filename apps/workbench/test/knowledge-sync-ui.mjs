@@ -1,6 +1,6 @@
 // Settings → sync says what the sync server answered, in its own words: a refusal as "the server refused: …", a purge
 // it holds for the account holder with the page to confirm on and its deadline, and a server without a discovery
-// document as syncing on the fixed paths with no team sharing. A refused "sync now" is said by its kind, and connecting
+// document as syncing on the fixed paths with no team memory. A refused "sync now" is said by its kind, and connecting
 // an account that never synced on this device says so. English and Chinese, light and dark, narrow and wide; a synthetic
 // runtime, no network.
 import { launchTestBrowser } from './helpers/browser.mjs';
@@ -79,12 +79,12 @@ try {
             exact: true,
           })
           .waitFor();
-        // No discovery document: fixed paths, no team sharing
+        // No discovery document: fixed paths, no team memory
         await settings
           .getByText(
             label(
-              'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available',
-              '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到公共空间，也不读取公共空间记忆',
+              'this server publishes no discovery document: it syncs on the fixed v1 paths; team memory is not available',
+              '这台服务器没有发布发现文档：按固定的 v1 路径同步，不读取公共空间记忆',
             ),
             { exact: true },
           )

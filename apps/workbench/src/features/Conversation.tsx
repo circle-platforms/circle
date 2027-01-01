@@ -25,7 +25,6 @@ import { REPLY_PARTS } from 'circle-design/components/response';
 import { linkClass } from 'circle-design/components/link';
 import { WB_PARTS } from 'circle-design/components/workbench-shell';
 import { BASE } from 'circle-design/base';
-import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
 import { SafeFileUndo } from './SafeFileUndo';
 import { CompactionRow } from './CompactionStatus';
@@ -134,6 +133,7 @@ import {
 import { terminalKeyboardClaimed } from '../model/terminal-keyboard';
 import { goalGoesOn, runs, stopsTurn } from '../model/stop-key';
 import { goalRef } from '../model/goal';
+import { ProductMark } from '../components/marks';
 interface Props {
   /** The goal and the loops, while the overview is not there to show them. */
   goal?: GoalControls;
@@ -1092,7 +1092,7 @@ export function Conversation({
         <div className={`${WB_PARTS.thread} transcript-column`} ref={column}>
           {messages.length === 0 ? (
             <div className={WB_PARTS.welcome}>
-              <span className={logoClass()} data-size="40" aria-hidden="true" />
+              <ProductMark product="circle" size={40} />
               <h2 className={WB_PARTS.greet}>{t('what are we working on?')}</h2>
               <RemoteBotLink />
               <button

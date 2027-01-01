@@ -22,18 +22,12 @@ export const knowledge = {
   '{n} partly loaded': '{n} 篇部分加载',
   'sync server not connected': '未连接同步服务器',
   'connected · {name}': '已连接 · {name}',
-  'the server refused this share': '服务器拒绝了这次分享',
-  'the server refused this share and gave no reason':
-    '服务器拒绝了这次分享，没有给出原因',
-  'check share again': '重新检查分享',
   'knowledge (item)': '知识',
   'update time unknown': '更新时间未知',
   'updated today at {time}': '今天 {time} 更新',
   'last changed {time}': '{time} 更新',
   'Keep only on this device?': '改为仅保存在本机？',
   'Keep only on this device': '改为仅保存在本机',
-  'local-only content cannot be shared to the team':
-    '仅保存在本机时不能分享到公共空间',
 
   'files unavailable': '文件不可用',
   'import workflow or skill…': '导入工作流或 skill…',
@@ -47,7 +41,6 @@ export const knowledge = {
   'personal workflows and skills': '本人工作流与 skill',
   'new folder…': '新建文件夹…',
   'import file…': '导入文件…',
-  'this replaces the matching team memory': '此操作将替换匹配的公共空间记忆',
   'partially loaded in this session': '本会话已部分加载',
   'earlier content is loaded in this session': '本会话已加载先前内容',
   'not loaded in this session': '本会话未加载',
@@ -60,7 +53,6 @@ export const knowledge = {
   'kept only on this device': '已改为仅保存在本机',
   'confirm sync to server': '确认同步到服务器',
   'confirm connection': '确认使用此连接',
-  'confirm share to team': '确认分享到公共空间',
   'confirm delete': '确认删除',
   'confirm replace': '确认替换',
   'confirm create': '确认新建',
@@ -71,7 +63,6 @@ export const knowledge = {
   'confirm add': '确认添加',
   'confirm import': '确认导入',
   'confirm save': '确认保存',
-  'shared to team': '已分享到公共空间',
   'conflict resolved': '已处理冲突',
   created: '已新建',
   moved: '已移动',
@@ -174,37 +165,27 @@ export const knowledge = {
   'select a connection': '选择连接',
   'select a folder': '选择文件夹',
   'select an item to view its sources and actions': '选择内容以查看来源和操作',
-  'share to team': '分享到公共空间',
-  'share to team…': '分享到公共空间…',
   'shared with me': '与我共享',
   'sign in again': '重新登录',
   'sign in required': '需要重新登录',
   'sources {n}': '来源 {n}',
   'sources · {n}': '来源 · {n}',
-  'switch to sync to server before sharing to the team':
-    '需要先切换为“同步到服务器”，再分享到公共空间',
   sync: '同步',
   'sync incomplete': '同步未完成',
   'sync mode': '同步方式',
   'sync now': '立即同步',
-  'sync this version before sharing to the team':
-    '先完成此内容的同步，再分享到公共空间',
   synced: '已同步',
   team: '公共空间',
   'team copies preserved': '保留的公共空间副本',
-  'team folder': '公共空间文件夹',
   'team memory': '公共空间记忆',
   'the checked content is saved locally after confirmation':
     '确认后将保存已检查的本机内容',
   'the current item is removed; earlier content remains in version history':
     '将移除此内容，先前内容保留在版本记录中',
-  'the source must be verified before sharing to the team':
-    '来源验证通过后才能分享到公共空间',
   'this content contains credentials or could not be inspected':
     '内容含凭据或未能完整检查，请移除敏感信息后重试',
   'this content exceeds the knowledge or memory limit':
     '内容超出知识或记忆限制，请缩减后重试',
-  'this creates an independent team copy': '此操作将创建独立的公共空间副本',
   'this folder has no knowledge': '这个文件夹还没有知识',
   'this preview expired; check again before confirming':
     '预检已失效，请重新检查后确认',
@@ -239,6 +220,6 @@ export const knowledge = {
   'open the page': '打开页面',
   'only content types accepted by this server will sync to this server; everything else stays on this device. You can switch to only on this device at any time':
     '只同步这台服务器声明接收的类型，其余留在本机；随时可以改成“仅保存在本机”',
-  'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available':
-    '这台服务器没有发布发现文档：按固定的 v1 路径同步，不能分享到公共空间，也不读取公共空间记忆',
+  'this server publishes no discovery document: it syncs on the fixed v1 paths; team memory is not available':
+    '这台服务器没有发布发现文档：按固定的 v1 路径同步，不读取公共空间记忆',
 };

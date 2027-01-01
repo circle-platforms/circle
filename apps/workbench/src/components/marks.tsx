@@ -1,5 +1,7 @@
-// The marks of the services Circle's bundled extensions connect: drawn like the icons beside them, `size` pixels square
-// and hidden from assistive technology, since the name is always written next to them.
+// Circle's mark, and those of the services its bundled extensions connect: `size` pixels square and hidden from
+// assistive technology. They are decoration, or the name is written next to them.
+import { mark, type Product } from 'circle-design/components/logo';
+import { toHtml } from 'circle-design/markup';
 
 /** GitHub's mark, in the text colour. */
 export function GitHubMark({ size = 20 }: { size?: number }) {
@@ -19,34 +21,25 @@ export function GitHubMark({ size = 20 }: { size?: number }) {
   );
 }
 
-/**
- * Circle Hub's mark, "orbit", as the Hub's console draws it: a centre and its orbit in the text colour, and four
- * satellites in Circle's brand colours, blue, violet, red and orange round from the top. The colours are the palette's,
- * so they follow the theme.
- */
-export function HubMark({ size = 20 }: { size?: number }) {
+/** A product's mark as the design library draws it, standing still. Its colours follow the theme. */
+export function ProductMark({
+  product,
+  size,
+}: {
+  product: Product;
+  size: number;
+}) {
+  const { attrs, children } = mark(product, size);
+  const { class: className, ...rest } = attrs;
   return (
     <svg
-      viewBox="0 0 64 64"
-      width={size}
-      height={size}
-      aria-hidden="true"
-      className="mark hub-mark"
-    >
-      <circle
-        cx="32"
-        cy="32"
-        r="20"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.5"
-        strokeOpacity="0.35"
-      />
-      <circle cx="32" cy="32" r="8" fill="currentColor" />
-      <circle cx="32" cy="12" r="6.5" style={{ fill: 'var(--brand-blue)' }} />
-      <circle cx="52" cy="32" r="6.5" style={{ fill: 'var(--brand-violet)' }} />
-      <circle cx="32" cy="52" r="6.5" style={{ fill: 'var(--brand-red)' }} />
-      <circle cx="12" cy="32" r="6.5" style={{ fill: 'var(--brand-orange)' }} />
-    </svg>
+      {...rest}
+      className={String(className)}
+      dangerouslySetInnerHTML={{ __html: toHtml(children) }}
+    />
   );
+}
+
+export function HubMark({ size = 20 }: { size?: number }) {
+  return <ProductMark product="hub" size={size} />;
 }

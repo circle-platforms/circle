@@ -44,7 +44,6 @@ export interface KnowledgeDetail extends KnowledgeRow {
   historyMore?: boolean;
   files?: { name: string; bytes: number }[];
   description?: string;
-  share: 'local' | 'waiting' | 'ready' | 'unavailable';
 }
 export interface KnowledgeSyncView {
   /** Explicit host binding state; optional for older preview snapshots. */
@@ -127,19 +126,11 @@ export interface KnowledgeList {
   sync: KnowledgeSyncView;
   incomplete: boolean;
 }
-/** A refusal the server explained: its code, its text and its fix ('' when it gave none). */
-export interface KnowledgeShareRefusal {
-  code: string;
-  message: string;
-  fix: string;
-  confirmation?: { url: string; expiresAt: string } | null;
-}
 export interface KnowledgePreview {
   ticket: string;
   action: string;
   title: string;
   text?: string;
-  replaces?: boolean;
   impact?: {
     bytes: number;
     grants: number;
@@ -203,7 +194,6 @@ const fields: Record<KnowledgeOperation, readonly string[]> = {
     'server',
     'mode',
     'enabled',
-    'teamPath',
   ],
   confirm: ['ticket', 'confirmed'],
   cancel: ['ticket'],

@@ -14,7 +14,6 @@ import {
   menuClass,
   menuItemClass,
 } from 'circle-design/components/dropdown-menu';
-import { tooltipClass } from 'circle-design/components/tooltip';
 import {
   PAGE_HEAD_PARTS,
   pageHeadClass,
@@ -37,8 +36,6 @@ import {
   sourceClass,
   sourcesClass,
 } from 'circle-design/components/source-block';
-import { linkClass } from 'circle-design/components/link';
-import { REFUSAL_PARTS, refusalClass } from 'circle-design/components/refusal';
 import {
   VERSIONS_PARTS,
   versionsClass,
@@ -49,7 +46,7 @@ import {
 } from 'circle-design/components/sync-conflict';
 import { codeClass } from 'circle-design/components/code-block';
 import { BASE, AREA } from 'circle-design/base';
-import { Tooltip, DropdownMenu } from 'radix-ui';
+import { DropdownMenu } from 'radix-ui';
 import {
   useCallback,
   useEffect,
@@ -61,7 +58,6 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowUpRight,
-  Ban,
   BookOpen,
   Folder,
   FileText,
@@ -87,8 +83,6 @@ import {
   knowledgeError,
   knowledgeLocation,
   knowledgeUpdated,
-  knowledgeShareRefusal,
-  unexplainedShareRefusal,
   knowledgeServerBound,
   knowledgeSyncLine,
   knowledgeActionWords,
@@ -106,7 +100,6 @@ import {
   type KnowledgeSection,
   type KnowledgeSource,
   type KnowledgeSyncView,
-  type KnowledgeShareRefusal,
 } from '../../../../src/knowledge/desktop-contract';
 import './knowledge.css';
 
@@ -287,7 +280,6 @@ type Draft = {
   text: string;
   destination: string;
   candidate: string;
-  teamPath: string;
 };
 const emptyDraft: Draft = {
   action: '',
@@ -295,45 +287,7 @@ const emptyDraft: Draft = {
   text: '',
   destination: '',
   candidate: '',
-  teamPath: '/',
 };
-export function KnowledgeShareRefusalNotice({
-  refusal,
-}: {
-  refusal: KnowledgeShareRefusal;
-}) {
-  return (
-    <section
-      className={`${refusalClass()} knowledge-share-refusal`}
-      role="status"
-      aria-label={t('the server refused this share')}
-    >
-      {/* The server's own explanation and fix, as it gave them. */}
-      <div className={REFUSAL_PARTS.head}>
-        <Ban
-          size={14}
-          className={`${BASE.icon} ${REFUSAL_PARTS.icon}`}
-          aria-hidden="true"
-        />
-        <strong className={REFUSAL_PARTS.title}>
-          {refusal.message || refusal.fix
-            ? t('the server refused this share')
-            : t('the server refused this share and gave no reason')}
-        </strong>
-      </div>
-      {refusal.message && (
-        <p className={`${REFUSAL_PARTS.text} knowledge-share-refusal-text`}>
-          {refusal.message}
-        </p>
-      )}
-      {refusal.fix && (
-        <p className={`${REFUSAL_PARTS.text} knowledge-share-refusal-text`}>
-          {refusal.fix}
-        </p>
-      )}
-    </section>
-  );
-}
 /** An original as it was written, in the library's plain code block, reading and copying exactly as it came. */
 function OriginalText({ text }: { text: string }) {
   return (
@@ -364,8 +318,7 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           : [
               'personal',
               'team',
-              ...(syncsKnowledge(snapshot.knowledgeSync) ||
-              hasMcpCapability(snapshot.knowledgeSync, 'entry-share')
+              ...(syncsKnowledge(snapshot.knowledgeSync)
                 ? (['shared'] as const)
                 : []),
             ],
@@ -385,7 +338,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     [busy, setBusy] = useState(false),
     [draft, setDraft] = useState<Draft>(),
     [preview, setPreview] = useState<KnowledgePreview>(),
-    [shareRefusal, setShareRefusal] = useState<KnowledgeShareRefusal>(),
     [source, setSource] = useState<{
       name: string;
       text: string;
@@ -428,18 +380,9 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     [runtime],
   );
   const reload = () => setVersion((n) => n + 1);
-  // In the share dialog, a refusal the server did not explain is still a refusal.
-  const shareCall = (payload: Record<string, unknown>) =>
-    call(payload).catch((error: unknown) => {
-      const refusal =
-        draft?.action === 'share' ? unexplainedShareRefusal(error) : undefined;
-      if (refusal) return { shareRefusal: refusal };
-      throw error;
-    });
-  const actionWords = (action: string, checked?: KnowledgePreview) =>
+  const actionWords = (action: string) =>
     knowledgeActionWords(action, {
       enabling: detail?.status === 'disabled' || detail?.enabled === false,
-      replaces: checked?.replaces,
     });
   useEffect(() => {
     const id = ++generation.current;
@@ -531,7 +474,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
     }
   };
   const openDraft = async (action: string) => {
-    setShareRefusal(undefined);
     setError('');
     setPreview(undefined);
     setDraft({
@@ -559,7 +501,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
   };
   const prepare = async () => {
     if (!draft) return;
-    setShareRefusal(undefined);
     const payload: any = { op: 'prepare', action: draft.action };
     if (
       ['create-entry', 'create-memory', 'create-folder'].includes(draft.action)
@@ -580,20 +521,12 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       if (draft.action === 'enabled' || draft.action === 'pack-enabled')
         payload.enabled =
           detail.status === 'disabled' || detail.enabled === false;
-      if (draft.action === 'share') payload.teamPath = draft.teamPath;
     }
-    const value = await run(() => shareCall(payload));
-    const refused = knowledgeShareRefusal(value);
-    if (refused) {
-      setShareRefusal(refused);
-      setPreview(undefined);
-      return;
-    }
-    const result = value as KnowledgePreview | undefined;
+    const result = (await run(() => call(payload))) as
+      KnowledgePreview | undefined;
     if (result) setPreview(result);
   };
   const cancel = () => {
-    setShareRefusal(undefined);
     if (preview) void call({ op: 'cancel', ticket: preview.ticket });
     setPreview(undefined);
     setDraft(undefined);
@@ -601,16 +534,10 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
   const confirm = async () => {
     if (!preview) return;
     const result = await run(() =>
-      shareCall({ op: 'confirm', ticket: preview.ticket, confirmed: true }),
+      call({ op: 'confirm', ticket: preview.ticket, confirmed: true }),
     );
-    const refused = knowledgeShareRefusal(result);
-    if (refused) {
-      setShareRefusal(refused);
-      setPreview(undefined);
-      return;
-    }
     if (result) {
-      const { done } = actionWords(draft?.action ?? '', preview);
+      const { done } = actionWords(draft?.action ?? '');
       setList(undefined);
       setDetail(undefined);
       cancel();
@@ -666,14 +593,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
       : section === 'memory'
         ? syncsMemory(pageStatus)
         : syncsKnowledge(pageStatus);
-  const showShare =
-    section === 'memory'
-      ? pageStatus?.mcpCapabilities === undefined ||
-        hasMcpCapability(pageStatus, 'memory-share')
-      : section === 'knowledge'
-        ? pageStatus?.mcpCapabilities === undefined ||
-          hasMcpCapability(pageStatus, 'entry-share')
-        : false;
   // The memory page draws a memory's detail with the library's memory; the knowledge and workflows pages an entry's,
   // the same shape.
   const DETAIL =
@@ -1378,21 +1297,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
               )}
             </div>
             <footer className={`${DETAIL.foot} knowledge-inspector-footer`}>
-              {showShare &&
-                scope === 'personal' &&
-                detail.share === 'local' &&
-                ['entry', 'memory'].includes(detail.kind) && (
-                  <p className={`${BASE.meta} knowledge-local-note`}>
-                    {t('local-only content cannot be shared to the team')} ·{' '}
-                    <button
-                      type="button"
-                      className={linkClass()}
-                      onClick={() => navigate('/page/sync')}
-                    >
-                      {t('sync settings')}
-                    </button>
-                  </p>
-                )}
               <div className="knowledge-inspector-actions">
                 <Button onClick={() => setHistory(true)}>
                   {t('version history')}
@@ -1408,54 +1312,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       </Button>
                     ) : (
                       <>
-                        {showShare &&
-                          ['entry', 'memory'].includes(detail.kind) && (
-                            <>
-                              <Tooltip.Root>
-                                <Tooltip.Trigger asChild>
-                                  <span
-                                    tabIndex={0}
-                                    title={
-                                      detail.share === 'local'
-                                        ? t(
-                                            'switch to sync to server before sharing to the team',
-                                          )
-                                        : detail.share === 'waiting'
-                                          ? t(
-                                              'sync this version before sharing to the team',
-                                            )
-                                          : undefined
-                                    }
-                                  >
-                                    <Button
-                                      disabled={
-                                        detail.share !== 'ready' ||
-                                        (detail.kind === 'entry' &&
-                                          detail.status !== 'verified')
-                                      }
-                                      onClick={() => void openDraft('share')}
-                                    >
-                                      {t('share to team…')}
-                                    </Button>
-                                  </span>
-                                </Tooltip.Trigger>
-                                <Tooltip.Portal>
-                                  <Tooltip.Content
-                                    className={tooltipClass()}
-                                    sideOffset={7}
-                                  >
-                                    {detail.share === 'local'
-                                      ? t(
-                                          'switch to sync to server before sharing to the team',
-                                        )
-                                      : t(
-                                          'sync this version before sharing to the team',
-                                        )}
-                                  </Tooltip.Content>
-                                </Tooltip.Portal>
-                              </Tooltip.Root>
-                            </>
-                          )}
                         <DropdownMenu.Root>
                           <DropdownMenu.Trigger asChild>
                             <Button>{t('more')}</Button>
@@ -1553,15 +1409,13 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
           if (!open) cancel();
         }}
         title={
-          draft?.action === 'share'
-            ? t('share to team')
-            : draft?.action === 'resolve'
-              ? t('resolve conflict')
-              : draft?.action === 'delete'
-                ? t('delete item')
-                : draft?.action === 'install'
-                  ? t('install files')
-                  : t('change local knowledge')
+          draft?.action === 'resolve'
+            ? t('resolve conflict')
+            : draft?.action === 'delete'
+              ? t('delete item')
+              : draft?.action === 'install'
+                ? t('install files')
+                : t('change local knowledge')
         }
         restoreFocus
         dismissOutside={false}
@@ -1575,17 +1429,11 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 draft.action === 'resolve' ? ` ${conflictClass()}` : ''
               }`}
             >
-              {shareRefusal ? (
-                <KnowledgeShareRefusalNotice refusal={shareRefusal} />
-              ) : preview ? (
+              {preview ? (
                 <div className={CHANGE.preview}>
                   <p className={CHANGE.previewTitle}>{preview.title}</p>
                   {preview.text && (
-                    <div className={CHANGE.previewText}>
-                      {draft.action === 'share'
-                        ? knowledgeLocation(preview.text, 'team', true)
-                        : preview.text}
-                    </div>
+                    <div className={CHANGE.previewText}>{preview.text}</div>
                   )}
                   {preview.files && (
                     <ul>
@@ -1596,23 +1444,18 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       ))}
                     </ul>
                   )}
-                  {preview.replaces && (
-                    <p>{t('this replaces the matching team memory')}</p>
-                  )}
                   <p>
-                    {draft.action === 'share'
-                      ? t('this creates an independent team copy')
-                      : draft.action === 'delete'
+                    {draft.action === 'delete'
+                      ? t(
+                          'the current item is removed; earlier content remains in version history',
+                        )
+                      : draft.action === 'register-pack'
                         ? t(
-                            'the current item is removed; earlier content remains in version history',
+                            'only the manifest syncs; files require a separate installation on each device',
                           )
-                        : draft.action === 'register-pack'
-                          ? t(
-                              'only the manifest syncs; files require a separate installation on each device',
-                            )
-                          : t(
-                              'the checked content is saved locally after confirmation',
-                            )}
+                        : t(
+                            'the checked content is saved locally after confirmation',
+                          )}
                   </p>
                 </div>
               ) : (
@@ -1712,21 +1555,6 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                       </select>
                     </label>
                   )}
-                  {draft.action === 'share' && (
-                    <label className={`${FIELD_PARTS.field} knowledge-field`}>
-                      <span className={FIELD_PARTS.label}>
-                        {t('team folder')}
-                      </span>
-                      <input
-                        className={FIELD}
-                        disabled={busy}
-                        value={draft.teamPath}
-                        onChange={(e) =>
-                          setDraft({ ...draft, teamPath: e.target.value })
-                        }
-                      />
-                    </label>
-                  )}
                   {draft.action === 'delete' && (
                     <p>
                       {t(
@@ -1752,10 +1580,8 @@ export function KnowledgePage({ section }: { section: KnowledgeSection }) {
                 {busy
                   ? t('checking…')
                   : preview
-                    ? actionWords(draft.action, preview).confirm
-                    : shareRefusal
-                      ? t('check share again')
-                      : t('check changes')}
+                    ? actionWords(draft.action).confirm
+                    : t('check changes')}
               </Button>
             </footer>
           </>

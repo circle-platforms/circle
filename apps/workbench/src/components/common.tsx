@@ -294,6 +294,7 @@ export function Fold({
 const STATES: Record<string, () => string> = {
   waiting: () => t('waiting'),
   running: () => t('running'),
+  'in progress': () => t('in progress'),
   success: () => t('done'),
   completed: () => t('completed'),
   error: () => t('error'),
@@ -333,6 +334,7 @@ const STATES: Record<string, () => string> = {
 // The colour each state has always had, in the shared design library's tones; the rest take the plain grey dot.
 const STATUS_TONE: Record<string, BadgeTone> = {
   running: 'info',
+  'in progress': 'info',
   active: 'info',
   waiting: 'info',
   'waiting for sign-in': 'info',

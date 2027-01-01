@@ -33,7 +33,8 @@ Read `docs/development/tui-contract.md` before you change anything on screen. Wh
 
 ## Rules for tests
 
-- Add a test with every behaviour change. Drive `ScriptedModel` from `src/testing.ts` or a local HTTP gateway; do not call a real model.
+- Two kinds of tests stay: replays of recorded sessions, and story tests. Write another one only for a fault that has been shown to happen, on the module or the data that had it. A change of what a screen looks like is tested in circle-design, not here.
+- Drive `ScriptedModel` from `src/testing.ts` or a local HTTP gateway; do not call a real model.
 - Check real effects: the next model request, stored history, files and processes. Text on screen alone does not show that the runtime is right.
 - Do not weaken or delete a failing test to get green. Fix the code or say why the test is wrong.
 - A check that fails only sometimes gets an issue that decides which of three it is, with evidence, and acts on it:

@@ -2,6 +2,28 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
+## 1.31.0 - 2027-01-01
+
+### Added
+
+- **Requests that wait for you, on the desktop's new session page.** Under the message box it lists the conversations with such a request, two at first. A row opens the conversation. Nothing shows when no request waits.
+- **All sessions can be filtered** to the conversations that wait for you or are in progress. Each row says whether its conversation, or one of its tasks, waits for you and with how many requests, or is in progress, and whether the conversation is paused.
+
+### Changed
+
+- **Circle has a new mark.** Three brush strokes, red, orange and blue, round a face take the place of the colour ring: in the desktop's sidebar, on its home page and in an empty conversation, on the application's icons, and in the terminal's welcome, where the mark is eight rows tall. The welcome is text only in a window narrower than 60 columns (it was 50) or too low for the whole block. The Hub's extension has the Hub's new mark.
+- **`circle-design` 0.24.1**, from 0.24.0. On the new session page the message box can always be scrolled into view in a low window.
+
+### Fixed
+
+- **The rainbow frame on a mid-dark background.** A colour that was hard to see there, such as the red on `#3f3f3f`, was made darker still. It is made lighter.
+- **Times and dates.** A time's tooltip on the desktop has no seconds. The terminal's certificate card gives the last valid day in your time zone; it was the day in UTC.
+- **A long branch name in the terminal's welcome is shortened** where it ran past the edge of a narrow window.
+
+### Removed
+
+- **Sharing an entry or a memory with a team.** The button did not work with any server since 1.30.0. The model's `knowledge_share` tool is gone with it.
+
 ## 1.30.2 - 2027-01-01
 
 ### Changed

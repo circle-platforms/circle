@@ -215,7 +215,7 @@ export function sgrJoin(...codes: string[]): string {
   return parameters.length ? '\x1b[' + parameters.join(';') + 'm' : '';
 }
 // The rainbow: blue → purple → red → orange, then back to blue. The frame runs it round
-// the input box while the model works; the welcome's logo is the same ring, standing still.
+// the input box while the model works; the strokes of the welcome's mark are in its colours.
 export const GRADIENT_STOPS: readonly [number, RGB][] = [
   [0, [8, 148, 255]],
   [0.3, [201, 89, 221]],
@@ -223,16 +223,20 @@ export const GRADIENT_STOPS: readonly [number, RGB][] = [
   [0.9, [255, 144, 4]],
   [1, [8, 148, 255]],
 ];
-// The stops for the frame on `bg`: each one is mixed toward black, 5% at a time and at most
-// 60%, until it reads at 3:1. On a dark background they stay as they are.
+// The stops for the frame on `bg`: each one that does not read at 3:1 is mixed, 5% at a time
+// and at most 60%, toward black on a light background and toward white on a dark one.
 export function frameStops(bg: string): [number, RGB][] {
+  const toward =
+    contrastRatio('#000000', bg) > contrastRatio('#ffffff', bg)
+      ? '#000000'
+      : '#ffffff';
   return GRADIENT_STOPS.map(([at, rgb]) => {
     const own = rgbToHex(rgb);
     let colour = own;
     let amount = 0;
     while (amount < 0.6 && contrastRatio(colour, bg) < 3) {
       amount = Math.round((amount + 0.05) * 10000) / 10000;
-      colour = mix(own, '#000000', amount);
+      colour = mix(own, toward, amount);
     }
     return [at, hexToRgb(colour)];
   });
@@ -256,7 +260,7 @@ export function gradientAt(stops: readonly [number, RGB][], u: number): RGB {
 export function rainbowAt(u: number): string {
   return fgSgr(rgbToHex(gradientAt(palette().rainbow_stops, u)));
 }
-// A colour given as RGB channels, such as a cell of the logo.
+// A colour given as RGB channels, such as a stroke of the welcome's mark.
 export function rgbSgr(rgb: RGB): string {
   return fgSgr(rgbToHex(rgb));
 }

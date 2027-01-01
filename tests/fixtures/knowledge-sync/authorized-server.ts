@@ -18,11 +18,6 @@ export interface TeamDocument {
   enabled?: boolean;
   auto?: boolean;
 }
-export const unsignedUploadRefusal = {
-  code: 'SHARE_UPLOAD_UNSIGNED',
-  message: '上传原文需上传人署名',
-  fix: '请上传人在原文详情中选择“署名为团队来源…”，确认后重新预检',
-};
 export class AuthorizedServer {
   readonly codes = new Map<string, { challenge: string; redirect: string }>();
   readonly peer: FakeSyncServer;
@@ -45,12 +40,8 @@ export class AuthorizedServer {
   memoryHook: ((query: any) => void) | undefined;
   documents: TeamDocument[] = [];
   sharedDocuments: TeamDocument[] = [];
-  personalDocuments = new Map<string, any>();
   knowledgeEntries: any[] = [];
   sourceTexts = new Map<string, string>();
-  shareCalls: any[] = [];
-  sharesAllowed = true;
-  shareRefusal?: { code: string; message: string; fix: string };
   pageItems = 1;
   chunkBytes = 6;
   /**
@@ -59,8 +50,8 @@ export class AuthorizedServer {
    */
   renamedTools = false;
   /**
-   * Publish a discovery document that declares this server's own tool names, as a current server does. Sharing and team
-   * memory need one: without it Circle names no tool (#502). Off for a server that publishes none.
+   * Publish a discovery document that declares this server's own tool names, as a current server does. Team memory
+   * needs one: without it Circle names no tool (#502). Off for a server that publishes none.
    */
   discoveryDocument = true;
   /** The tool name of every tools/call, as the client sent it. */
@@ -107,11 +98,6 @@ export class AuthorizedServer {
       if (object.kind === 'memory_revision') {
         const document = sha256('synthetic-document:' + item.item_id),
           version = sha256('synthetic-memory-version:' + item.heads[0]);
-        this.personalDocuments.set(document, {
-          document,
-          version,
-          ...object.body,
-        });
         return { ...base, document, version };
       }
       return base;
@@ -321,8 +307,6 @@ export class AuthorizedServer {
           endpoint: this.origin + '/mcp',
           capabilities: this.renamedTools
             ? {
-                'entry-share': { tool: 'team_share', argument: 'entry' },
-                'memory-share': { tool: 'team_share', argument: 'memory' },
                 'team-memory-read': {
                   tool: 'team_preferences',
                   argument: 'query',
@@ -330,11 +314,6 @@ export class AuthorizedServer {
                 },
               }
             : {
-                'entry-share': { tool: 'upload_file', argument: 'share_entry' },
-                'memory-share': {
-                  tool: 'upload_file',
-                  argument: 'memory_share',
-                },
                 'team-memory-read': {
                   tool: 'get_nodes',
                   argument: 'memory',
@@ -364,15 +343,7 @@ export class AuthorizedServer {
           id: body.id,
           error: { code: -32602, message: 'unknown tool' },
         });
-      if (body.params.name === 'team_share')
-        body.params = {
-          ...body.params,
-          name: 'upload_file',
-          arguments: args.entry
-            ? { share_entry: args.entry }
-            : { memory_share: args.memory },
-        };
-      else if (body.params.name === 'team_preferences')
+      if (body.params.name === 'team_preferences')
         body.params = {
           ...body.params,
           name: 'get_nodes',
@@ -390,12 +361,6 @@ export class AuthorizedServer {
       result = {
         tools: [
           {
-            name: 'team_share',
-            description: 'Share synthetic personal content',
-            inputSchema: { type: 'object' },
-            annotations: { readOnlyHint: false },
-          },
-          {
             name: 'team_preferences',
             description: 'Read synthetic preferences',
             inputSchema: { type: 'object' },
@@ -408,7 +373,7 @@ export class AuthorizedServer {
         tools: [
           {
             name: 'upload_file',
-            description: 'Share synthetic personal content',
+            description: 'Synthetic write tool',
             inputSchema: { type: 'object' },
             annotations: { readOnlyHint: false },
           },
@@ -420,90 +385,7 @@ export class AuthorizedServer {
           },
         ],
       };
-    else if (
-      body.method === 'tools/call' &&
-      body.params.name === 'upload_file'
-    ) {
-      const args = body.params.arguments;
-      this.shareCalls.push(structuredClone(args));
-      const share = args.memory_share;
-      let output: any;
-      if (!this.sharesAllowed || this.peer.mode === 'local')
-        output = {
-          call_result: 'error',
-          errors: [{ code: 'SOURCE_UNAVAILABLE' }],
-        };
-      else if (args.share_entry && this.shareRefusal)
-        output = {
-          call_result: 'error',
-          errors: [this.shareRefusal],
-          share: {
-            status: 'rejected',
-            code: this.shareRefusal.code,
-            message: this.shareRefusal.message,
-          },
-        };
-      else if (share) {
-        const own = this.personalDocuments.get(share.document),
-          valid = own?.version === share.version;
-        const check = {
-          ok: valid,
-          checks: [],
-          effect: 'created',
-          replaces: null,
-          title: own?.title ?? '',
-          target_path: share.team_path ?? '/',
-        };
-        if (!share.check_only && valid) {
-          const doc = {
-            id: sha256('team:' + share.document),
-            version: sha256('team:' + share.version),
-            title: own.title,
-            path: share.team_path ?? '/',
-            markdown: own.markdown,
-          };
-          this.documents = this.documents.filter((d) => d.id !== doc.id);
-          this.documents.push(doc);
-          (check as any).share = {
-            status: 'merged',
-            team_document: doc.id,
-            team_version: doc.version,
-          };
-        }
-        output = { call_result: 'ok', errors: [], memory_share: check };
-      } else {
-        const own = this.knowledgeEntries.find(
-          (e) =>
-            e.root === args.share_entry?.root &&
-            e.entry === args.share_entry?.entry &&
-            e.space === 'synthetic-user',
-        );
-        output =
-          own?.status === 'verified'
-            ? {
-                call_result: 'ok',
-                errors: [],
-                share: {
-                  status: 'merged',
-                  reference:
-                    'tree:' +
-                    sha256('team') +
-                    (args.share_entry.team_path ?? '/') +
-                    '@' +
-                    own.entry,
-                },
-              }
-            : {
-                call_result: 'error',
-                errors: [{ code: 'SOURCE_UNAVAILABLE' }],
-              };
-      }
-      result = {
-        content: [{ type: 'text', text: JSON.stringify(output) }],
-        structuredContent: output,
-        isError: output.call_result !== 'ok',
-      };
-    } else if (body.method === 'tools/call' && !body.params.arguments.memory) {
+    else if (body.method === 'tools/call' && !body.params.arguments.memory) {
       const args = body.params.arguments;
       let output: any;
       if (args.reference) {

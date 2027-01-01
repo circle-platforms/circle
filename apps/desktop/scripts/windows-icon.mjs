@@ -50,12 +50,12 @@ function encodeDibIconFrame(size, rgba) {
 }
 
 /**
- * Builds a standard multi-size Windows .ico buffer from an SVG string:
+ * Builds a standard multi-size Windows .ico buffer from the SVG that `icon` gives for a size in pixels:
  * uncompressed 32-bit BGRA DIB frames for 16/24/32/48 and an embedded PNG frame for 256.
  */
-export function buildWindowsIco(svg) {
+export function buildWindowsIco(icon) {
   const frames = WINDOWS_ICON_SIZES.map((size) => {
-    const rendered = new Resvg(svg, {
+    const rendered = new Resvg(icon(size), {
       fitTo: { mode: 'width', value: size },
     }).render();
     if (rendered.width !== size || rendered.height !== size) {

@@ -80,7 +80,6 @@ export function applyTheme(
   const stops = GRADIENT_STOPS.map(
     ([at], index) => `${p.desktop[brand[index]!]} ${at * 100}%`,
   ).join(',');
-  root.style.setProperty('--logo-gradient', `conic-gradient(${stops})`);
   root.style.setProperty('--composer-stops', stops);
   const [ui, code] = TEXT_SIZES[size] ?? TEXT_SIZES.default;
   root.style.setProperty('--ui-size', ui + 'px');

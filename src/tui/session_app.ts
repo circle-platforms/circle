@@ -1293,6 +1293,7 @@ export class SessionApp {
         inView,
       ),
       logoCellsFor(),
+      (process.stdout.rows || 24) - 6, // the message box and the rows round it
     );
     if (!networkIsPlain())
       this.state.welcome.splice(
@@ -3413,7 +3414,7 @@ export class SessionApp {
         `issued by: ${approval.issuer || 'unknown'}`,
         ...(approval.validExpiry
           ? [
-              `valid until: ${new Date(approval.validExpiry * 1000).toISOString().slice(0, 10)}`,
+              `valid until: ${new Date(approval.validExpiry * 1000).toLocaleDateString('sv')}`,
             ]
           : []),
         `sha256: ${approval.fingerprint || 'unknown'}`,

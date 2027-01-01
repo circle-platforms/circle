@@ -9,7 +9,6 @@ export const KNOWLEDGE_TOOLS = [
   'knowledge_search',
   'knowledge_read',
   'knowledge_write',
-  'knowledge_share',
   'memory_write',
 ] as const;
 export type KnowledgeToolName = (typeof KNOWLEDGE_TOOLS)[number];
@@ -66,33 +65,21 @@ const objectLabel = (object: ChangeObject): string =>
   words(object.body.manifest?.title);
 
 export interface KnowledgeChangePreview {
-  /** new, update, delete, enable, disable or share */
+  /** new, update, delete, enable or disable */
   verb: string;
   /** Where it lands, joined with " › " */
   location: string;
   lines: number;
   more: number;
-  replaces: boolean;
 }
 /**
- * What a write or share would do, in words: "new · mine › deploy › sync notes · 12 lines".
+ * What a write would do, in words: "new · mine › deploy › sync notes · 12 lines".
  * Folders named in the same change are part of the location; other folders are not known here.
  */
 export function knowledgeChangePreview(
   name: string,
   input: Input,
 ): KnowledgeChangePreview | undefined {
-  if (name === 'knowledge_share') {
-    const title = words(input?.title);
-    const team = words(input?.team_path).split('/').filter(Boolean);
-    return {
-      verb: t('share to team'),
-      location: [t('team'), ...team, ...(title ? [title] : [])].join(' › '),
-      lines: 0,
-      more: 0,
-      replaces: input?.replaces === true,
-    };
-  }
   if (name !== 'memory_write' && name !== 'knowledge_write') return undefined;
   const objects = changeObjects(input);
   const folders = new Map(
@@ -141,7 +128,6 @@ export function knowledgeChangePreview(
       : lines(main?.body.markdown ?? input?.markdown) ||
         lines(main?.body.content?.statement),
     more: Math.max(0, items.length - 1),
-    replaces: false,
   };
 }
 export function knowledgeChangeText(preview: KnowledgeChangePreview): string {
@@ -156,10 +142,6 @@ export function knowledgeChangeText(preview: KnowledgeChangePreview): string {
 }
 /** The approval button names the action. */
 export function knowledgeConfirmLabel(name: string, input: Input): string {
-  if (name === 'knowledge_share')
-    return input?.replaces === true
-      ? t('confirm replace')
-      : t('confirm share to team');
   const preview = knowledgeChangePreview(name, input);
   return preview?.verb === t('delete')
     ? t('confirm delete')
@@ -206,8 +188,6 @@ export function knowledgeToolResult(
     return t('written to my memory');
   if (name === 'knowledge_write' && typeof result?.snapshot === 'string')
     return t('written to my knowledge');
-  if (name === 'knowledge_share' && result?.shared === true)
-    return t('shared to team');
   return '';
 }
 /** The memory item a finished memory write created or changed, for its link. */

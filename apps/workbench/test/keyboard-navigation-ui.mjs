@@ -184,7 +184,7 @@ try {
   });
   await tipButton.waitFor();
   await tipPage.clock.pauseAt(
-    (await tipPage.evaluate(() => Date.now())) + 1000,
+    (await tipPage.evaluate(() => Date.now())) + 60_000,
   );
   const tip = tipPage.getByRole('tooltip');
   await tipButton.hover();

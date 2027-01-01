@@ -1722,6 +1722,7 @@ export function App() {
       requestedId={homeRequested}
       onDialog={onDialog}
       onStarted={(id) => navigate(`/session/${id}`)}
+      onSession={(id) => perform(() => selectSessionAndNavigate(id))}
       onAttach={(accept) => void pickFiles(false, accept)}
     />
   ) : (

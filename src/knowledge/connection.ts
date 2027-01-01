@@ -24,7 +24,6 @@ import {
 import type { ModeImpact, SyncCondition } from './sync-types.js';
 import {
   discoverServer,
-  mcpOperation,
   syncedItemKinds,
   type ServerDiscovery,
 } from '../server_resolution.js';
@@ -356,33 +355,16 @@ export class KnowledgeConnection {
     tool: string,
     args: Record<string, unknown>,
     signal: AbortSignal,
-    write = false,
   ): Promise<unknown> {
     const saved = this.settings().knowledge_sync;
     this.checkAuthorization();
     if (!this.client || !saved.server) throw new McpLoginRequired();
     const port = this.port(saved.server);
     if (port.binding !== saved.binding) throw new McpLoginRequired();
-    const result = write
-      ? await this.mcp.personCall(saved.server, tool, args, signal)
-      : await this.mcp.readOnly(saved.server, tool, args, signal);
+    const result = await this.mcp.readOnly(saved.server, tool, args, signal);
     port.assertActive();
     if (!this.client) throw new McpLoginRequired();
     return result;
-  }
-  async callOperation(
-    capability: string,
-    members: Record<string, unknown>,
-    signal: AbortSignal,
-    write = false,
-  ): Promise<unknown | null> {
-    const call = mcpOperation(
-      await this.discovery(signal),
-      capability,
-      members,
-    );
-    if (!call) return null;
-    return this.callForPerson(call.tool, call.args, signal, write);
   }
   checkAuthorization(): void {
     if (!this.selected || !this.client) return;
