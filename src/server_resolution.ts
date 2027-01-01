@@ -265,16 +265,3 @@ export async function discoverServer(
   }
   return parseDiscovery(value, entry, allowHttp);
 }
-
-export function mcpOperation(
-  discovery: Pick<ServerDiscovery, 'mcp'>,
-  capability: string,
-  members: Record<string, unknown>,
-): { tool: string; args: Record<string, unknown> } | null {
-  const use = discovery.mcp[capability];
-  if (!use) return null;
-  return {
-    tool: use.tool,
-    args: { [use.argument]: { ...members, ...(use.fixed ?? {}) } },
-  };
-}

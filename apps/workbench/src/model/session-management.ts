@@ -5,6 +5,7 @@ import {
 import { t } from '../i18n/index.ts';
 import type {
   AgentRecord,
+  Interaction,
   Message,
   RuntimePort,
   Session,
@@ -12,6 +13,7 @@ import type {
   Workspace,
 } from './types.ts';
 import { sessionTitle } from './state.ts';
+import { agentState } from './activity.ts';
 import { fullTime } from './time.ts';
 import { workspaceLabel } from './workspace-label.ts';
 
@@ -277,6 +279,30 @@ export function taskOwners(
     owners.set(child, owner);
   }
   return owners;
+}
+
+/**
+ * The requests that wait for the person, by the conversation that holds each. The sidebar's
+ * dots, the new session page and all sessions read this one.
+ */
+export function pendingBySession(
+  interactions: readonly Interaction[],
+): Map<string, Interaction[]> {
+  const pending = new Map<string, Interaction[]>();
+  for (const item of interactions) {
+    if (item.status !== 'pending') continue;
+    const held = pending.get(item.sessionId);
+    if (held) held.push(item);
+    else pending.set(item.sessionId, [item]);
+  }
+  return pending;
+}
+
+/** A task at work, as the fold over a conversation's tasks marks it. */
+export function taskWorking(task: SidebarTask): boolean {
+  return ['running', 'preparing', 'queued', 'cancelling'].includes(
+    agentState(task.agent),
+  );
 }
 
 /** Sessions that stand on their own in recent and in folders: task conversations fold under their owner. */

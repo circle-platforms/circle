@@ -59,7 +59,6 @@ export interface Todo {
 }
 export interface ToolHooks {
   knowledge?: KnowledgeService;
-  knowledgeShare?: Parameters<typeof knowledgeTools>[1];
   fileMutations?: FileMutations;
   /**
    * Whether a path is the index of the model's own memory as this session's prompt has it,
@@ -209,9 +208,7 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
     !sandbox.isPlanFile(path) &&
     !sandbox.isScratchFile(path) &&
     !sandbox.isMemoryFileFor(context.sessionId, path);
-  const tools: Tool[] = hooks.knowledge
-    ? knowledgeTools(hooks.knowledge, hooks.knowledgeShare)
-    : [];
+  const tools: Tool[] = hooks.knowledge ? knowledgeTools(hooks.knowledge) : [];
   // Plan mode's plan and this run's scratch folder are Circle's own in the data folder, as the
   // offloaded output read_file reads is: they are written directly, and the workspace's file
   // backend, which knows only granted files, has no part in it.

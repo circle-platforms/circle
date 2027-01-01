@@ -26,6 +26,10 @@ The owner set these rules on 2026-11-05, after the graphite restyle of #405 was 
 - A session row's highlight covers the whole row, its ⋯ included. The ⋯ shows on hover and has no tooltip; its accessible name stays.
 - Sessions are ordered by when the person last wrote to them. Replies, tool calls and notices do not move a row, so conversations that run at the same time keep their places.
 
+**Requests on the new session page and all sessions**
+
+Under the message box, the new session page lists the conversations with a request that waits for the person, one row each, with its project and whether it needs approval or an answer; a task's own conversation has its own row. Two rows show first. A row opens that conversation, where the request and its choices are. With no request waiting, nothing is there. All sessions filters by **all**, **waiting for you** and **in progress**, within its search and workspace, and marks each row. A row there counts the requests and the work of its tasks, as the sidebar marks them. The filters count conversations and the line beside them counts requests. Archived sessions have no filter.
+
 **Composer**
 
 - The composer keeps its fixed permission-mode frame and overlays a flowing palette rainbow during the actual model turn, including streaming text and tool gaps. Pending interactions and browser/terminal user control pause the rainbow at its current phase; turn completion, cancellation or failure removes it. Reduced motion uses a static rainbow. The tool-row clock stays in place. There is no "waiting for Circle" line while a turn runs, and there is no usage line (tokens, context, cache) under it. Those figures are in the overview's context card.

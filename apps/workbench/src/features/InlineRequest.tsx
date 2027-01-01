@@ -359,11 +359,6 @@ export function InlineRequest({
         change && (
           <div className="knowledge-change-preview">
             <p>{knowledgeChangeText(change)}</p>
-            {change.replaces && (
-              <p className={REQUEST_PARTS.impact}>
-                {t('this replaces the matching team memory')}
-              </p>
-            )}
           </div>
         )
       ) : item.tool?.startsWith('browser_') ? (

@@ -28,5 +28,8 @@ export function fullTime(at: string): string | undefined {
   const date = new Date(at);
   return Number.isNaN(date.getTime())
     ? undefined
-    : date.toLocaleString(dateLocale());
+    : date.toLocaleString(dateLocale(), {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
 }

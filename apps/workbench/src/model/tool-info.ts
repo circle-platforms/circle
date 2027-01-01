@@ -50,21 +50,6 @@ export const BUILTIN_TOOL_INFO = [
     kind: 'write',
   },
   {
-    name: 'knowledge_share',
-    get title() {
-      return t('share to team');
-    },
-    get description() {
-      return t('Share knowledge with a team');
-    },
-    get detail() {
-      return t(
-        'Share the current synced, qualified knowledge or memory as an independent team copy. Always requires person confirmation; local-only mode and missing mappings refuse sharing.',
-      );
-    },
-    kind: 'write',
-  },
-  {
     name: 'memory_write',
     get title() {
       return t('write memory');

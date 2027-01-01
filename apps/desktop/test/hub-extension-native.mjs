@@ -151,7 +151,7 @@ try {
   const listed = page.locator('.extension-card').filter({
     has: page.getByRole('heading', { name: 'hub', exact: true }),
   });
-  await listed.locator('.extension-icon svg.hub-mark').waitFor();
+  await listed.locator('.extension-icon svg.ch-mark--hub').waitFor();
   await listed
     .getByRole('status')
     .getByText('connected', { exact: true })

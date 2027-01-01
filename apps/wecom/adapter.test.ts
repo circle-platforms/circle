@@ -5357,7 +5357,7 @@ const UNBOUND_BODY = {
 const UNBOUND_NOTICE =
   '消息未送达：这个企业微信账号还没有绑定控制台账户，或绑定的账户已停用。';
 const codeNotice = (code: string, minutes: number) =>
-  '这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人设置 › 企业微信”填写绑定码 ' +
+  '这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人 › 企业微信”填写绑定码 ' +
   code +
   '（' +
   minutes +

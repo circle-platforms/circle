@@ -85,31 +85,23 @@ await cp(join(root, '../workbench/dist'), join(dist, 'renderer'), {
   recursive: true,
 });
 await cp(join(root, 'assets'), join(dist, 'assets'), { recursive: true });
-const svg = await readFile(join(root, 'assets/circle.svg'), 'utf8');
-const macSvg = svg
-  .replace(
-    '</defs>',
-    '</defs><rect x="8" y="8" width="112" height="112" rx="25" fill="#ffffff"/>',
-  )
-  .replace(
-    '<g fill="none" stroke-width="14">',
-    '<g transform="translate(12 12) scale(0.8125)" fill="none" stroke-width="14">',
-  );
-await writeFile(join(dist, 'assets/circle-macos.svg'), macSvg);
+const large = await readFile(join(root, 'assets/circle.svg'), 'utf8');
+const small = await readFile(join(root, 'assets/circle-small.svg'), 'utf8');
+/** The icon at a size in pixels, in the design library's drawing for that size. */
+const icon = (size) => (size < 30 ? small : large);
+// On macOS the icon stands on a white ground with a margin around it
+const macIcon = (size) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="25" fill="#ffffff"/><svg x="20" y="20" width="88" height="88" viewBox="0 0 128 128">${icon((size * 88) / 128).replace(/^<svg[^>]*>/, '')}</svg>`;
+const png = (svg, width) =>
+  new Resvg(svg, { fitTo: { mode: 'width', value: width } }).render().asPng();
 await writeFile(
   join(dist, 'assets/circle-macos.png'),
-  new Resvg(macSvg, { fitTo: { mode: 'width', value: 1024 } }).render().asPng(),
+  png(macIcon(1024), 1024),
 );
-const png = new Resvg(svg, { fitTo: { mode: 'width', value: 1024 } })
-  .render()
-  .asPng();
-await writeFile(join(dist, 'assets/circle.png'), png);
-// The tray by the clock draws from this one: the mark at its own small size.
-await writeFile(
-  join(dist, 'assets/circle-tray.png'),
-  new Resvg(svg, { fitTo: { mode: 'width', value: 64 } }).render().asPng(),
-);
-await writeFile(join(dist, 'assets/circle.ico'), buildWindowsIco(svg));
+await writeFile(join(dist, 'assets/circle.png'), png(large, 1024));
+// The tray by the clock draws from this one, at 16 pixels
+await writeFile(join(dist, 'assets/circle-tray.png'), png(small, 64));
+await writeFile(join(dist, 'assets/circle.ico'), buildWindowsIco(icon));
 if (process.platform === 'darwin') {
   const icons = join(dist, 'circle.iconset');
   await mkdir(icons);
@@ -117,9 +109,7 @@ if (process.platform === 'darwin') {
     for (const scale of [1, 2])
       await writeFile(
         join(icons, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`),
-        new Resvg(macSvg, { fitTo: { mode: 'width', value: size * scale } })
-          .render()
-          .asPng(),
+        png(macIcon(size * scale), size * scale),
       );
   execFileSync('iconutil', [
     '-c',

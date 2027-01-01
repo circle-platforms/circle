@@ -18,7 +18,7 @@ Some tool calls wait for you. A command, a file change or a question from the mo
 
 ## Tools
 
-The main agent has twenty-two built-in tools. See [Built-in tools](tools.md).
+The main agent has twenty-one built-in tools. See [Built-in tools](tools.md).
 
 - Reading and searching: `ls`, `read_file`, `glob`, `grep`, `lsp`, `webfetch`, `websearch`
 - Changing things: `write_file`, `edit_file`, `apply_patch`, `delete`, `execute`

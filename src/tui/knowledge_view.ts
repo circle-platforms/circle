@@ -115,7 +115,7 @@ export function knowledgeStatusLines(
     ...(status.detail ? ['  refused: ' + oneLine(status.detail)] : []),
     ...(status.discovery === 'fallback'
       ? [
-          '  the server publishes no discovery document · fixed v1 paths · no team sharing or team memory',
+          '  the server publishes no discovery document · fixed v1 paths · no team memory',
         ]
       : []),
   ];
@@ -238,7 +238,6 @@ function textPreview(text: string): CardLine[] {
 export const KNOWLEDGE_ACTIONS = new Set([
   'knowledge_write',
   'memory_write',
-  'knowledge_share',
   'knowledge_connect',
   'knowledge_mode',
   'knowledge_login',
@@ -315,21 +314,6 @@ export function knowledgeApproval(
             ]
           : []),
       ],
-    };
-  }
-  if (name === 'knowledge_share') {
-    const title = oneLine(String(args.title ?? ''));
-    return {
-      title: 'share to team',
-      body: [
-        title && !HASH.test(title) ? title : 'the selected entry',
-        ...(typeof args.team_path === 'string' && args.team_path
-          ? [`to team ${oneLine(args.team_path)}`]
-          : []),
-      ].join('\n'),
-      preview: args.replaces
-        ? [{ text: 'replaces the team copy it was shared as' }]
-        : [],
     };
   }
   if (name === 'knowledge_connect')
@@ -421,8 +405,6 @@ export function knowledgeArgSummary(
             ? 'enable'
             : '')
     );
-  if (name === 'knowledge_share')
-    return clean(args.title) || clean(args.team_path);
   if (name === 'knowledge_write') {
     const objects: Shown[] = Array.isArray(args.objects) ? args.objects : [];
     const lines = objects
@@ -437,7 +419,7 @@ export function knowledgeArgSummary(
 }
 
 /**
- * The `⎿` lines of a knowledge tool's result, in words: what was saved or shared, the
+ * The `⎿` lines of a knowledge tool's result, in words: what was saved, the
  * matches by statement and path, a read by its kind. Errors keep their text (a refusal is
  * `refused: {detail}`); any hash left in a text is shortened to `…`.
  */
@@ -457,12 +439,6 @@ export function knowledgeResultLines(
   }
   if (name === 'knowledge_write' || name === 'memory_write')
     return ['saved locally · not yet on the sync server'];
-  if (name === 'knowledge_share')
-    return [
-      value.shared
-        ? 'shared to team'
-        : unhash(String(value.reason ?? 'not shared')),
-    ];
   if (name === 'knowledge_search') {
     const items: Shown[] = Array.isArray(value.items) ? value.items : [];
     if (!items.length) return ['no matches'];
@@ -494,5 +470,4 @@ const KNOWLEDGE_TOOLS = new Set([
   'knowledge_read',
   'knowledge_write',
   'memory_write',
-  'knowledge_share',
 ]);

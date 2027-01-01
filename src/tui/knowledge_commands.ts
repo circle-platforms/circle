@@ -10,7 +10,6 @@ import {
   KnowledgeService,
   type PreparedKnowledgeChange,
 } from '../knowledge/service.js';
-import { KnowledgeShareRefused } from '../knowledge/sharing.js';
 import type { SyncItem, SyncObject } from '../knowledge/types.js';
 import { forgetAuthorization } from '../mcp_auth.js';
 import { buildMcpConnections, connectionAddress } from '../mcp_loader.js';
@@ -54,18 +53,6 @@ const confirmationLines = (
     ? `${action} before ${clock(confirmation.expiresAt)}: ${confirmation.url}`
     : action;
 export function refusalLines(error: unknown): string[] | null {
-  if (error instanceof KnowledgeShareRefused)
-    return [
-      error.message,
-      ...(error.refusal.confirmation
-        ? [
-            confirmationLines(
-              error.refusal.confirmation,
-              "confirm the source upload in the server's console",
-            ),
-          ]
-        : []),
-    ];
   if (!(error instanceof SyncHttpError)) return null;
   if (error.code === 'SYNC_PURGE_CONFIRMATION_REQUIRED')
     return [

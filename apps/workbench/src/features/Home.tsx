@@ -15,8 +15,8 @@ import {
   MENU_PARTS,
 } from 'circle-design/components/dropdown-menu';
 import { BASE } from 'circle-design/base';
-import { logoClass } from 'circle-design/components/logo';
 import { RemoteBotLink } from './RemoteBotChat';
+import { WaitingSessions } from './WaitingSessions';
 import { taskWorkspaceIds } from '../model/session-management';
 import { workspaceHint } from '../model/workspace-label';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -57,6 +57,7 @@ import {
 } from '../components/CommandFailure';
 import { commandCompletions, ownsHomeSubmission } from './composer-interaction';
 import { folderProblemText } from '../model/folder-problem';
+import { ProductMark } from '../components/marks';
 import {
   HomeWorktreeMenus,
   WorktreeCheckbox,
@@ -80,12 +81,14 @@ export function Home({
   requestedId,
   onDialog,
   onStarted,
+  onSession,
   onAttach,
 }: {
   /** `null` keeps the current project. `''` is working without a project. */
   requestedId: string | null;
   onDialog: (dialog: DialogId, selection?: string) => void;
   onStarted: (sessionId: string) => void;
+  onSession: (sessionId: string) => void;
   onAttach: (accept: (attachment: Attachment) => void) => void;
 }) {
   const { snapshot, runtime, perform, notify, act } = useRuntime();
@@ -386,7 +389,7 @@ export function Home({
   return (
     <section className={WB_PARTS.home}>
       <div className={WB_PARTS.welcome}>
-        <span className={logoClass()} data-size="40" aria-hidden="true" />
+        <ProductMark product="circle" size={40} />
         <h2 className={WB_PARTS.greet}>
           {project && nameAt >= 0 ? (
             <>
@@ -689,6 +692,7 @@ export function Home({
           failure={homeSession.actionFailure}
         />
       )}
+      <WaitingSessions onSession={onSession} />
       {snapshot.whatsNew && (
         <WhatsNew
           notice={snapshot.whatsNew}

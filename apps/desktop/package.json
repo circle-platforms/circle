@@ -54,7 +54,7 @@
     "@electron/packager": "20.3.0",
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.19.1",
-    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.24.0/circle-design-0.24.0.tgz",
+    "circle-design": "https://github.com/circle-platforms/circle-design/releases/download/v0.24.1/circle-design-0.24.1.tgz",
     "electron": "44.9.1",
     "esbuild": "0.28.2",
     "playwright": "1.64.0",

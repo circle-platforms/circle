@@ -13,6 +13,7 @@ import {
 } from 'circle-design/components/list-row';
 import { TOOLBAR_PARTS, toolbarClass } from 'circle-design/components/toolbar';
 import { dotClass } from 'circle-design/components/badge';
+import { chipClass, chipRowClass } from 'circle-design/components/filter-chip';
 import { SECTION_PARTS, SETTING_PARTS } from 'circle-design/components/section';
 import { FIELD_PARTS, controlClass } from 'circle-design/components/text-field';
 import { segClass } from 'circle-design/components/segmented';
@@ -94,6 +95,7 @@ import {
   Badge,
   DataBlock,
   Status,
+  AttentionDot,
   Switch,
   Facts,
   PreviewNotice,
@@ -117,11 +119,15 @@ import { skillInstructions } from '../model/front-matter';
 import { SessionMenu } from '../components/SessionMenus';
 import {
   canArchiveSession,
+  pendingBySession,
   sessionActivityAt,
   sessionOrderAt,
+  sidebarTasks,
+  taskWorking,
   topLevelSessions,
   visibleSessions,
 } from '../model/session-management';
+import { requestCount } from './WaitingSessions';
 import { openHome } from './home-selection';
 import { BUILTIN_TOOL_INFO } from '../model/tool-info';
 import { mcpDisplayStatus } from '../model/remote-bot';
@@ -129,6 +135,8 @@ import { t, tn } from '../i18n';
 
 // A draft typed as it is: the design library's text box in its code face.
 const CODE_EDITOR = controlClass({ block: true, code: true });
+// A filter chip's count: the library writes it in chipLinks() and names it nowhere else.
+const CHIP_COUNT = 'ch-chip-count';
 interface Props {
   page: PageId;
   onSession: () => void;
@@ -153,6 +161,7 @@ function SessionsPage({ onSession, onDialog }: Props) {
     );
   });
   const [archived, setArchived] = useState(false);
+  const [phase, setPhase] = useState<'all' | 'pending' | 'running'>('all');
   const current = currentSession(snapshot);
   const newSessionPress = usePressAction(() => {
     armComposerFocus();
@@ -175,6 +184,28 @@ function SessionsPage({ onSession, onDialog }: Props) {
   const sessions = filteredSessions.sort(
     (a, b) => order.get(b)! - order.get(a)! || a.id.localeCompare(b.id),
   );
+  // A row stands for the conversation and its tasks, which the sidebar marks on the fold over
+  // them. A request that waits comes before work under way, as there.
+  const pending = pendingBySession(snapshot.interactions);
+  const tasks = sidebarTasks(snapshot.sessions, snapshot.agents);
+  const rows = sessions.map((session) => {
+    const owned = tasks.get(session.id) ?? [];
+    const requests = [session.id, ...owned.flatMap((task) => task.sessionIds)]
+      .map((id) => pending.get(id)?.length ?? 0)
+      .reduce((sum, count) => sum + count, 0);
+    const running =
+      !requests && (session.state === 'waiting' || owned.some(taskWorking));
+    return { session, requests, running };
+  });
+  const waiting = rows.filter((row) => row.requests);
+  const running = rows.filter((row) => row.running);
+  const shown =
+    archived || phase === 'all'
+      ? rows
+      : phase === 'pending'
+        ? waiting
+        : running;
+  const amount = waiting.reduce((sum, row) => sum + row.requests, 0);
   return (
     <Page
       title={t('sessions')}
@@ -203,9 +234,42 @@ function SessionsPage({ onSession, onDialog }: Props) {
             onChange={setArchived}
           />
         </div>
+        {!archived && (
+          <div className={TOOLBAR_PARTS.row}>
+            <div
+              className={chipRowClass()}
+              role="group"
+              aria-label={t('filter')}
+            >
+              {(
+                [
+                  ['all', t('all'), rows.length],
+                  ['pending', t('waiting for you'), waiting.length],
+                  ['running', t('in progress'), running.length],
+                ] as const
+              ).map(([id, label, count]) => (
+                <button
+                  type="button"
+                  key={id}
+                  className={chipClass()}
+                  aria-pressed={phase === id}
+                  onClick={() => setPhase(id)}
+                >
+                  {label} <span className={CHIP_COUNT}>{count}</span>
+                </button>
+              ))}
+            </div>
+            {amount > 0 && (
+              <span className={`${TOOLBAR_PARTS.end} ${BASE.meta}`}>
+                <AttentionDot aria-hidden="true" />
+                {requestCount(amount)}
+              </span>
+            )}
+          </div>
+        )}
       </div>
       <ul className={`${listClass({ lined: true })} records`}>
-        {sessions.map((session) => (
+        {shown.map(({ session, requests, running }) => (
           <li className={`${rowClass()} record-row`} key={session.id}>
             <span className={ROW_PARTS.lead}>
               <MessageSquare size={17} />
@@ -232,6 +296,13 @@ function SessionsPage({ onSession, onDialog }: Props) {
                   )}{' '}
                   · {shownTime(sessionActivityAt(session))}
                 </span>
+                {requests ? (
+                  <Badge tone="amber">{requestCount(requests)}</Badge>
+                ) : running ? (
+                  <Status value="in progress" />
+                ) : session.state === 'paused' ? (
+                  <span>{t('paused')}</span>
+                ) : null}
               </div>
             </div>
             <div className={ROW_PARTS.side}>

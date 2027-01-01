@@ -61,7 +61,7 @@ const READ_TOOLS = new Set(
   ),
 );
 const WRITE_TOOLS = new Set(
-  'knowledge_write knowledge_share memory_write write_file edit_file apply_patch delete execute'.split(
+  'knowledge_write memory_write write_file edit_file apply_patch delete execute'.split(
     ' ',
   ),
 );

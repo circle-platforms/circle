@@ -17,19 +17,10 @@ import { execFile as execFileCallback } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AgentRuntime } from '../src/runtime.js';
 import { ScriptedModel } from '../src/testing.js';
-import {
-  defaultSettings,
-  loadSettings,
-  saveSettings,
-  trustFolder,
-} from '../src/settings.js';
+import { defaultSettings, saveSettings, trustFolder } from '../src/settings.js';
 import { keptFor } from '../src/mcp_auth.js';
 import { KnowledgeService } from '../src/knowledge/service.js';
 import { computeObjectDigest, sha256 } from '../src/knowledge/canonical.js';
-import {
-  prepareKnowledgeShare,
-  syncMapping,
-} from '../src/knowledge/sharing.js';
 import { verifyKnowledgeSync } from './verify-knowledge-sync.js';
 const execFile = promisify(execFileCallback);
 const COMMIT = '410c9c44fcedef41bd1755bdbd0bef6600cd904e';
@@ -47,8 +38,7 @@ const sourceRoot = resolve(import.meta.dirname, '..');
 let postgres: any;
 let hub: any, runtime: AgentRuntime | undefined, peer: any;
 const checks: string[] = [],
-  requests: { route: string; status: number }[] = [],
-  rejections: string[] = [];
+  requests: { route: string; status: number }[] = [];
 let authorizationPages = 0;
 const originalFetch = globalThis.fetch;
 async function until(test: () => boolean | Promise<boolean>, label: string) {
@@ -237,18 +227,6 @@ try {
     confirmed: true,
   });
   const service = new KnowledgeService(home);
-  const currentBinding = () => loadSettings(home).knowledge_sync.binding;
-  const callForPerson = runtime.knowledge.callForPerson.bind(runtime.knowledge);
-  runtime.knowledge.callForPerson = async (...args) => {
-    const reply = await callForPerson(...args);
-    if ((reply as any)?.isError)
-      rejections.push(
-        ...((reply as any).structuredContent?.errors ?? []).map(
-          (e: any) => e.code,
-        ),
-      );
-    return reply;
-  };
   const initial = service.prepareMemory({
     expected_head: service.withStore((s) => s.head),
     title: '合成往返偏好',
@@ -262,7 +240,13 @@ try {
     );
   const mapping = () => {
     const item = memory();
-    return syncMapping(service, currentBinding(), item.item_id, item.heads[0]!);
+    return service.withStore((s) =>
+      s
+        .syncRead<any>('projection')
+        ?.projections.find(
+          (p: any) => p.item_id === item.item_id && p.object === item.heads[0],
+        ),
+    );
   };
   assert.ok(mapping()?.document);
   peer = await hub.client(owner.token);
@@ -291,7 +275,7 @@ try {
     assert.equal(
       denied.isError,
       true,
-      'another account cannot read personal memory before sharing',
+      'another account cannot read personal memory',
     );
   } finally {
     await outsider.close();
@@ -394,87 +378,6 @@ try {
     .commit(signal);
   await runtime.knowledge.synchronize();
   assert.equal(memory().heads.length, 1);
-  const current = memory(),
-    share = await prepareKnowledgeShare({
-      service,
-      connection: runtime!.knowledge,
-      binding: currentBinding,
-      snapshot: service.withStore((s) => s.head!),
-      object: current.heads[0]!,
-      signal,
-    });
-  const teamBefore = await hub.hub.knowledge.memory.items(
-    other.principal,
-    'team',
-  );
-  assert.equal(teamBefore.length, 0);
-  await share.run();
-  const team = await hub.hub.knowledge.memory.items(other.principal, 'team');
-  assert.equal(team.length, 1);
-  assert.equal(
-    (await hub.hub.knowledge.memory.read(other.principal, team[0].document))
-      .markdown,
-    'SYNTHETIC_EXPLICIT_RESOLUTION',
-  );
-  addCheck(
-    'an exact accepted mapping enables checked and explicitly confirmed sharing to an independently readable team copy',
-  );
-  const prepareEntryShare = () =>
-    prepareKnowledgeShare({
-      service,
-      connection: runtime!.knowledge,
-      binding: currentBinding,
-      snapshot: service.withStore((s) => s.head!),
-      object: entry,
-      teamPath: '/',
-      signal,
-    });
-  const unsigned = await prepareEntryShare();
-  await assert.rejects(unsigned.run(), /knowledge-remote-unavailable/);
-  assert.equal(rejections.at(-1), 'SHARE_UPLOAD_UNSIGNED');
-  addCheck(
-    'the reference server rejects unsigned local-upload grounds with SHARE_UPLOAD_UNSIGNED and keeps its refusal receipt',
-  );
-  // The reference server's own acceptance fixture pattern: an independently observed synthetic team capture.
-  // This creates a separate capture, never changes the prior upload's provenance, and is not a real connector receipt.
-  await hub.records.artifacts.ingest({
-    bytes: raw,
-    mediaType: 'text/plain',
-    origin: { read: { object: 'synthetic:document:circle-roundtrip' } },
-    author: { user: null },
-    provenanceType: 'observed',
-    visibility: {
-      readers: [owner.principal.id],
-      admins: true,
-      packs: [],
-      shareable: false,
-    },
-  });
-  const sharedEntry = await (await prepareEntryShare()).run();
-  const address = /^tree:([a-f0-9]{64})(\/.*)@([a-f0-9]{64})$/.exec(
-    sharedEntry.reference!,
-  );
-  assert.ok(address);
-  const reader = await hub.client(other.token);
-  try {
-    const read = parsed(
-      await reader.call('get_nodes', {
-        root: address[1],
-        paths: [address[2]],
-        depth: 0,
-      }),
-    );
-    const entryRead = read.nodes
-      .flatMap((n: any) => n.entries)
-      .find((e: any) => e.entry === address[3]);
-    assert.equal(entryRead.status, 'verified');
-    assert.equal(entryRead.statement, 'SYNTHETIC_VERIFIABLE_KNOWLEDGE');
-  } finally {
-    await reader.close();
-  }
-  addCheck(
-    'locally and remotely verified source-backed knowledge shares only through its exact mapping and is readable by another account',
-  );
   const localHead = service.withStore((s) => s.head),
     beforePurge = await runtime.knowledge.currentState(signal);
   const impact = await runtime.knowledge.checkMode('local', signal);
@@ -502,11 +405,6 @@ try {
     service.withStore((s) => s.head),
     localHead,
   );
-  assert.equal(
-    (await hub.hub.knowledge.memory.read(other.principal, team[0].document))
-      .markdown,
-    'SYNTHETIC_EXPLICIT_RESOLUTION',
-  );
   const resumeImpact = await runtime.knowledge.checkMode('hub', signal);
   assert.equal(
     await runtime.knowledge.changeMode('hub', resumeImpact, signal),
@@ -519,7 +417,7 @@ try {
   );
   assert.equal(await readPersonal(), 'SYNTHETIC_EXPLICIT_RESOLUTION');
   addCheck(
-    'local-only mode really purges personal server payloads, retains local and team copies, and resumes into a new epoch',
+    'local-only mode really purges personal server payloads, retains local copies, and resumes into a new epoch',
   );
   const token = keptFor(home, hub.mcpUrl).tokens!.access_token;
   await hub.records.principals.revokeTokenValue(token);
@@ -567,9 +465,6 @@ try {
     authorization:
       'real password login and OAuth code exchange through Circle loopback callbacks',
     authorizationPages,
-    fixtureProvenance:
-      'Synthetic observed team capture seeded through circle-hub artifacts.ingest after asserting unsigned-upload refusal; no real connector executed',
-    rejections,
     testedAt: new Date().toISOString(),
     versions: {
       node: process.versions.node,

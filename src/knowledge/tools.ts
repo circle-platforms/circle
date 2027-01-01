@@ -8,7 +8,6 @@ import {
   type RagViewerContext,
 } from './rag.js';
 import { knowledgeAsset } from '../knowledge_assets.js';
-import type { PreparedKnowledgeShare } from './sharing.js';
 
 const schema = (
   properties: Record<string, unknown>,
@@ -22,10 +21,7 @@ const expected = {
 };
 /** Reject unserializable proposals before tool calls enter durable history or event logs. No rejected input is echoed. */
 export function safeKnowledgeCall(call: ToolCall): ToolCall {
-  if (
-    !['knowledge_write', 'memory_write', 'knowledge_share'].includes(call.name)
-  )
-    return call;
+  if (!['knowledge_write', 'memory_write'].includes(call.name)) return call;
   try {
     JSON.stringify(call.args);
     return call;
@@ -46,10 +42,6 @@ export interface KnowledgeToolsRagOptions {
 
 export function knowledgeTools(
   service: KnowledgeService,
-  prepareShare?: (
-    args: Record<string, unknown>,
-    signal: AbortSignal,
-  ) => Promise<PreparedKnowledgeShare>,
   ragOptions?: KnowledgeToolsRagOptions,
 ): Tool[] {
   let cachedRagSnapshot: string | null | undefined;
@@ -314,38 +306,7 @@ export function knowledgeTools(
       return run;
     };
   }
-  const share = make(
-    'knowledge_share',
-    'write',
-    schema({ snapshot: text, object: text, team_path: text }, [
-      'snapshot',
-      'object',
-    ]),
-    async () =>
-      JSON.stringify({
-        available: false,
-        reason:
-          'Sharing requires the synced mode with a knowledge sync server and its confirmed entry mapping. Open knowledge sync settings to switch mode. No sync mode was changed; nothing was uploaded.',
-      }),
-  );
-  if (prepareShare) {
-    share.personApproval = true;
-    share.privacy = safeKnowledgeCall;
-    share.prepare = async (args, context) => {
-      const prepared = await prepareShare(args, context.signal);
-      const run: PreparedRun = async () => JSON.stringify(await prepared.run());
-      run.shown = {
-        action: 'share to team',
-        title: prepared.title,
-        replaces: prepared.replaces,
-      };
-      return run;
-    };
-    share.run = async () => {
-      throw Error('sharing requires a prepared person approval');
-    };
-  } else share.approval = false;
-  return [search, read, write, memory, share];
+  return [search, read, write, memory];
 }
 
 /**
@@ -354,12 +315,7 @@ export function knowledgeTools(
  * the first request. What the person happens to type never decides it.
  */
 export const deferredKnowledgeTool = (tool: Pick<Tool, 'name'>): boolean =>
-  [
-    'knowledge_search',
-    'knowledge_write',
-    'memory_write',
-    'knowledge_share',
-  ].includes(tool.name);
+  ['knowledge_search', 'knowledge_write', 'memory_write'].includes(tool.name);
 export function knowledgeToolsWanted(messages: readonly Message[]): boolean {
   return messages.some((message) =>
     message.tool_calls?.some(

@@ -258,7 +258,7 @@ export function KnowledgeSyncSettings() {
       {sync?.server && sync.discovery === 'fallback' && (
         <p className={`${BASE.meta} panel-note knowledge-note`}>
           {t(
-            'this server publishes no discovery document: it syncs on the fixed v1 paths; team sharing and team memory are not available',
+            'this server publishes no discovery document: it syncs on the fixed v1 paths; team memory is not available',
           )}
         </p>
       )}

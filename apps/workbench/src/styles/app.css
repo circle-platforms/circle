@@ -237,10 +237,21 @@ button.project-chip > span:first-of-type {
   min-height: 330px;
 }
 
+/* Under the new session's message box, in its column. */
+.waiting-sessions,
 .whats-new {
   width: min(680px, 100%);
   margin: 0 auto;
   padding: 0 28px 28px;
+}
+.waiting-sessions .ch-row-lead {
+  color: var(--status-warn-text);
+}
+/* Where the library's message box comes closer to the sides, so does the list under it. */
+@container ch-wb (width < 760px) {
+  .waiting-sessions {
+    padding-inline: 12px;
+  }
 }
 .whats-new-actions {
   display: flex;

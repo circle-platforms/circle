@@ -43,7 +43,8 @@ try {
       const errors = [];
       page.on('pageerror', (error) => errors.push(String(error)));
       page.setDefaultTimeout(5000);
-      await page.clock.install({ time: 1_700_000_000_000 });
+      // An installed clock runs, and it cannot be paused at a time that has passed
+      await page.clock.install({ time: 1_700_000_000_000 - 60_000 });
       await page.clock.pauseAt(1_700_000_000_000);
       const label = (en, zh) => (language === 'en' ? en : zh);
       const name = `${language}-${theme}`;

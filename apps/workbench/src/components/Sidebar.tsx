@@ -5,7 +5,6 @@ import {
 } from 'circle-design/components/session-row';
 import { tooltipClass } from 'circle-design/components/tooltip';
 import { linkClass } from 'circle-design/components/link';
-import { logoClass } from 'circle-design/components/logo';
 import { BASE } from 'circle-design/base';
 import { knowledgeServerBound } from '../model/knowledge';
 import {
@@ -50,12 +49,14 @@ import { workspaceLabel } from '../model/workspace-label';
 import {
   disambiguatedSessionTitle,
   orderedProjects,
+  pendingBySession,
   projectFolders,
   RECENT_SHOWN,
   recentDetails,
   recentSessions,
   sessionOrderAt,
   sidebarTasks,
+  taskWorking,
   topLevelSessions,
   visibleSessions,
   type ActivityAge,
@@ -83,6 +84,7 @@ import {
 import { t, tn } from '../i18n';
 import { UpdateChip } from '../features/Update';
 import { SessionMenu, WorkspaceMenu } from './SessionMenus';
+import { ProductMark } from './marks';
 const SHOWN = 8;
 // "Show more" under a list of sessions: a quiet link, indented to the rows' text.
 const SHOW_MORE = `${WB_PARTS.more} show-more`;
@@ -539,11 +541,7 @@ export function Sidebar({
       setHoveredKey(key);
     });
   };
-  const waiting = new Set(
-    snapshot.interactions
-      .filter((item) => item.status === 'pending')
-      .map((item) => item.sessionId),
-  );
+  const waiting = pendingBySession(snapshot.interactions);
   const toggle = (id: string, list: string[], set: (ids: string[]) => void) =>
     set(list.includes(id) ? list.filter((item) => item !== id) : [...list, id]);
   const sessionRow = (session: Session, rowKey: string, task?: SidebarTask) => {
@@ -629,11 +627,7 @@ export function Sidebar({
       const asking = owned.some((task) =>
         task.sessionIds.some((id) => waiting.has(id)),
       );
-      const working = owned.some((task) =>
-        ['running', 'preparing', 'queued', 'cancelling'].includes(
-          agentState(task.agent),
-        ),
-      );
+      const working = owned.some(taskWorking);
       return (
         <div className={`${BASE.contents} session-with-tasks`} key={rowKey}>
           {sessionRow(session, rowKey)}
@@ -945,7 +939,7 @@ export function Sidebar({
         <div className={WB_PARTS.brand}>
           {runtime.mode === 'live' ? (
             <>
-              <span className={logoClass()} data-size="20" aria-hidden="true" />
+              <ProductMark product="circle" size={20} />
               <span className={WB_PARTS.word}>circle</span>
             </>
           ) : (
@@ -961,7 +955,7 @@ export function Sidebar({
                 onNavigate?.();
               }}
             >
-              <span className={logoClass()} data-size="20" aria-hidden="true" />
+              <ProductMark product="circle" size={20} />
               <span className={WB_PARTS.word}>circle</span>
             </button>
           )}

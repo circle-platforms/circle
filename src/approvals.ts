@@ -1253,7 +1253,7 @@ export class ApprovalPolicy {
     // Always asks, as Circle's own deletes do: no rule is kept or covers it, a hook's allow
     // does not skip the card, and a run that cannot show one does not run it. The card is
     // headed with the tool's name, so the reason is the same words for every tool.
-    if (['knowledge_write', 'memory_write', 'knowledge_share'].includes(tool))
+    if (['knowledge_write', 'memory_write'].includes(tool))
       return review(
         'ASK_FORCED',
         'changes personal knowledge or memory and always needs your confirmation',
@@ -1557,7 +1557,6 @@ export class ApprovalPolicy {
       [
         'knowledge_write',
         'memory_write',
-        'knowledge_share',
         'knowledge_connect',
         'knowledge_mode',
         'knowledge_login',

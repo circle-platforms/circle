@@ -5,11 +5,6 @@ import { resolveHeaders } from '../../../src/mcp_loader.js';
 import { canonicalPath } from '../../../src/paths.js';
 import { circleDataFolders } from './data-folders';
 import { assertExternalSelectionPath } from './workspace/external-file-grants';
-import {
-  prepareKnowledgeShare,
-  syncMapping,
-  KnowledgeShareRefused,
-} from '../../../src/knowledge/sharing.js';
 import { parseToolReply } from '../../../src/hub_tool_reply.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { basename, extname, join } from 'node:path';
@@ -37,7 +32,6 @@ import {
 import { secretLookingName } from '../../../src/sandbox.js';
 import { readFileBytes } from '../../../src/file_access.js';
 import {
-  hasMcpCapability,
   syncsKnowledge,
   validateKnowledgeRequest,
   type KnowledgeRow,
@@ -618,10 +612,6 @@ export class DesktopKnowledge {
       }
       const syncView = this.status(runtime);
       const mode = syncView.mode;
-      const shareCap = view.kind === 'memory' ? 'memory-share' : 'entry-share';
-      const serverAllowsShare =
-        syncView.mcpCapabilities === undefined ||
-        hasMcpCapability(syncView, shareCap);
       return {
         ...view,
         updatedAt: store.localUpdatedAt(ref.object),
@@ -631,16 +621,6 @@ export class DesktopKnowledge {
         candidates,
         history,
         historyMore: false,
-        share:
-          !serverAllowsShare ||
-          view.status === 'conflicted' ||
-          !['entry', 'memory'].includes(view.kind)
-            ? 'unavailable'
-            : mode === 'local'
-              ? 'local'
-              : this.mapping(runtime, ref)
-                ? 'ready'
-                : 'waiting',
         ...(object.kind === 'pack_manifest'
           ? {
               files: object.body.manifest.files.map((f) => ({
@@ -652,14 +632,6 @@ export class DesktopKnowledge {
           : {}),
       };
     });
-  }
-  private mapping(runtime: AgentRuntime, ref: Local): any {
-    return syncMapping(
-      this.service(runtime),
-      runtime.options.settings.knowledge_sync.binding,
-      ref.item,
-      ref.object,
-    );
   }
   private async remoteList(
     runtime: AgentRuntime,
@@ -969,7 +941,6 @@ export class DesktopKnowledge {
       sourcesList,
       candidates: [],
       history: [],
-      share: 'unavailable',
       ...(r.kind === 'memory'
         ? r.scope === 'team'
           ? this.loaded(runtime, r.document!, r.version!)
@@ -1117,27 +1088,6 @@ export class DesktopKnowledge {
           row = graph.items.find((i) => i.item_id === ref.item)!;
         return { row, object: store.read(ref.object), graph };
       });
-    if (p.action === 'share') {
-      const prepared = await prepareKnowledgeShare({
-        service,
-        connection: runtime.knowledge,
-        binding: () => runtime.options.settings.knowledge_sync.binding,
-        snapshot: ref.snapshot,
-        object: ref.object,
-        teamPath: p.teamPath,
-        signal,
-      });
-      return this.hold(
-        runtime,
-        {
-          action: 'share',
-          title: prepared.title,
-          text: p.teamPath || '/',
-          replaces: prepared.replaces,
-        },
-        prepared.run,
-      );
-    }
     if (p.action === 'pack-enabled') {
       if (
         data.object.kind !== 'pack_manifest' ||
@@ -1559,8 +1509,6 @@ export class DesktopKnowledge {
       }
       return fail();
     } catch (error) {
-      if (error instanceof KnowledgeShareRefused)
-        return { shareRefusal: error.refusal };
       if (error instanceof KnowledgeVersionConflict)
         throw Error('knowledge-changed');
       // What the sync server answered, by its kind, as the sync status sorts it; its own words and any purge

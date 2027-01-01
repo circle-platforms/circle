@@ -60,7 +60,7 @@ try {
           1,
         );
         assert.equal(
-          await card('hub').locator('.extension-icon svg.hub-mark').count(),
+          await card('hub').locator('.extension-icon svg.ch-mark--hub').count(),
           1,
         );
         // The Hub's connection is its card's: the state, and the Hub's three tools beside the extension's own none
@@ -76,7 +76,7 @@ try {
           .waitFor();
         // The satellites are the palette's brand colours in this theme, not black
         const colours = await card('hub')
-          .locator('svg.hub-mark')
+          .locator('svg.ch-mark--hub')
           .evaluate((mark) => {
             const probe = (value) => {
               const span = document.createElement('span');
@@ -87,18 +87,18 @@ try {
               return colour;
             };
             return {
-              satellites: [...mark.querySelectorAll('circle')]
-                .slice(2)
-                .map((circle) => getComputedStyle(circle).fill),
-              brand: ['blue', 'violet', 'red', 'orange'].map((hue) =>
+              strokes: [...mark.querySelectorAll('.s1, .s2, .s3')].map(
+                (stroke) => getComputedStyle(stroke).fill,
+              ),
+              brand: ['blue', 'violet', 'red'].map((hue) =>
                 probe(`var(--brand-${hue})`),
               ),
               black: probe('black'),
             };
           });
-        assert.deepEqual(colours.satellites, colours.brand);
+        assert.deepEqual(colours.strokes, colours.brand);
         assert.equal(colours.brand.includes(colours.black), false);
-        assert.equal(new Set(colours.brand).size, 4);
+        assert.equal(new Set(colours.brand).size, 3);
         await page.screenshot({ path: join(output, `${name}-extensions.png`) });
 
         // Extensions → interface components: the same marks
@@ -112,7 +112,7 @@ try {
           await card('GitHub').locator('svg.github-mark').count(),
           1,
         );
-        assert.equal(await card('Hub').locator('svg.hub-mark').count(), 1);
+        assert.equal(await card('Hub').locator('svg.ch-mark--hub').count(), 1);
 
         // MCP servers: the Hub is the extension's, not listed here
         await open('/page/mcp');

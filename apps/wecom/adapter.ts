@@ -1680,7 +1680,7 @@ export class ChannelSession {
       );
       return {
         key: 'unbound_code',
-        content: `这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人设置 › 企业微信”填写绑定码 ${bindCode.code}（${minutes} 分钟内有效）。`,
+        content: `这个企业微信账号还没有绑定控制台账户。请在控制台“设置 › 个人 › 企业微信”填写绑定码 ${bindCode.code}（${minutes} 分钟内有效）。`,
       };
     }
     if (reason === 403) {
