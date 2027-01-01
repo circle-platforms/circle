@@ -7,7 +7,7 @@ import {
   openNativeTerminalInspector,
 } from './native-terminal-journey.mjs';
 import { journeyNodeCommand } from './native-journey-platform.mjs';
-import { saveWithShortcut } from './native-editor-save.mjs';
+import { holds, saveWithShortcut } from './native-editor-save.mjs';
 const selectedText = 'CIRCLE_NATIVE_CONTEXT_中文';
 const terminalFile = 'native-continuity-terminal.cjs';
 const otherFile = 'native-continuity-manual.txt';
@@ -649,9 +649,7 @@ export async function runNativeChildSourceJourney({
     await saveWithShortcut(
       page,
       'ControlOrMeta',
-      async () =>
-        (await readFile(join(workspace, fixture.otherFile), 'utf8')) ===
-        fixture.changedOther,
+      holds(join(workspace, fixture.otherFile), fixture.changedOther),
       'another parent file actually saves',
       file,
     );

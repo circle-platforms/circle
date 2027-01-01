@@ -5366,100 +5366,95 @@ export class AgentRuntime {
    */
   private async syncHubLocalTools(
     signal: AbortSignal,
-    onlyServer?: string,
+    serverName: string,
   ): Promise<boolean> {
     if (this.options.localContext === false || this.closing) return false;
-    const offered = this.localToolsServers();
-    const targets = onlyServer
-      ? offered.filter((serverName) => serverName === onlyServer)
-      : offered;
-    if (!targets.length) return false;
+    if (!this.localToolsServers().includes(serverName)) return false;
+    const turn = this.mcp.turn(serverName);
     let changed = false;
     const run = this.localToolsQueue.then(async () => {
       const root = this.skillsPacksRoot();
       const updatedPacks = new Set<string>();
-      for (const serverName of targets) {
-        signal.throwIfAborted();
-        if (this.closing) return;
-        let snapshot: ReturnType<AgentRuntime['readHooks']> | undefined;
-        const canPollOperation =
-          this.mcp.hint(mcpToolName(serverName, 'get_operation'))?.readOnly ===
-          true;
-        const checkPackGate = (response: unknown) => {
-          if (
-            !response ||
-            typeof response !== 'object' ||
-            Array.isArray(response)
-          )
-            return;
-          const req = requirementFromTaskPacksResult(
-            response as {
-              isError?: boolean;
-              content?: unknown;
-              structuredContent?: unknown;
-            },
+      signal.throwIfAborted();
+      if (this.closing) return;
+      let snapshot: ReturnType<AgentRuntime['readHooks']> | undefined;
+      const canPollOperation =
+        this.mcp.hint(mcpToolName(serverName, 'get_operation'))?.readOnly ===
+        true;
+      const checkPackGate = (response: unknown) => {
+        if (
+          !response ||
+          typeof response !== 'object' ||
+          Array.isArray(response)
+        )
+          return;
+        const req = requirementFromTaskPacksResult(
+          response as {
+            isError?: boolean;
+            content?: unknown;
+            structuredContent?: unknown;
+          },
+          serverName,
+          this.clientVersion,
+        );
+        if (req) void this.checkClientVersionRequirement(req);
+      };
+      const result = await syncServerLocalTools({
+        onPackSync: async (item) => {
+          if (!this.hookRunner) return;
+          if (item.installed || !snapshot) snapshot = this.readHooks();
+          await this.syncPackHooks(item, snapshot);
+        },
+        root,
+        home: this.options.home,
+        signal,
+        readPacks: async (cursor, s) => {
+          const response = await this.mcp.readOnly(
             serverName,
-            this.clientVersion,
+            'list_packs',
+            cursor ? { detail: true, cursor } : { detail: true },
+            s,
           );
-          if (req) void this.checkClientVersionRequirement(req);
-        };
-        const result = await syncServerLocalTools({
-          onPackSync: async (item) => {
-            if (!this.hookRunner) return;
-            if (item.installed || !snapshot) snapshot = this.readHooks();
-            await this.syncPackHooks(item, snapshot);
-          },
-          root,
-          home: this.options.home,
-          signal,
-          readPacks: async (cursor, s) => {
-            const response = await this.mcp.readOnly(
-              serverName,
-              'list_packs',
-              cursor ? { detail: true, cursor } : { detail: true },
-              s,
-            );
-            checkPackGate(response);
-            return response;
-          },
-          ...(canPollOperation
-            ? {
-                readOperation: async (operationId, s) => {
-                  const response = await this.mcp.readOnly(
-                    serverName,
-                    'get_operation',
-                    { operation_id: operationId },
-                    s,
-                  );
-                  checkPackGate(response);
-                  return response;
-                },
-              }
-            : {}),
-          resolve: async () => {
-            const activeSettings = this.options.settings.mcpServers[serverName]
-              ? this.options.settings
-              : settingsForRun(
-                  this.options.home,
-                  this.options.workspace,
-                  this.options.modelOverride,
-                ).settings;
-            return resolveServer(
-              activeSettings,
-              this.runSecrets(),
-              serverName,
-              {
-                home: this.options.home,
-                signal,
+          checkPackGate(response);
+          return response;
+        },
+        ...(canPollOperation
+          ? {
+              readOperation: async (operationId, s) => {
+                const response = await this.mcp.readOnly(
+                  serverName,
+                  'get_operation',
+                  { operation_id: operationId },
+                  s,
+                );
+                checkPackGate(response);
+                return response;
               },
-            );
-          },
-        });
-        this.tellLocalToolsProblems(serverName, result);
-        if (result.installed.length > 0) {
-          changed = true;
-          for (const item of result.installed) updatedPacks.add(item.pack);
-        }
+            }
+          : {}),
+        resolve: async () => {
+          const activeSettings = this.options.settings.mcpServers[serverName]
+            ? this.options.settings
+            : settingsForRun(
+                this.options.home,
+                this.options.workspace,
+                this.options.modelOverride,
+              ).settings;
+          return resolveServer(activeSettings, this.runSecrets(), serverName, {
+            home: this.options.home,
+            signal,
+          });
+        },
+      });
+      // The list of packs is read over the connection, and a pack is not: a list that was cut off because the
+      // server was disconnected, reconnected or loaded again meanwhile is no problem of the server's
+      this.tellLocalToolsProblems(serverName, {
+        ...result,
+        errors: result.errors.filter(({ pack }) => pack || !turn.aborted),
+      });
+      if (result.installed.length > 0) {
+        changed = true;
+        for (const item of result.installed) updatedPacks.add(item.pack);
       }
       if (changed && !this.closing) {
         this.skills = discoverSkills(
@@ -6447,9 +6442,10 @@ export class AgentRuntime {
   }
   /**
    * Connects again every server that failed or waits for a sign-in, as `/mcp reconnect all` does; the servers that
-   * are connected, turned off or wait for approval are left as they are. Returns the names it tried.
+   * are connected, turned off or wait for approval are left as they are. Returns the names it tried, without those that
+   * another command took over from it or disconnected; nothing when there was none to try.
    */
-  async reconnectMcpServers(): Promise<string[]> {
+  async reconnectMcpServers(): Promise<string[] | undefined> {
     const failed = this.mcp.status
       .filter(
         (row) =>
@@ -6459,11 +6455,19 @@ export class AgentRuntime {
           !row.disconnected,
       )
       .map((row) => row.name);
-    // One that was taken out of the settings goes with the server it signs in as
+    const row = (name: string) =>
+      this.mcp.status.find((item) => item.name === name);
+    const tried: string[] = [];
     for (const name of failed)
-      if (this.mcp.status.some((row) => row.name === name))
-        await this.reloadMcpServer(name);
-    return failed;
+      if (
+        // One that was taken out of the settings goes with the server it signs in as
+        !row(name) ||
+        (!row(name)!.disconnected && (await this.reloadMcpServer(name)))
+      )
+        tried.push(name);
+    return failed.length
+      ? tried.filter((name) => !row(name)?.disconnected)
+      : undefined;
   }
   /** Disconnects a server until it is reconnected; its entry stays. Returns the names of what it disconnected. */
   async disconnectMcpServer(name: string): Promise<string[]> {

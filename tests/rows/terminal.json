@@ -283,6 +283,33 @@
     "why": "/mcp disconnect was ignored and /hub logout was probed as a host; then the components stayed connected after a logout, came back unasked, a disconnect read as a failure, and a logout with nothing saved or not confirmed read as done. A logout after /hub login left the token valid at the Hub, since the saved sign-in names no revocation endpoint."
   },
   {
+    "module": "src/runtime.ts",
+    "export": "AgentRuntime.reconnectMcpServers",
+    "adapter": "terminal",
+    "input": ["cutShortByThePerson"],
+    "output": {
+      "disconnected": [
+        "› /mcp disconnect Hub",
+        "MCP Hub disconnected · /mcp reconnect Hub connects it again"
+      ],
+      "reconnectedItself": [
+        "MCP First reloaded · 1 tools",
+        "MCP reconnected 1 of 1"
+      ],
+      "notYetTried": [
+        "MCP Second disconnected · /mcp reconnect Second connects it again",
+        "MCP reconnected 1 of 1"
+      ],
+      "alreadyBack": [
+        "MCP First disconnected · /mcp reconnect First connects it again",
+        "MCP reconnected 1 of 1"
+      ],
+      "theOnlyOne": ["MCP First reloaded · 1 tools"]
+    },
+    "cell": "mcp | a command cuts short what an earlier one began | only the later one says what came of it",
+    "why": "Disconnecting a server just after the start said that its local tools were not installed. /mcp reconnect all called a server still failing that another command was connecting, and connected one again that was disconnected meanwhile."
+  },
+  {
     "module": "src/tui/tool_rows.ts",
     "export": "foldedLines",
     "adapter": "terminal",

@@ -38,7 +38,6 @@ import type {
 } from '../../../src/command_process.js';
 import type { FileMutations } from '../../../src/file_mutations.js';
 import * as folderWalk from '../../../src/folder_walk.js';
-import { filesUnder } from '../../../src/folder_walk.js';
 import {
   answerJobsBeforeLeaving,
   JobWake,
@@ -1241,29 +1240,40 @@ export async function run(
           for (let f = 0; f < 50; f++)
             writeFileSync(join(sub, `f${f}.txt`), 'x');
         }
-        let maxGap = 0;
-        let last = performance.now();
-        const timer = setInterval(() => {
-          const now = performance.now();
-          maxGap = Math.max(maxGap, now - last);
-          last = now;
-        }, 10);
-        try {
-          const ac = new AbortController();
+        // In a process of its own, whose main thread counts the folders it reads from before the walk is loaded; a
+        // worker has functions of its own
+        const walk = new URL('../../../src/folder_walk.ts', import.meta.url);
+        const script = `
+          import fs from 'node:fs';
+          import { syncBuiltinESMExports } from 'node:module';
+          const dir = ${JSON.stringify(dir)};
+          let here = 0;
+          for (const [owner, name] of [[fs, 'readdir'], [fs, 'readdirSync'], [fs.promises, 'readdir']]) {
+            const read = owner[name];
+            owner[name] = (path, ...rest) => {
+              if (String(path).startsWith(dir)) here++;
+              return read.call(owner, path, ...rest);
+            };
+          }
+          syncBuiltinESMExports();
+          const { filesUnder } = await import(${JSON.stringify(walk.href)});
+          const { signal } = new AbortController();
           const walks = await Promise.all(
-            Array.from({ length: 12 }, () =>
-              filesUnder('**/*', dir, ac.signal, true),
-            ),
+            Array.from({ length: 12 }, () => filesUnder('**/*', dir, signal, true)),
           );
-          return {
-            limitsRemoved,
+          console.log(JSON.stringify({
             allCount1000: walks.every((w) => w.files.length === 1000),
             noneStopped: walks.every((w) => !w.stopped),
-            eventLoopResponsive: maxGap < 200,
-          };
-        } finally {
-          clearInterval(timer);
-        }
+            foldersReadOnTheMainThread: here,
+          }));`;
+        const { stdout } = await execAsync(process.execPath, [
+          '--import',
+          import.meta.resolve('tsx'),
+          '--input-type=module',
+          '-e',
+          script,
+        ]);
+        return { limitsRemoved, ...(JSON.parse(stdout) as object) };
       });
 
     case 'workspace-folder-states':

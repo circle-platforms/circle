@@ -1236,13 +1236,19 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
       host.flash('Busy · reconnect MCP after the current turn');
       return;
     }
-    let tried: string[];
+    let tried: string[] | undefined;
     try {
       tried = await runtime.reconnectMcpServers();
     } catch (error) {
       host.fail(`MCP reconnect failed: ${reason(error)}`);
       return;
     }
+    if (!tried) {
+      host.notice('MCP · no server to reconnect');
+      return;
+    }
+    // Every one was overtaken by another command, which says what came of it
+    if (!tried.length) return;
     const { status } = runtime.mcp;
     const waits = mcpNotConnected(status).filter((row) => row.waiting);
     /** Why a server that was tried is not back; nothing for one that is. */
@@ -1250,7 +1256,6 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
       const row = status.find((item) => item.name === name);
       if (!row) return 'no longer configured';
       if (row.error === 'disabled') return 'turned off';
-      if (row.disconnected) return 'disconnected';
       if (row.approval) return 'waiting for approval';
       if (waits.some((item) => item.name === name))
         return 'waiting for sign-in';
@@ -1262,9 +1267,7 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
         ` · ${words}: ${out.filter((name) => why(name) === words).join(', ')}`,
     );
     host.notice(
-      !tried.length
-        ? 'MCP · no server to reconnect'
-        : `MCP reconnected ${tried.length - out.length} of ${tried.length}${reasons.join('')}`,
+      `MCP reconnected ${tried.length - out.length} of ${tried.length}${reasons.join('')}`,
     );
     return;
   }

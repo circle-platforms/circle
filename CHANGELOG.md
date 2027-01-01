@@ -2,6 +2,18 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
+## 1.30.2 - 2027-01-01
+
+### Changed
+
+- **`ws` 8.23.4 in the WeCom adapter** (`apps/wecom`), from 8.23.0 (#743).
+
+### Fixed
+
+- **A long selection in the desktop's editor stays whole.** In the desktop application from 1.8.0 to 1.30.1, when the computer was busy, a selection of more than 1,000 characters could shrink to its first 1,001 just after it was made, and select all could leave out folded lines at the end of a file. What you then pasted or typed replaced only the part that was still selected: the rest of the old text stayed below the new text, and a save wrote both and said `all changes saved`. What you copied or cut was only that part. To check a file in which you replaced a long selection or all of the text, look right after the text that you put in: old text that goes on there was left behind. A recorded browser script (`*.circle-browser.json`) with such a rest is not valid JSON and does not replay. To check text that you copied or cut, see whether it stops after 1,001 characters, or before lines that were folded (#229).
+- **No message about a connection that you closed yourself.** `/mcp disconnect`, `/hub logout` or a reload in the first seconds of a session, while the list of a server's packs was still read, added that its local tools were not installed. A pack that could not be installed is still named.
+- **`/mcp reconnect all` while you give another command for one of its servers.** A server that it was connecting and that you reconnected on its own was called still failing, and one that you disconnected before its turn was connected again.
+
 ## 1.30.1 - 2027-01-01
 
 ### Added
