@@ -1910,7 +1910,7 @@ export class McpManager {
    * still have brought does not come.
    */
   private turns = new Map<string, AbortController>();
-  private turn(name: string, anew = false): AbortSignal {
+  turn(name: string, anew = false): AbortSignal {
     let turn = this.turns.get(name);
     if (!turn || anew) {
       turn?.abort();

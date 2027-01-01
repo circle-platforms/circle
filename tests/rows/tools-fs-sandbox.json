@@ -1043,7 +1043,7 @@
       "limitsRemoved": true,
       "allCount1000": true,
       "noneStopped": true,
-      "eventLoopResponsive": true
+      "foldersReadOnTheMainThread": 0
     },
     "cell": "folder-walk | 12 concurrent walks | off main thread with no cap",
     "why": "Concurrent folder searches blocked Circle's UI and agents for up to 3.5 seconds."

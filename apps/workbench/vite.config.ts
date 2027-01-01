@@ -15,25 +15,35 @@ const componentReady: Plugin = {
     };
   },
 };
+// Parts of Monaco that the workbench replaces. Monaco includes its own copy of DOMPurify, so
+// an npm override alone does not update the sanitizer it runs: the reviewed package is used.
+// monaco-screen-reader.ts says what it changes; the development server keeps what it bundled,
+// so start it with --force after a change to that file.
+const monacoParts = [
+  { find: /^\.\/dompurify\/dompurify\.js$/, replacement: 'dompurify' },
+  {
+    find: /^\.\/screenReaderContentSimple\.js$/,
+    replacement: fileURLToPath(
+      new URL('src/features/monaco-screen-reader.ts', import.meta.url),
+    ),
+  },
+];
+// The development server bundles Monaco before it applies an alias to a relative import
+const replaceMonacoParts: Plugin = {
+  name: 'circle-monaco-parts',
+  resolveId(id, importer) {
+    const part = monacoParts.find(({ find }) => find.test(id));
+    return part && this.resolve(part.replacement, importer);
+  },
+};
 export default defineConfig({
   plugins: [react(), ...(evidence ? [componentReady] : [])],
-  // Monaco includes its own copy of DOMPurify, so an npm override alone does
-  // not update the sanitizer it runs. Use the reviewed package in both the
-  // development server and the application bundle.
-  resolve: {
-    alias: [
-      {
-        find: /^\.\/dompurify\/dompurify\.js$/,
-        replacement: 'dompurify',
-      },
-    ],
+  resolve: { alias: monacoParts },
+  optimizeDeps: {
+    rolldownOptions: { plugins: [replaceMonacoParts] },
+    ...(evidence ? { entries: ['index.html', 'test/*.html'] } : {}),
   },
-  ...(evidence
-    ? {
-        cacheDir: resolve(evidence, 'vite-cache'),
-        optimizeDeps: { entries: ['index.html', 'test/*.html'] },
-      }
-    : {}),
+  ...(evidence ? { cacheDir: resolve(evidence, 'vite-cache') } : {}),
   base: './',
   server: {
     host: '127.0.0.1',

@@ -30,7 +30,7 @@ import {
   readModelRequests,
 } from './helpers/model-requests.mjs';
 import { patience } from './helpers/patience.mjs';
-import { saveWithShortcut } from './helpers/native-editor-save.mjs';
+import { holds, saveWithShortcut } from './helpers/native-editor-save.mjs';
 import { findOpenssl } from './helpers/openssl.mjs';
 import { listenForBrowser } from '../../../tests/browser-port.mjs';
 
@@ -2393,7 +2393,7 @@ try {
         await saveWithShortcut(
           page,
           modifier,
-          async () => (await readFile(replayPath, 'utf8')) === content,
+          holds(replayPath, content),
           'real Monaco saves the edited recorded script',
           page.locator('.file-view:visible'),
         );

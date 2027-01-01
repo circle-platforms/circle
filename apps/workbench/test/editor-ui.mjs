@@ -622,9 +622,39 @@ try {
     readFileSync(join(workspace, 'main.ts'), 'utf8'),
     initial + '// held save\n',
   );
-  await replaceDraft(initial);
-  await switched.getByRole('button', { name: 'save', exact: true }).click();
-  await switched.getByText('all changes saved', { exact: true }).waitFor();
+  // On a busy computer the page reports the editor's own selection late. All of a long
+  // file, and of one that ends in folded lines, stays selected, so the text put in its
+  // place keeps nothing of it (#229).
+  for (const folded of [false, true]) {
+    await replaceDraft(
+      initial + (folded ? 'folded:\n  one\n  two' : '// a line\n'.repeat(150)),
+    );
+    if (folded) {
+      await switched.keyboard.press(
+        process.platform === 'darwin' ? 'Meta+Alt+[' : 'Control+Shift+[',
+      );
+      await switched.locator('.native-code-editor .inline-folded').waitFor();
+    }
+    await switched.evaluate(() => {
+      window.reported = false;
+      window.reportLate = () => {
+        const until = performance.now() + 120;
+        while (performance.now() < until);
+        window.reported = !getSelection().isCollapsed;
+      };
+      document.addEventListener('selectionchange', window.reportLate, true);
+    });
+    await switched.keyboard.press(`${modifier}+a`);
+    await switched.waitForFunction(() => window.reported);
+    await switched.evaluate(() =>
+      document.removeEventListener('selectionchange', window.reportLate, true),
+    );
+    await switched.keyboard.press('Backspace');
+    await switched.keyboard.insertText(initial);
+    await switched.getByRole('button', { name: 'save', exact: true }).click();
+    await switched.getByText('all changes saved', { exact: true }).waitFor();
+    assert.equal(readFileSync(join(workspace, 'main.ts'), 'utf8'), initial);
+  }
   for (const { externalChange, pendingReply } of [
     { externalChange: false, pendingReply: true },
     { externalChange: false, pendingReply: false },

@@ -324,6 +324,79 @@ const cases: Record<
     return steps;
   },
 
+  async cutShortByThePerson(t) {
+    // The pack list is still being read when the server is disconnected
+    const hub = await hubStub(t);
+    const listing = gate();
+    hub.hold = ({ method }) =>
+      method === 'tools/call' ? listing.promise : undefined;
+    // Two servers that fail until they are connected again; one of them then keeps a command waiting
+    let down = true;
+    let waiting = { at: '', asked: 0, answer: gate() };
+    const server = (name: string) =>
+      mcpStub(t, {
+        tools: [{ name: 'run', inputSchema: { type: 'object' } }],
+        refuse: () => (down ? { status: 403, body: 'no' } : undefined),
+        hold: () =>
+          waiting.at === name
+            ? (waiting.asked++, waiting.answer.promise)
+            : undefined,
+      });
+    const [first, second] = [await server('First'), await server('Second')];
+    const settings = defaultSettings();
+    const headers = { Authorization: `Bearer ${hub.issue().access}` };
+    settings.mcpServers = {
+      Hub: { type: 'http', url: hub.mcpUrl, headers },
+      First: { type: 'http', url: first.url },
+      Second: { type: 'http', url: second.url },
+    };
+    const home = scratch(t);
+    saveReady(settings, home);
+    const story = await storySession(t, [], {
+      home,
+      settings,
+      integrations: true,
+    });
+    await until(() =>
+      hub.requests.some(({ method }) => method === 'tools/call'),
+    );
+    const disconnected = await say(story, '/mcp disconnect Hub');
+    listing.resolve();
+    const { localToolsSyncs } = story.runtime as never as {
+      localToolsSyncs: Map<string, unknown>;
+    };
+    await until(() => !localToolsSyncs.size);
+    disconnected.push(
+      ...story.app.state.notices.filter((text) => /^Local tools/.test(text)),
+    );
+    /** `/mcp reconnect all` waits at one server when another command is given. */
+    const meanwhile = async (at: string, command: string, failed: string[]) => {
+      down = true;
+      for (const name of failed) await story.runtime.reloadMcpServer(name);
+      down = false;
+      waiting = { at, asked: 0, answer: gate() };
+      story.app.state.notices.length = 0;
+      const all = story.app.submit('/mcp reconnect all');
+      await until(() => waiting.asked > 0);
+      let done = false;
+      const other = story.app.submit(command).then(() => (done = true));
+      await until(() => done || waiting.asked > 1);
+      waiting.answer.resolve();
+      await Promise.all([all, other]);
+      return story.app.state.notices
+        .filter((text) => !text.startsWith('›'))
+        .sort();
+    };
+    const both = ['First', 'Second'];
+    return {
+      disconnected,
+      reconnectedItself: await meanwhile('First', '/mcp reconnect First', both),
+      notYetTried: await meanwhile('First', '/mcp disconnect Second', both),
+      alreadyBack: await meanwhile('Second', '/mcp disconnect First', both),
+      theOnlyOne: await meanwhile('First', '/mcp reconnect First', ['First']),
+    };
+  },
+
   async foldedOutput(t) {
     const { app } = await storySession(t);
     const call = { id: 'c1', name: 'execute', args: { command: 'run' } };
