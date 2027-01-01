@@ -1888,7 +1888,7 @@ test('S-pack-hub-bot-sync 技能包升级保留备份并拒绝篡改与穿越，
       root: skillsRoot,
     }),
     (err: unknown) =>
-      err instanceof LocalSkillsError && err.message.includes('不符'),
+      err instanceof LocalSkillsError && err.message.includes('mismatch'),
   );
   failMode = 'tamper';
   await assert.rejects(
@@ -1899,7 +1899,7 @@ test('S-pack-hub-bot-sync 技能包升级保留备份并拒绝篡改与穿越，
       root: skillsRoot,
     }),
     (err: unknown) =>
-      err instanceof LocalSkillsError && err.message.includes('不符'),
+      err instanceof LocalSkillsError && err.message.includes('mismatch'),
   );
   failMode = 'none';
   await assert.rejects(
@@ -1910,7 +1910,7 @@ test('S-pack-hub-bot-sync 技能包升级保留备份并拒绝篡改与穿越，
       root: skillsRoot,
     }),
     (err: unknown) =>
-      err instanceof LocalSkillsError && err.message.includes('不安全'),
+      err instanceof LocalSkillsError && err.message.includes('Unsafe path'),
   );
   assert.equal(existsSync(join(skillsRoot, 'demo-tools')), false);
   assert.equal(existsSync(join(root, 'outside.ts')), false);
@@ -1930,7 +1930,8 @@ test('S-pack-hub-bot-sync 技能包升级保留备份并拒绝篡改与穿越，
       root: skillsRoot,
     }),
     (err: unknown) =>
-      err instanceof LocalSkillsError && err.message.includes('已经装有'),
+      err instanceof LocalSkillsError &&
+      err.message.includes('Already installed'),
   );
   failMode = 'mid-500';
   await assert.rejects(

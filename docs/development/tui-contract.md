@@ -57,9 +57,9 @@ nav_order: 3
 ## 4 口吻
 
 - 界面词英文、小写、短，和 pi、Codex、Claude Code 同一个口音；系统语言是中文时也是英文。内容（您的话、模型的话、计划项、子代理自述）不翻。例外：ChatGPT plan 的登录词照 OpenAI Sign in with ChatGPT 的原文写（`Continue with ChatGPT`、`ChatGPT plan`），所有者 2026-11-04 决定。用 ChatGPT plan 时不另加标签、确认卡或用量入口，和其他连接一样（所有者 2026-11-04 决定）；`/usage`（所有者 2026-12-26 要求，每种连接都有）对它只写 OpenAI 自己的用量页在哪里；额度用完的报错里带 ChatGPT 设置的用量地址。
-- **键位提示只出现在两类地方。** 一是有东西被折起的地方：折叠行 `… +15 lines · ctrl+o`、折起的思考行 `∴ Thought 6.3s · 标题  ctrl+t`、折起的 Read 结果 `Read 31 lines · ctrl+o`、欢迎块 recent 折起的会话 `… +6 more · /resume`。二是进入一个模态时那一行说怎么出去：反向搜索、机密录入、Tab 补全的一闪。另有页脚右侧的 `? for shortcuts`，和输入框上沿右端的目标提示（`esc pauses`、`/goal resume`、`/goal edit --budget N`、`/loop lists them`；所有者 2026-12-24 决定）。显而易见的操作不写（esc 中断、y/a/n、enter 确认），没有内容被折起的行不写。
+- **键位提示只出现在两类地方。** 一是有东西被折起的地方：折叠行 `… +15 lines (420 chars) · ctrl+o`、折起的思考行 `∴ Thought 6.3s · 标题  ctrl+t`、折起的 Read 结果 `Read 31 lines · ctrl+o`、欢迎块 recent 折起的会话 `… +6 more · /resume`。二是进入一个模态时那一行说怎么出去：反向搜索、机密录入、Tab 补全的一闪。另有页脚右侧的 `? for shortcuts`，和输入框上沿右端的目标提示（`esc pauses`、`/goal resume`、`/goal edit --budget N`、`/loop lists them`；所有者 2026-12-24 决定）。显而易见的操作不写（esc 中断、y/a/n、enter 确认），没有内容被折起的行不写。
 - `↑ ↓` 自带 tokens 含义，不写单位；裸计数才带单位（`3.1k tokens`）。
-- 折叠一种写法：`… +N lines`。
+- 折叠一种写法：`… +N lines (M chars)`，按展开后显示的行和字符数；一行太长时在它下面写 `… +N chars`。
 
 ## 5 宽度、换行与对齐
 

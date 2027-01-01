@@ -1,0 +1,387 @@
+[
+  {
+    "module": "src/local_skills.ts",
+    "export": "installPack",
+    "adapter": "terminal",
+    "input": ["packWithoutTools"],
+    "output": true,
+    "cell": "local-skills | a pack without tools/ | is installed",
+    "why": "A pack of workflows only was refused for having no tools/ file, at every start."
+  },
+  {
+    "module": "src/local_skills.ts",
+    "export": "LocalSkillsError",
+    "adapter": "terminal",
+    "input": ["localSkillsSpeakEnglish"],
+    "output": {
+      "hanInSource": [],
+      "refused": "No MCP server entry named Hub; Use an existing entry name. To add a server, connect it in Settings → Extensions or Settings → MCP Servers in the desktop app, or under mcpServers in settings.json in the terminal"
+    },
+    "cell": "local-skills | what went wrong and what to do | is English throughout",
+    "why": "Chinese reasons, and a Chinese semicolon between reason and remedy, stood inside English notices."
+  },
+  {
+    "module": "src/tui/slash_handlers.ts",
+    "export": "runCommand",
+    "adapter": "terminal",
+    "input": ["serversThatFail"],
+    "output": {
+      "said": {
+        "/reload": [
+          "› /reload",
+          "Reloaded settings and the model",
+          "✖ MCP failed to connect: Hub (TLS certificate for <secure> is not trusted (<fingerprint>); run /hub https://<secure> to trust it, or add its CA PEM file to trust_cert_files in settings.json); Secure (TLS certificate for <secure> is not trusted (<fingerprint>); add its CA PEM file to trust_cert_files in settings.json); Refusing (authorization required (HTTP 401): <long answer> END); Missing (HTTP 404: Error POSTing to endpoint: ); Socket (WebSocket error at ws://<down>); Down (fetch failed; ECONNREFUSED: connect ECONNREFUSED <down>)"
+        ],
+        "/mcp reload": [
+          "› /mcp reload",
+          "✖ MCP failed to connect: Hub (TLS certificate for <secure> is not trusted (<fingerprint>); run /hub https://<secure> to trust it, or add its CA PEM file to trust_cert_files in settings.json); Secure (TLS certificate for <secure> is not trusted (<fingerprint>); add its CA PEM file to trust_cert_files in settings.json); Refusing (authorization required (HTTP 401): <long answer> END); Missing (HTTP 404: Error POSTing to endpoint: ); Socket (WebSocket error at ws://<down>); Down (fetch failed; ECONNREFUSED: connect ECONNREFUSED <down>)"
+        ],
+        "/mcp reconnect Secure": [
+          "› /mcp reconnect Secure",
+          "✖ MCP Secure failed to connect · TLS certificate for <secure> is not trusted (<fingerprint>); add its CA PEM file to trust_cert_files in settings.json"
+        ],
+        "/mcp reconnect Down": [
+          "› /mcp reconnect Down",
+          "✖ MCP Down failed to connect · fetch failed; ECONNREFUSED: connect ECONNREFUSED <down>"
+        ],
+        "/mcp reconnect all": [
+          "› /mcp reconnect all",
+          "MCP reconnected 0 of 6 · still failing: Hub, Secure, Refusing, Missing, Socket, Down"
+        ],
+        "/mcp reconnect Off": ["› /mcp reconnect Off", "MCP Off is disabled"],
+        "/mcp disconnect Off": [
+          "› /mcp disconnect Off",
+          "MCP Off is not connected · disabled"
+        ],
+        "/mcp disconnect Nobody": [
+          "› /mcp disconnect Nobody",
+          "✖ no MCP server named Nobody"
+        ],
+        "/mcp reconnect": [
+          "› /mcp reconnect",
+          "✖ Usage: /mcp [reload | reconnect <name|all> | disconnect <name>]"
+        ],
+        "/mcp bogus": [
+          "› /mcp bogus",
+          "✖ Unknown /mcp command \"bogus\". Usage: /mcp [reload | reconnect <name|all> | disconnect <name>]"
+        ],
+        "/mcp reconnect all, with Down taken out and Socket off": [
+          "› /mcp reconnect all",
+          "MCP reconnected 0 of 6 · still failing: Hub, Secure, Refusing, Missing · turned off: Socket · no longer configured: Down"
+        ],
+        "/mcp reconnect Missing, taken out": [
+          "› /mcp reconnect Missing",
+          "MCP Missing is no longer configured; it is disconnected"
+        ]
+      },
+      "cardShowsTheSameFingerprint": true
+    },
+    "cell": "mcp | /reload, /mcp reload, reconnect, disconnect | say which server failed and why",
+    "why": "A failed server read as reloaded or as a version negotiation failure without its cause, unknown words listed the servers, a server turned off read as failed, and /hub was named for servers that are no Hub."
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp.attach",
+    "adapter": "terminal",
+    "input": ["serversThatFailAtStart"],
+    "output": {
+      "atStart": [
+        "✖ MCP failed to connect: Refusing (authorization required (HTTP 401): no)"
+      ],
+      "inTheNext": [
+        "✖ MCP failed to connect: Refusing (authorization required (HTTP 401): no)",
+        "› /new",
+        "New session <next>"
+      ],
+      "backInTheFirst": [
+        "✖ MCP failed to connect: Refusing (authorization required (HTTP 401): no)",
+        "› /resume <first>",
+        "Resumed <first> · hello"
+      ]
+    },
+    "cell": "mcp | a session begins with a server that fails | says so once in each session",
+    "why": "The full-screen interface began without a word about a server it could not connect."
+  },
+  {
+    "module": "src/extensions/hub/extension.ts",
+    "export": "register",
+    "adapter": "terminal",
+    "input": ["hubDisconnectAndLogout"],
+    "output": [
+      [
+        "› /mcp disconnect Hub-bed-manager",
+        "MCP Hub-bed-manager disconnected · /mcp reconnect Hub-bed-manager connects it again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub-bed-manager connects it again",
+        "Hub: connected"
+      ],
+      [
+        "› /mcp reconnect Hub",
+        "MCP Hub reloaded · 1 tools",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub-bed-manager connects it again",
+        "Hub: connected"
+      ],
+      [
+        "› /mcp reconnect Hub-bed-manager",
+        "MCP Hub-bed-manager reloaded · 1 tools",
+        "Hub-bed-manager: connected",
+        "Hub: connected"
+      ],
+      [
+        "› /mcp disconnect Hub",
+        "MCP Hub, Hub-bed-manager disconnected · /mcp reconnect Hub connects them again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp disconnect Hub",
+        "MCP Hub is not connected · disconnected; /mcp reconnect Hub connects it again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp",
+        "MCP servers (2):\n  · Hub  <hub>/mcp\n    disconnected; /mcp reconnect Hub connects it again\n  · Hub-bed-manager · Beds  <hub>/components/bed-manager/mcp\n    signs in as Hub\n    disconnected; /mcp reconnect Hub connects it again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp reconnect all",
+        "MCP · no server to reconnect",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp reconnect Hub",
+        "MCP Hub reloaded · 1 tools",
+        "Hub-bed-manager: connected",
+        "Hub: connected"
+      ],
+      [
+        "› /hub logout",
+        "Signed out of the Hub (<hub>/mcp); the Hub confirmed that the sign-in is revoked. Disconnected Hub, Hub-bed-manager.",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      "asked to revoke: 2",
+      [
+        "› /hub logout",
+        "No sign-in was saved for the Hub (<hub>/mcp).",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /hub logout",
+        "Signed out of the Hub (<hub>/mcp); the Hub confirmed that the sign-in is revoked. The entry Hub in settings.json still has its own Authorization header: the next connection sends it.",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /hub logout",
+        "Removed the saved sign-in for the Hub (<hub>/mcp) from this computer; the Hub did not confirm that it is revoked: HTTP 500 trying to load OAuth metadata from <hub>. The entry Hub in settings.json still has its own Authorization header: the next connection sends it.",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /hub logout",
+        "Removed the saved sign-in for the Hub (<hub>/mcp) from this computer; the Hub did not confirm that it is revoked: HTTP 503. The entry Hub in settings.json still has its own Authorization header: the next connection sends it.",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      "asked to revoke: 4",
+      [
+        "› /hub foo",
+        "Unknown /hub subcommand \"foo\". Usage: /hub <IP address or URL> | /hub login [<IP address or URL>] | /hub logout. A host of that name: /hub foo:7420",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp reconnect Hub",
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "› /mcp reconnect Hub",
+        "MCP Hub · waiting for sign-in in the browser",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "› /mcp reconnect Hub-bed-manager",
+        "MCP Hub-bed-manager · needs the sign-in of Hub",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "› /reload",
+        "Reloaded settings and the model",
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "› /mcp reconnect all",
+        "MCP reconnected 0 of 2 · waiting for sign-in: Hub, Hub-bed-manager",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "› /mcp disconnect Hub",
+        "MCP Hub, Hub-bed-manager disconnected · /mcp reconnect Hub connects them again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp reconnect Hub",
+        "◌ MCP Hub · waiting for sign-in in the browser\n/mcp shows the page's address if no browser opened",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: waiting for sign-in in the browser"
+      ],
+      [
+        "signed in on the page",
+        "● MCP Hub signed in · 1 tool",
+        "● MCP Hub · Beds connected · 1 tool",
+        "Hub-bed-manager: connected",
+        "Hub: connected"
+      ],
+      [
+        "› /mcp disconnect Hub",
+        "MCP Hub, Hub-bed-manager disconnected · /mcp reconnect Hub connects them again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /mcp disconnect Hub",
+        "MCP Hub disconnected · /mcp reconnect Hub connects it again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "and after the component answered",
+        "› /mcp disconnect Hub",
+        "MCP Hub disconnected · /mcp reconnect Hub connects it again",
+        "Hub-bed-manager: disconnected; /mcp reconnect Hub connects it again",
+        "Hub: disconnected; /mcp reconnect Hub connects it again"
+      ],
+      [
+        "› /reload",
+        "secret: Hub sign-in required (HTTP 401)\nUser name: ann (prefilled)\nHub: <hub>\nEnter password:",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: login required"
+      ],
+      [
+        "› /mcp reload",
+        "secret: Hub sign-in required (HTTP 401)\nUser name: ann (prefilled)\nHub: <hub>\nEnter password:",
+        "Hub-bed-manager: needs the sign-in of Hub",
+        "Hub: login required"
+      ]
+    ],
+    "cell": "hub | disconnect, reconnect, logout | reach its components and say what happened",
+    "why": "/mcp disconnect was ignored and /hub logout was probed as a host; then the components stayed connected after a logout, came back unasked, a disconnect read as a failure, and a logout with nothing saved or not confirmed read as done. A logout after /hub login left the token valid at the Hub, since the saved sign-in names no revocation endpoint."
+  },
+  {
+    "module": "src/tui/tool_rows.ts",
+    "export": "foldedLines",
+    "adapter": "terminal",
+    "input": ["foldedOutput"],
+    "output": {
+      "result": {
+        "short": "nothing folded",
+        "many": ["…+3lines(14chars)·ctrl+o", "…+3lines(14chars)·ctrl+o"],
+        "long": "…+12629chars·ctrl+o …+3lines(14chars)·ctrl+o"
+      },
+      "job": {
+        "short": "nothing folded",
+        "many": ["…+3lines(14chars)·ctrl+o", "…+3lines(14chars)·ctrl+o"],
+        "long": "…+12629chars·ctrl+o …+3lines(14chars)·ctrl+o"
+      },
+      "extension": {
+        "short": "nothing folded",
+        "many": ["…+3lines(14chars)·ctrl+o", "…+3lines(14chars)·ctrl+o"]
+      },
+      "shell": {
+        "short": "nothing folded",
+        "many": ["…+6lines(29chars)·ctrl+o", "…+6lines(29chars)·ctrl+o"],
+        "long": "…+12629chars·ctrl+o …+6lines(29chars)·ctrl+o"
+      }
+    },
+    "cell": "tui | folded output | counts the lines and characters left out, at any width",
+    "why": "One line of 12,911 characters folded to \"+1 line\"; a job's long line was cut without a word, a shell command's count followed the width of the screen, and a narrow screen cut the count."
+  },
+  {
+    "module": "src/tui/session_app.ts",
+    "export": "SessionApp.submit",
+    "adapter": "terminal",
+    "input": ["promptWhileToolsSync"],
+    "output": {
+      "whileSyncing": [1, "reading local tools from Hub · <seconds>", "still"],
+      "whileRetrying": "Retrying… · timeout 2/10 · <seconds> · ↓ 0",
+      "whileAnswering": [1, "rainbow"],
+      "afterwards": 1,
+      "afterFailure": 0,
+      "whileSyncingUnasked": "reading local tools from Hub · <seconds>"
+    },
+    "cell": "tui | local tools are read before the turn | the prompt stands once and no model seems to work",
+    "why": "The prompt was missing for about 40 seconds while the frame said Brewing and ran the rainbow."
+  },
+  {
+    "module": "src/mcp_loader.ts",
+    "export": "McpManager",
+    "adapter": "terminal",
+    "input": ["longProgress"],
+    "output": {
+      "whole": true,
+      "underTheCall": true
+    },
+    "cell": "tui | a long progress notice | is shown whole under its call",
+    "why": "A progress notice was cut at 160 characters and again at a third of the row."
+  },
+  {
+    "module": "src/ink/components/secret_card.ts",
+    "export": "SecretCard",
+    "adapter": "terminal",
+    "input": ["userNameIsNoSecret"],
+    "output": {
+      "cards": [
+        ["input", "enter value", "cancel", "says no secret"],
+        ["input", "says no secret"],
+        ["input", "Input can't be empty.", "says no secret"],
+        ["secret", "enter secret", "cancel", "says secret"],
+        ["secret", "says secret"],
+        ["secret", "A secret can't be empty.", "says secret"]
+      ],
+      "connected": true
+    },
+    "cell": "tui | /hub login asks for the user name | on a card that does not call it a secret",
+    "why": "The card for a user name was titled secret and offered to enter a secret."
+  },
+  {
+    "module": "src/cli.ts",
+    "export": "cli",
+    "input": {
+      "argv": ["--mode", "json", "--extensions", "--trust", "-p", "ping"],
+      "gateway": {},
+      "settings": {
+        "mcpServers": {
+          "Files": {
+            "command": "circle-no-such-program"
+          }
+        }
+      }
+    },
+    "output": {
+      "code": 0,
+      "stderr": {
+        "has": "✖ MCP server \"Files\" is not connected: "
+      },
+      "stdout": {
+        "has": "{\"type\":\"error\",\"message\":\"MCP server \\\"Files\\\" is not connected: "
+      }
+    },
+    "cell": "headless | an MCP server is not connected | says so on standard error and as an event",
+    "why": "A run without the full-screen interface said nothing of a server it could not connect."
+  }
+]

@@ -10,6 +10,7 @@ import { botCommand } from './bot_commands.js';
 // and /editor, which use its own state, and routes every command through runCommand.
 import { randomUUID } from 'node:crypto';
 import { autoMemoryPinned } from '../auto_memory.js';
+import { mcpFailedLine, mcpNotConnected } from '../mcp_loader.js';
 import { networkSummary } from '../net.js';
 import { isClaude } from '../model_catalog.js';
 import { modelProfile, THINKING_BUDGET } from '../model_profiles.js';
@@ -1223,6 +1224,8 @@ function approvalsList(host: CommandHost): void {
   });
 }
 
+const MCP_USAGE =
+  'Usage: /mcp [reload | reconnect <name|all> | disconnect <name>]';
 async function mcp(host: CommandHost, args: string): Promise<void> {
   const runtime = host.runtime;
   const [verb = '', ...rest] = args.trim().split(/\s+/);
@@ -1240,14 +1243,57 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
       host.fail(`MCP reconnect failed: ${reason(error)}`);
       return;
     }
-    const still = runtime.mcp.status.filter(
-      (row) => tried.includes(row.name) && row.error,
+    const { status } = runtime.mcp;
+    const waits = mcpNotConnected(status).filter((row) => row.waiting);
+    /** Why a server that was tried is not back; nothing for one that is. */
+    const why = (name: string): string => {
+      const row = status.find((item) => item.name === name);
+      if (!row) return 'no longer configured';
+      if (row.error === 'disabled') return 'turned off';
+      if (row.disconnected) return 'disconnected';
+      if (row.approval) return 'waiting for approval';
+      if (waits.some((item) => item.name === name))
+        return 'waiting for sign-in';
+      return row.error && 'still failing';
+    };
+    const out = tried.filter(why);
+    const reasons = [...new Set(out.map(why))].map(
+      (words) =>
+        ` · ${words}: ${out.filter((name) => why(name) === words).join(', ')}`,
     );
     host.notice(
       !tried.length
         ? 'MCP · no server to reconnect'
-        : `MCP reconnected ${tried.length - still.length} of ${tried.length}${still.length ? ` · still failing: ${still.map((row) => row.name).join(', ')}` : ''}`,
+        : `MCP reconnected ${tried.length - out.length} of ${tried.length}${reasons.join('')}`,
     );
+    return;
+  }
+  if (verb.toLowerCase() === 'disconnect') {
+    if (!server) {
+      host.fail('Usage: /mcp disconnect <name>');
+      return;
+    }
+    if (runtime.busy) {
+      host.flash('Busy · disconnect MCP after the current turn');
+      return;
+    }
+    let gone: string[];
+    try {
+      gone = await runtime.disconnectMcpServer(server);
+    } catch (error) {
+      host.fail(`MCP disconnect failed: ${reason(error)}`);
+      return;
+    }
+    const row = runtime.mcp.status.find((item) => item.name === server);
+    if (gone.length)
+      host.notice(
+        `MCP ${gone.join(', ')} disconnected · /mcp reconnect ${server} connects ${gone.length > 1 ? 'them' : 'it'} again`,
+      );
+    else if (row)
+      host.notice(
+        `MCP ${server} is not connected · ${row.approval ? `approval ${row.approval}` : row.error}`,
+      );
+    else host.fail(`no MCP server named ${server}`);
     return;
   }
   // One server again; the others and their programs stay as they are (#559)
@@ -1261,20 +1307,31 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
       host.flash('Busy · reload MCP after the current turn');
       return;
     }
+    const found = () => runtime.mcp.status.find((item) => item.name === server);
+    const waited = Boolean(found()?.authorize);
     try {
-      await runtime.reloadMcpServer(server);
+      // Overtaken by another command of the same server: that one says what came of it
+      if (!(await runtime.reloadMcpServer(server))) return;
     } catch (error) {
       host.fail(`MCP reload failed: ${reason(error)}`);
       return;
     }
-    const row = runtime.mcp.status.find((item) => item.name === server);
-    host.notice(
-      row?.approval
-        ? `MCP ${server} · .mcp.json · answer in the question panel`
-        : row?.error
-          ? `MCP ${server} reloaded · ${row.error}`
-          : `MCP ${server} reloaded · ${row?.tools.length ?? 0} tools`,
-    );
+    const row = found();
+    if (!row)
+      host.notice(`MCP ${server} is no longer configured; it is disconnected`);
+    else if (row.approval)
+      host.notice(`MCP ${server} · .mcp.json · answer in the question panel`);
+    else if (row.error === 'disabled') host.notice(`MCP ${server} is disabled`);
+    else if (
+      mcpNotConnected(runtime.mcp.status).some(
+        (one) => one.name === server && one.waiting,
+      )
+    ) {
+      // A wait that began now has its own row in the conversation
+      if (waited || !row.authorize) host.notice(`MCP ${server} · ${row.error}`);
+    } else if (row.error)
+      host.fail(`MCP ${server} failed to connect · ${row.error}`);
+    else host.notice(`MCP ${server} reloaded · ${row.tools.length} tools`);
     return;
   }
   if (['reload', 'refresh', 'connect'].includes(args.trim().toLowerCase())) {
@@ -1288,7 +1345,17 @@ async function mcp(host: CommandHost, args: string): Promise<void> {
       host.fail(`MCP reload failed: ${reason(error)}`);
       return;
     }
-    host.notice(`MCP reloaded · ${runtime.mcp.tools.length} tools`);
+    const failed = mcpFailedLine(runtime.mcp.status);
+    if (failed) host.fail(failed);
+    else host.notice(`MCP reloaded · ${runtime.mcp.tools.length} tools`);
+    return;
+  }
+  if (args.trim()) {
+    host.fail(
+      verb.toLowerCase() === 'reconnect'
+        ? MCP_USAGE
+        : `Unknown /mcp command "${args.trim()}". ${MCP_USAGE}`,
+    );
     return;
   }
   host.notice(runtime.mcp.describe());

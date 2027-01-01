@@ -883,7 +883,7 @@ export class AgentRuntime {
             ? { search_requests: record.searchRequests }
             : {}),
         }),
-      (words) => context.progress?.(visibleLine(words, 160)),
+      (words) => context.progress?.(visibleLine(words)),
     );
   }
   /** The side vision model this run describes pictures with, when one is configured. */
@@ -3648,6 +3648,7 @@ export class AgentRuntime {
       openUrl: this.options.openUrl,
       saveMcpServer: (name, entry) => this.saveMcpServer(name, entry),
       changeMcpServers: (change) => this.changeMcpServers(change),
+      disconnectMcpServer: (name) => this.disconnectMcpServer(name),
       clientVersion: this.clientVersion,
       reportVersionRequirement: (req) =>
         this.checkClientVersionRequirement(req, { force: true }),
@@ -6452,14 +6453,29 @@ export class AgentRuntime {
     const failed = this.mcp.status
       .filter(
         (row) =>
-          row.error && row.error !== 'disabled' && row.approval === undefined,
+          row.error &&
+          row.error !== 'disabled' &&
+          row.approval === undefined &&
+          !row.disconnected,
       )
       .map((row) => row.name);
-    for (const name of failed) await this.reloadMcpServer(name);
+    // One that was taken out of the settings goes with the server it signs in as
+    for (const name of failed)
+      if (this.mcp.status.some((row) => row.name === name))
+        await this.reloadMcpServer(name);
     return failed;
   }
-  async reloadMcpServer(name: string): Promise<void> {
-    await this.applyMcpServerReload(name);
+  /** Disconnects a server until it is reconnected; its entry stays. Returns the names of what it disconnected. */
+  async disconnectMcpServer(name: string): Promise<string[]> {
+    if (this.ownershipError) throw this.ownershipError;
+    if (this.closing || this.deleting) throw new Error('session is closing');
+    if (this.busy) throw new Error('disconnect after the current turn');
+    await this.integrationsReady;
+    return this.mcp.disconnectServer(name);
+  }
+  /** Connects one server again. The answer is false when something else was asked for it meanwhile. */
+  async reloadMcpServer(name: string): Promise<boolean> {
+    return this.applyMcpServerReload(name);
   }
   async reauthorizeMcpServer(name: string, scope?: string): Promise<void> {
     await this.applyMcpServerReload(name, { scope });
@@ -6467,7 +6483,7 @@ export class AgentRuntime {
   private async applyMcpServerReload(
     name: string,
     reauthorize?: { scope?: string },
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (this.ownershipError) throw this.ownershipError;
     if (this.closing || this.deleting) throw new Error('session is closing');
     if (this.busy) throw new Error('reload after the current turn');
@@ -6492,19 +6508,25 @@ export class AgentRuntime {
       }).pending.find((item) => item.name === name);
       if (entry && this.mcpInteractive) {
         this.askForProjectServers([entry], true);
-        return;
+        return true;
       }
     }
     const reloadOptions = {
       waiting: servers.waiting,
       trusted: servers.trusted,
     };
+    let lasted = true;
     if (reauthorize)
       await this.mcp.reauthorizeServer(name, servers.entries, {
         ...reloadOptions,
         ...(reauthorize.scope ? { scope: reauthorize.scope } : {}),
       });
-    else await this.mcp.reloadServer(name, servers.entries, reloadOptions);
+    else
+      lasted = await this.mcp.reloadServer(
+        name,
+        servers.entries,
+        reloadOptions,
+      );
     this.options.settings.mcpServers = settings.mcpServers;
     this.options.settings.projects = settings.projects;
     // The server's local tools were queued in the background when it connected again (onServerTools)
@@ -6513,6 +6535,7 @@ export class AgentRuntime {
     );
     this.describeSubagents(this.harness.tools);
     this.refreshSystemPrompt();
+    return lasted;
   }
   private activeVersionRequirement?: CircleVersionRequirement;
   private promptedRequiredVersion?: string;

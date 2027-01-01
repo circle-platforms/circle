@@ -5,6 +5,7 @@ import type {
 } from '../../extensions.js';
 import {
   findHubWithDiscovery,
+  HUB_PORT,
   HUB_SERVER,
   hubComponentEntries,
   hubComponentName,
@@ -18,7 +19,7 @@ import {
   type HubComponentSync,
   type HubDiscoveryInfo,
 } from '../../hub_connection.js';
-import { needsSignInOf } from '../../mcp_config.js';
+import { mcpServer, needsSignInOf } from '../../mcp_config.js';
 import {
   formatVersionRequirementMessage,
   requirementFromDiscovery,
@@ -31,7 +32,7 @@ import { untrustedCertificateOf } from '../../tls_trust.js';
 // as the Hub's entry (mcp.md, sign_in_of): one sign-in, one renewal. They follow what the Hub lists each time it is
 // connected or signed in to again, and when the extension loads.
 const HUB_HINT =
-  'Connect a Circle Hub: /hub <its IP address or URL>, or /hub login <IP address or URL> to sign in directly with your Hub user name and password. Circle keeps the sign-in in mcp-auth.json in its data folder (never your password). The components the Hub hosts come with it, as servers named Hub-<name> that use the same sign-in. /mcp shows the entries and their tools; in the desktop the same is under Settings → Extensions → Hub.';
+  'Connect a Circle Hub: /hub <its IP address or URL>, /hub login [<IP address or URL>] to sign in directly with your Hub user name and password, or /hub logout to clear the saved sign-in and disconnect. Circle keeps the sign-in in mcp-auth.json in its data folder (never your password). The components the Hub hosts come with it, as servers named Hub-<name> that use the same sign-in. /mcp shows the entries and their tools; in the desktop the same is under Settings → Extensions → Hub.';
 
 /**
  * Says where the Hub that was saved stands. One that waits for its sign-in gets no line in an interface that shows that
@@ -105,7 +106,7 @@ async function followListedComponents(api: ExtensionAPI): Promise<void> {
 export function register(api: ExtensionAPI) {
   api.registerCommand(
     'hub',
-    'connect a circle hub: /hub [login] <IP address or URL>',
+    'connect a circle hub: /hub <IP address or URL> | /hub login [<IP address or URL>] | /hub logout',
     async (args, context) => {
       const raw = args.trim();
       if (!raw) {
@@ -314,6 +315,56 @@ export function register(api: ExtensionAPI) {
         sayState(context, saved.state, outcome.endpoint);
         if (listed) await bringComponents(outcome.endpoint, listed, saved.had);
         await checkVersion(outcome.endpoint, minCircleVersion);
+        return;
+      }
+      const logoutMatch = /^logout(?:\s+(.*))?$/i.exec(raw);
+      if (logoutMatch) {
+        if ((logoutMatch[1] ?? '').trim()) {
+          context.append('Usage: /hub logout');
+          return;
+        }
+        const endpoint = api.mcpServerUrl(HUB_SERVER);
+        if (!endpoint) {
+          context.append('No Circle Hub is configured.');
+          return;
+        }
+        const disconnected = await api.disconnectMcpServer(HUB_SERVER);
+        const revoked = await api.revokePluginLoginGrant(endpoint);
+        // The entry is only looked at: nothing is changed, so nothing is saved
+        const entry: { headers?: unknown } = {};
+        await api.changeMcpServers((settings) => {
+          entry.headers = mcpServer(settings.mcpServers, HUB_SERVER)?.headers;
+        });
+        const ownHeader = Object.keys(entry.headers ?? {}).some(
+          (name) => name.toLowerCase() === 'authorization',
+        );
+        context.append(
+          [
+            revoked === true
+              ? `Signed out of the Hub (${endpoint}); the Hub confirmed that the sign-in is revoked.`
+              : revoked
+                ? `Removed the saved sign-in for the Hub (${endpoint}) from this computer; the Hub did not confirm that it is revoked: ${revoked}.`
+                : `No sign-in was saved for the Hub (${endpoint}).`,
+            ...(disconnected.length
+              ? [`Disconnected ${disconnected.join(', ')}.`]
+              : []),
+            ...(ownHeader
+              ? [
+                  `The entry ${HUB_SERVER} in settings.json still has its own Authorization header: the next connection sends it.`,
+                ]
+              : []),
+          ].join(' '),
+        );
+        return;
+      }
+      if (
+        !/\s/.test(raw) &&
+        !/[.:/]/.test(raw) &&
+        raw.toLowerCase() !== 'localhost'
+      ) {
+        context.append(
+          `Unknown /hub subcommand "${raw}". Usage: /hub <IP address or URL> | /hub login [<IP address or URL>] | /hub logout. A host of that name: /hub ${raw}:${HUB_PORT}`,
+        );
         return;
       }
       const found = await discoverEndpoint(raw);

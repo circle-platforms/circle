@@ -65,7 +65,11 @@ export const BUILTIN_SLASH: SlashCommand[] = [
     name: 'themes',
     description: 'Show or set the theme: /themes [auto|dark|light]',
   },
-  { name: 'mcp', description: 'List / reload MCP servers and tools' },
+  {
+    name: 'mcp',
+    description:
+      'List, reload or disconnect MCP servers: /mcp [reload | reconnect <name|all> | disconnect <name>]',
+  },
   {
     name: 'bot',
     description:

@@ -811,7 +811,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       });
     // Asked for: extensions and MCP servers load before the first prompt, as in the
     // full-screen interface; their tools reach the model from the first turn.
-    if (options.extensions) await runtime.initialize();
+    if (options.extensions) {
+      await runtime.initialize();
+      if (options.mode !== 'rpc') {
+        const { mcpNotConnected } = await import('./mcp_loader.js');
+        for (const { name, error } of mcpNotConnected(runtime.mcp.status))
+          process.stderr.write(
+            `✖ MCP server "${name}" is not connected: ${error}\n`,
+          );
+      }
+    }
     offSignals = installExitGuard(runtime);
     // Only --yolo turns auto on here; without it a saved default_mode stays.
     if (options.yolo) runtime.policy.setYolo(runtime.session.id, true);

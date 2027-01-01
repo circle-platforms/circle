@@ -1,4 +1,4 @@
-export const VERSION = '1.30.0';
+export const VERSION = '1.30.1';
 /** What Circle calls itself to a model endpoint, in place of the name of an SDK. */
 export const USER_AGENT = `circle/${VERSION}`;
 export function validVersion(value: string): boolean {

@@ -4764,7 +4764,7 @@ export class RuntimeController {
           mcpConnected: runtime.mcp.isConnected(name),
           status: pendingReload
             ? 'reload required'
-            : spec.enabled === false
+            : spec.enabled === false || status?.disconnected
               ? 'not connected'
               : status
                 ? status.error === REAUTHORIZATION_REQUIRED
@@ -4776,7 +4776,10 @@ export class RuntimeController {
                       ? 'error'
                       : 'connected'
                 : 'not connected',
-          error: status?.error === 'disabled' ? undefined : status?.error,
+          error:
+            status?.error === 'disabled' || status?.disconnected
+              ? undefined
+              : status?.error,
           ...(status?.loginRequired
             ? { loginRequired: status.loginRequired }
             : {}),
@@ -9152,7 +9155,7 @@ export class RuntimeController {
         saveSettingsChange(this.home, removeHub);
         await runtime.reloadIntegrations();
         await this.reloadOtherRuntimes(runtime);
-        return { revoked };
+        return { revoked: revoked === true };
       }
       case 'launch-options':
         throw Error(

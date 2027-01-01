@@ -41,8 +41,11 @@ import { WebSocketClientTransport } from './mcp_websocket.js';
 import {
   tlsAwareFetch,
   untrustedCertificateOf,
+  UntrustedCertificateError,
   type UntrustedCertificateChallenge,
 } from './tls_trust.js';
+import { HUB_SERVER } from './hub_connection.js';
+import { networkErrorReason } from './net.js';
 import {
   negotiationSetting,
   programKey,
@@ -184,6 +187,8 @@ export interface McpStatus {
   signInOf?: string;
   /** The entry's `title`. */
   title?: string;
+  /** The server the person disconnected: this one, or the one it signs in as. */
+  disconnected?: string;
 }
 /** What a server shows while its sign-in is under way; a reload meanwhile shows the same. */
 interface SignInShown {
@@ -194,8 +199,11 @@ interface SignInShown {
   cancel?: () => void;
   done?: Promise<void>;
   reauthorizing?: boolean;
+  /** The rows it is shown on, each of a server that asked for it: entries of one address share a sign-in. */
+  rows: McpStatus[];
 }
 function showSignIn(shown: SignInShown, current: McpStatus): void {
+  if (!shown.rows.includes(current)) shown.rows.push(current);
   current.error = shown.error;
   current.authorize = shown.authorize;
   if (shown.code) current.code = shown.code;
@@ -1206,19 +1214,95 @@ function httpStatus(error: unknown): number | undefined {
   return undefined;
 }
 /**
+ * The servers that are to be connected and are not, with why; `waiting` for one that only waits for the person to sign in,
+ * to it itself or to the server it signs in as. One that is turned off, waits for approval or was disconnected by the
+ * person is not among them.
+ */
+export function mcpNotConnected(
+  status: readonly McpStatus[],
+): { name: string; error: string; waiting: boolean }[] {
+  const asks = (row: McpStatus) => Boolean(row.authorize || row.loginRequired);
+  return status
+    .filter(
+      (row) =>
+        row.error &&
+        row.error !== 'disabled' &&
+        !row.approval &&
+        !row.disconnected &&
+        // One whose tools may be out of date is connected
+        (asks(row) || !row.tools.length),
+    )
+    .map((row) => ({
+      name: row.name,
+      error: row.error,
+      waiting:
+        asks(row) ||
+        (row.signInOf !== undefined &&
+          row.error === needsSignInOf(row.signInOf) &&
+          status.some((other) => other.name === row.signInOf && asks(other))),
+    }));
+}
+/** What the terminal says of the servers that failed after all were loaded again; empty when none did. */
+export function mcpFailedLine(status: readonly McpStatus[]): string {
+  const failed = mcpNotConnected(status).filter((row) => !row.waiting);
+  return failed.length
+    ? `MCP failed to connect: ${failed.map((row) => `${row.name} (${row.error})`).join('; ')}`
+    : '';
+}
+/**
  * What a failure to connect says, with what the server answered when the library's words leave that out, as they do
  * when the server refused Circle's question for its revision. `hide` takes out the values that Circle sent it.
  */
-function failureText(error: unknown, hide: (text: string) => string): string {
+function failureText(
+  error: unknown,
+  hide: (text: string) => string,
+  connection: McpConnection,
+): string {
+  const cert = untrustedCertificateOf(error);
+  if (cert) {
+    // /hub asks about the certificate of a Hub; it is no way to trust another server's
+    const hub = [connection.name, connection.signInOf].includes(HUB_SERVER);
+    return hide(
+      `${new UntrustedCertificateError(cert).message}; ${hub ? `run /hub ${new URL(cert.url).origin} to trust it, or ` : ''}add its CA PEM file to trust_cert_files in settings.json`,
+    );
+  }
+  const chain = causes(error);
+  const answered = (() => {
+    for (const cause of chain)
+      if (
+        cause instanceof SdkHttpError &&
+        typeof cause.data.text === 'string'
+      ) {
+        const text = visibleLine(hide(cause.data.text));
+        if (text) return text;
+      }
+    return '';
+  })();
+  const status = httpStatus(error);
   const message = error instanceof Error ? error.message : String(error);
-  for (const cause of causes(error))
-    if (cause instanceof SdkHttpError && typeof cause.data.text === 'string') {
-      const answered = oneLine(hide(cause.data.text));
-      return answered && !hide(message).includes(answered)
-        ? `${hide(message)}: ${answered}`
-        : hide(message);
-    }
-  return hide(message);
+  if (status === 401 || error instanceof UnauthorizedError)
+    return answered
+      ? `authorization required (HTTP 401): ${answered}`
+      : 'authorization required (HTTP 401)';
+  if (status === 403 && /^Version negotiation/i.test(message))
+    return answered
+      ? `access denied (HTTP 403): ${answered}`
+      : 'access denied (HTTP 403)';
+  if (
+    /^(?:Version negotiation (?:probe )?failed:\s*)?fetch failed$/i.test(
+      message,
+    )
+  )
+    return hide(
+      networkErrorReason(chain.find((cause) => !(cause instanceof SdkError))),
+    );
+  const said =
+    answered && !hide(message).includes(answered)
+      ? `${hide(message)}: ${answered}`
+      : hide(message);
+  return status && !message.includes(`HTTP ${status}`)
+    ? `HTTP ${status}: ${said}`
+    : said;
 }
 /** A server reached over HTTP that no longer knows the session the request named. */
 function sessionGone(error: unknown, client: Client): boolean {
@@ -1303,8 +1387,6 @@ function callServerTool(
   };
   return client.callTool(params, { ...options, toolDefinition: listed });
 }
-/** A server's words on one line of the screen, cut at `max` characters: see `visibleLine`. */
-const oneLine = (text: string, max = 160): string => visibleLine(text, max);
 /** A progress notice as the call's row reads it: `3/10 · indexing` (#554). */
 export function progressText(notice: {
   progress: number;
@@ -1809,7 +1891,6 @@ export class McpManager {
   private activeLoad?: {
     names: Set<string>;
     changed: boolean;
-    pendingStates: Map<string, McpStatus>;
     settled: Map<
       string,
       {
@@ -1822,6 +1903,21 @@ export class McpManager {
   };
   private activeFor(name: string): McpManager['activeLoad'] {
     return this.activeLoad?.names.has(name) ? this.activeLoad : undefined;
+  }
+  /**
+   * For each server, the work that follows from what was last asked for it. A disconnect and a reconnect begin anew, and
+   * so does a load of all the servers once it is done: a connection, a wait or a sign-in page that an earlier one would
+   * still have brought does not come.
+   */
+  private turns = new Map<string, AbortController>();
+  private turn(name: string, anew = false): AbortSignal {
+    let turn = this.turns.get(name);
+    if (!turn || anew) {
+      turn?.abort();
+      turn = new AbortController();
+      this.turns.set(name, turn);
+    }
+    return AbortSignal.any([this.lifetime.signal, turn.signal]);
   }
   // Additional scopes requested via 403 insufficient_scope or reauthorizeServer, scoped to this manager.
   private requiredScopes = new Map<string, string>();
@@ -2134,7 +2230,7 @@ export class McpManager {
           let last: string | undefined;
           const report = (text: string): void => {
             const said = shown(text);
-            const line = oneLine(context.shown?.(said) ?? said);
+            const line = visibleLine(context.shown?.(said) ?? said);
             if (ended || !line || line === last) return;
             last = line;
             context.progress?.(line);
@@ -2589,6 +2685,10 @@ export class McpManager {
     const settledServers: string[] = [];
     let previous: Connected[] = [];
     let loadState: NonNullable<McpManager['activeLoad']> | undefined;
+    // What is under way may still end while the servers load, and then counts; what has not by then does not
+    const earlier = this.turns;
+    this.turns = new Map();
+    this.reconnects = new Map();
     try {
       const { connections, skipped } = buildMcpConnections(servers, {
         trusted: options.trusted,
@@ -2604,7 +2704,6 @@ export class McpManager {
       loadState = {
         names: new Set(connections.map((connection) => connection.name)),
         changed: false,
-        pendingStates: new Map(),
         settled: new Map(),
       };
       this.activeLoad = loadState;
@@ -2687,6 +2786,7 @@ export class McpManager {
     } finally {
       if (loadState && this.activeLoad === loadState)
         this.activeLoad = undefined;
+      for (const turn of earlier.values()) turn.abort();
     }
     await McpManager.disconnect(previous);
     for (const name of settledServers) this.services.onServerTools?.(name);
@@ -2695,7 +2795,7 @@ export class McpManager {
     for (const name of settledServers) {
       if (this.lifetime.signal.aborted) break;
       if (!this.configured.get(name)?.signInOf)
-        await this.followBorrowers(name, this.lifetime.signal);
+        await this.followBorrowers(name, this.turn(name));
     }
   }
   /**
@@ -2927,7 +3027,7 @@ export class McpManager {
         // Not its own to ask for: the person signs in to the server it signs in as
         state.error = needsSignInOf(connection.signInOf);
       } else {
-        state.error = failureText(error, hide);
+        state.error = failureText(error, hide, connection);
       }
       await client.close().catch(() => {});
       await transport?.close().catch(() => {});
@@ -3073,10 +3173,6 @@ export class McpManager {
     const pending = this.signingIn.get(provider.server);
     if (pending) {
       showSignIn(pending, state);
-      this.activeFor(connection.name)?.pendingStates.set(
-        connection.name,
-        state,
-      );
       return;
     }
     const url = provider.authorizationUrl!.href;
@@ -3088,10 +3184,15 @@ export class McpManager {
       port: provider.port,
       cancel: () => attempt.abort(),
       ...(reauthorizing ? { reauthorizing: true } : {}),
+      rows: [],
     };
     showSignIn(shown, state);
     this.signingIn.set(provider.server, shown);
-    this.activeFor(connection.name)?.pendingStates.set(connection.name, state);
+    const said = (): void => {
+      const active = this.activeFor(connection.name);
+      if (active) active.changed = true;
+      else this.services.onChange?.();
+    };
     const discovery = provider.discoveryState();
     const device = deviceEndpoint(discovery);
     const tokenEndpoint =
@@ -3099,6 +3200,16 @@ export class McpManager {
     const clientId = provider.clientInformation()?.client_id;
     const resource = discovery?.resourceMetadata?.resource ?? provider.server;
     let reconnecting = false;
+    const connectWaiting = async (): Promise<void> => {
+      this.requiredScopes.delete(provider.server);
+      reconnecting = true;
+      for (const { name } of this.signedIn(shown)) {
+        // As it stands now: it may have been disconnected while another was connected
+        const item = this.signedIn(shown).find((one) => one.name === name);
+        if (item && !lifetime.aborted)
+          await this.connectAgain(item, this.turn(name));
+      }
+    };
     shown.done = (async () => {
       if (device && tokenEndpoint && clientId) {
         const authorization = await startDeviceAuthorization(
@@ -3121,16 +3232,8 @@ export class McpManager {
             authorization.verificationUriComplete ??
             authorization.verificationUri;
           shown.code = authorization.userCode;
-          const active = this.activeFor(connection.name);
-          showSignIn(
-            shown,
-            active
-              ? (active.pendingStates.get(connection.name) ?? state)
-              : (this.status.find((item) => item.name === connection.name) ??
-                  state),
-          );
-          if (active) active.changed = true;
-          else this.services.onChange?.();
+          for (const row of shown.rows) showSignIn(shown, row);
+          said();
           await (this.services.openUrl ?? openInBrowser)(shown.authorize).catch(
             () => {},
           );
@@ -3144,9 +3247,7 @@ export class McpManager {
           );
           // The sign-in under way makes these the tokens of a new grant
           provider.saveTokens(tokens);
-          this.requiredScopes.delete(provider.server);
-          reconnecting = true;
-          await this.connectAgain(connection, lifetime);
+          await connectWaiting();
           return;
         }
       }
@@ -3173,25 +3274,19 @@ export class McpManager {
       } finally {
         await exchange.close().catch(() => {});
       }
-      this.requiredScopes.delete(provider.server);
-      reconnecting = true;
-      await this.connectAgain(connection, lifetime);
+      await connectWaiting();
     })()
       .catch((error: unknown) => {
         if (lifetime.aborted) return;
-        const active = this.activeFor(connection.name);
-        const current = active
-          ? (active.pendingStates.get(connection.name) ?? state)
-          : (this.status.find((item) => item.name === connection.name) ??
-            state);
         const cert = untrustedCertificateOf(error);
-        if (cert) current.certificate = cert;
-        else delete current.certificate;
-        current.error = `sign-in failed: ${error instanceof Error ? error.message : String(error)}`;
-        delete current.authorize;
-        delete current.code;
-        if (active) active.changed = true;
-        else this.services.onChange?.();
+        for (const current of shown.rows) {
+          if (cert) current.certificate = cert;
+          else delete current.certificate;
+          current.error = `sign-in failed: ${error instanceof Error ? error.message : String(error)}`;
+          delete current.authorize;
+          delete current.code;
+        }
+        said();
       })
       .finally(() => {
         if (!reconnecting) this.requiredScopes.delete(provider.server);
@@ -3199,6 +3294,16 @@ export class McpManager {
           this.signingIn.delete(provider.server);
         }
       });
+  }
+  /** The servers a sign-in is for, as they are configured now: one that was disconnected or taken out since is none. */
+  private signedIn(shown: SignInShown): McpConnection[] {
+    return [...new Set(shown.rows.map((row) => row.name))].flatMap((name) => {
+      const connection = this.configured.get(name);
+      const row = this.status.find((item) => item.name === name);
+      return connection && (this.activeFor(name) || !row?.disconnected)
+        ? [connection]
+        : [];
+    });
   }
   /**
    * A server's tools as it lists them now, page by page, each page tried again as a listing that may pass is: Circle
@@ -3969,13 +4074,18 @@ export class McpManager {
    * `/mcp reconnect` tries again.
    */
   private reconnectDropped(connection: McpConnection): void {
-    if (this.reconnects.has(connection.name)) return;
-    const lifetime = this.lifetime.signal;
+    // A load puts a new map in place, in which a server that drops during it is not taken for one that reconnects
+    const { reconnects } = this;
+    if (reconnects.has(connection.name)) return;
+    const turn = this.turn(connection.name);
     const reconnect = toolCalls.exit(async () => {
       try {
         for (const [index, ms] of this.reconnectWaitsMs.entries()) {
-          await this.wait(ms, lifetime);
-          await this.connectAgain(connection, lifetime);
+          // After a load of all the servers, which connects it: a wait from before the load ends with it
+          do await this.wait(ms, turn);
+          while (this.activeFor(connection.name));
+          await this.connectAgain(connection, turn);
+          turn.throwIfAborted();
           const back = this.servers.find(
             (server) => server.name === connection.name && server.open,
           );
@@ -3997,10 +4107,10 @@ export class McpManager {
       } catch {
         return undefined;
       } finally {
-        this.reconnects.delete(connection.name);
+        reconnects.delete(connection.name);
       }
     });
-    this.reconnects.set(connection.name, reconnect);
+    reconnects.set(connection.name, reconnect);
   }
   private reconnects = new Map<string, Promise<CircleClient | undefined>>();
   /**
@@ -4008,37 +4118,49 @@ export class McpManager {
    * all the calls that need it at the same time. It runs outside the call that asked, since the connection outlives
    * that call: its requests and its streams carry no call's trace or identity.
    */
-  private connectedAgain(
+  private async connectedAgain(
     connection: McpConnection,
   ): Promise<CircleClient | undefined> {
-    const running = this.reconnects.get(connection.name);
-    if (running) return running;
+    const { name } = connection;
+    const turn = this.turn(name);
+    const client = await (this.reconnects.get(name) ??
+      this.reconnectOnce(connection));
+    if (client || !turn.aborted) return client;
+    // `/mcp reconnect` overtook it: what that brought is used, or the server is connected as it is configured now
+    const live = this.servers.find((item) => item.name === name);
+    if (!live || live.open) return live?.client;
+    return this.connectedAgain(this.configured.get(name) ?? connection);
+  }
+  private reconnectOnce(
+    connection: McpConnection,
+  ): Promise<CircleClient | undefined> {
+    const { reconnects } = this;
     const reconnect = toolCalls.exit(async () => {
       try {
-        await this.connectAgain(connection, this.lifetime.signal);
+        await this.connectAgain(connection, this.turn(connection.name));
       } catch {
         return undefined;
       } finally {
-        this.reconnects.delete(connection.name);
+        reconnects.delete(connection.name);
       }
       return this.servers.find(
         (server) => server.name === connection.name && server.open,
       )?.client;
     });
-    this.reconnects.set(connection.name, reconnect);
+    reconnects.set(connection.name, reconnect);
     return reconnect;
   }
   /**
    * One server again, from its entry as the settings have it now: connected again and its tools listed again, while
    * the other servers, and the programs started for them, stay as they are (#559). Without an entry the server is
-   * left: closed, and its tools gone.
+   * left: closed, and its tools gone. The answer is false when something else was asked for the server meanwhile.
    */
   async reloadServer(
     name: string,
     entries: Record<string, McpServerConfig> | McpEntry[],
     options: { waiting?: McpStatus[]; trusted?: boolean } = {},
-  ): Promise<void> {
-    await this.reloadEntry(name, entries, options);
+  ): Promise<boolean> {
+    return this.reloadEntry(name, entries, options);
   }
   /** Records additional scopes and starts sign-in while keeping the registered client and live connection until new tokens arrive. */
   async reauthorizeServer(
@@ -4076,7 +4198,7 @@ export class McpManager {
       scope?: string;
       reauthorize?: boolean;
     } = {},
-  ): Promise<void> {
+  ): Promise<boolean> {
     const { connections, skipped } = buildMcpConnections(entries, {
       trusted: options.trusted,
     });
@@ -4088,6 +4210,7 @@ export class McpManager {
       !this.status.some((item) => item.name === name)
     )
       throw new Error(`no MCP server named ${name}`);
+    delete this.status.find((item) => item.name === name)?.disconnected;
     // The servers as they are configured now; those that signed in as this one and are not configured now go with it
     const earlier = this.configured;
     this.configured = new Map(connections.map((item) => [item.name, item]));
@@ -4128,9 +4251,10 @@ export class McpManager {
         if (state && (needsReauth || pending.reauthorizing)) {
           showSignIn(pending, state);
           this.services.onChange?.();
-          return;
+          return true;
         }
       }
+      const turn = this.turn(name, true);
       if (needsReauth && target) {
         this.reauthServers.delete(name);
         if (pending) {
@@ -4170,31 +4294,33 @@ export class McpManager {
               forceReauthorization: true,
               fetchFn: provider.authorizedFetch(
                 requestFetch(this.services.sessionId, this.tlsFetch),
-                this.lifetime.signal,
+                turn,
               ),
             });
           } catch (error) {
-            if (!provider.authorizationUrl) {
+            if (!turn.aborted && !provider.authorizationUrl) {
               this.requiredScopes.delete(target.server);
               const untrusted = untrustedCertificateOf(error);
               if (untrusted) state.certificate = untrusted;
               state.error = failureText(
                 error,
                 hideFilled(target.resolved.filled),
+                connection,
               );
               this.services.onChange?.();
-              return;
+              return true;
             }
           }
+          if (turn.aborted) return false;
           if (provider.authorizationUrl) {
             this.signIn(connection, provider, state, true);
-            return;
+            return true;
           }
         }
         this.requiredScopes.delete(target.server);
       }
-      await this.connectAgain(connection, this.lifetime.signal);
-      return;
+      await this.connectAgain(connection, turn);
+      return !turn.aborted;
     }
     // Not to be connected (removed, turned off, or not valid): what it had goes, and the status says why
     clearMarkedScope();
@@ -4202,12 +4328,47 @@ export class McpManager {
       name,
       skipped.find((item) => item.name === name),
     );
+    return true;
+  }
+  /**
+   * Disconnects a server and those that sign in as it, until `/mcp reconnect` connects it again or all servers are loaded
+   * again. Returns the names of those it disconnected: none when it is turned off, waits for approval, is disconnected
+   * already or is no server here.
+   */
+  async disconnectServer(name: string): Promise<string[]> {
+    const done: string[] = [];
+    const known = new Map([
+      ...this.servers.map((item) => [item.name, item.connection] as const),
+      ...this.configured,
+    ]);
+    for (const item of known.values()) {
+      if (item.name !== name && item.signInOf !== name) continue;
+      // It may be connecting again, with the row of the last disconnect
+      this.turn(item.name, true);
+      const by = this.status.find(
+        (row) => row.name === item.name,
+      )?.disconnected;
+      if (by === name || by === item.name) continue;
+      await this.leave(item.name, {
+        name: item.name,
+        connection: connectionText(item),
+        tools: [],
+        error: `disconnected; /mcp reconnect ${name} connects it again`,
+        disconnected: name,
+        scope: item.scope,
+        ...(item.signInOf ? { signInOf: item.signInOf } : {}),
+        ...(item.title ? { title: item.title } : {}),
+      });
+      done.push(item.name);
+    }
+    return done;
   }
   /**
    * A server that is not to be connected: its connection and its tools go, and its status is the reason it is not
    * (`state`), or none when it is no longer configured at all.
    */
   private async leave(name: string, state?: McpStatus): Promise<void> {
+    this.turn(name, true);
     const before = this.status.find((item) => item.name === name);
     const own = new Set(before?.tools ?? []);
     const replaced = this.servers.filter((item) => item.name === name);
@@ -4218,17 +4379,26 @@ export class McpManager {
       ...this.status.filter((item) => item.name !== name),
       ...(state ? [state] : []),
     ];
+    // A sign-in that no server waits for any more ends
+    for (const [server, shown] of this.signingIn)
+      if (
+        shown.rows.some((row) => row.name === name) &&
+        !this.signedIn(shown).length
+      ) {
+        shown.cancel?.();
+        this.signingIn.delete(server);
+      }
     this.results.forget(name);
     await McpManager.disconnect(replaced);
     this.services.onChange?.();
   }
   /**
    * A server connected again, after a sign-in with its tokens, for a reload of it alone or for a call (#555): its
-   * status, connection and tools replace the old.
+   * status, connection and tools replace the old, unless something else was asked for it meanwhile (`turn`).
    */
   private async connectAgain(
     connection: McpConnection,
-    lifetime: AbortSignal,
+    turn: AbortSignal,
   ): Promise<void> {
     const before = this.status.find((item) => item.name === connection.name);
     const own = new Set(before?.tools ?? []);
@@ -4238,15 +4408,13 @@ export class McpManager {
       (name) =>
         !this.activeFor(connection.name) &&
         this.tools.some((tool) => tool.name === name && !own.has(name)),
-      lifetime,
-    );
-    if (lifetime.aborted) {
-      if (outcome.server) await McpManager.disconnect([outcome.server]);
-      return;
-    }
-    // Taken out, or turned off, while it connected: nothing of it stays
-    if (!this.configured.has(connection.name)) {
-      if (outcome.server) await McpManager.disconnect([outcome.server]);
+      turn,
+    ).catch((error: unknown) => {
+      if (!turn.aborted) throw error;
+    });
+    // Taken out, or its turn over, while it connected: nothing of it stays
+    if (!outcome || turn.aborted || !this.configured.has(connection.name)) {
+      if (outcome?.server) await McpManager.disconnect([outcome.server]);
       return;
     }
     const active = this.activeFor(connection.name);
@@ -4296,17 +4464,18 @@ export class McpManager {
     if (outcome.server) this.services.onServerTools?.(connection.name);
     this.services.onChange?.();
     // A sign-in made again, or a server newly set up to take this one's, reaches the servers that sign in as it
-    if (outcome.server && !connection.signInOf)
-      await this.followBorrowers(connection.name, lifetime);
+    if (!connection.signInOf) await this.followBorrowers(connection.name, turn);
   }
   /**
-   * The servers that sign in as `lender`, once it is connected: one that is not connected, that failed, that was
+   * The servers that sign in as `lender`, once it was connected again: one that is not connected, that failed, that was
    * changed, or that was connected under another sign-in than the one the lender has now is connected again, so that a
-   * sign-in made again reaches it with no step of the person's. One connected under the sign-in it has stays as it is.
+   * sign-in made again reaches it with no step of the person's. One connected under the sign-in it has stays as it is,
+   * and so does one the person disconnected by its own name. When the lender did not connect, only those that were
+   * disconnected with it are tried, so that their rows say how they stand.
    */
   private async followBorrowers(
     lender: string,
-    lifetime: AbortSignal,
+    turn: AbortSignal,
   ): Promise<void> {
     const home = this.services.home;
     const other = this.configured.get(lender);
@@ -4318,15 +4487,17 @@ export class McpManager {
     );
     for (const borrower of [...this.configured.values()]) {
       if (borrower.signInOf !== lender) continue;
-      if (lifetime.aborted) return;
+      if (turn.aborted) return;
       const live = this.servers.find((item) => item.name === borrower.name);
       const row = this.status.find((item) => item.name === borrower.name);
+      if (row?.disconnected === borrower.name) continue;
+      if (!row?.disconnected && !this.isConnected(lender)) continue;
       const current =
         live?.open === true &&
         !row?.error &&
         live.signedIn === binding &&
         JSON.stringify(live.connection) === JSON.stringify(borrower);
-      if (!current) await this.connectAgain(borrower, lifetime);
+      if (!current) await this.connectAgain(borrower, this.turn(borrower.name));
     }
   }
   /** Names of currently open connected MCP servers. */
@@ -4463,8 +4634,11 @@ export class McpManager {
           ? `\n    declined for this project: /mcp reconnect ${server.name} asks again`
           : server.authorize
             ? '\n    ' + server.error + ': ' + server.authorize
-            : server.error === 'disabled'
-              ? '\n    disabled'
+            : server.error === 'disabled' ||
+                server.disconnected ||
+                server.loginRequired ||
+                server.error === needsSignInOf(server.signInOf ?? '')
+              ? '\n    ' + server.error
               : server.error === TOOLS_NOT_LISTED_AGAIN ||
                   server.error === TOOLS_EXPIRED_NOT_LISTED ||
                   server.error === REAUTHORIZATION_REQUIRED
@@ -4512,6 +4686,7 @@ export class McpManager {
     // A sign-in under way stops waiting; the manager can load again afterwards
     this.lifetime.abort();
     this.lifetime = new AbortController();
+    this.turns.clear();
     this.signingIn.clear();
     this.requiredScopes.clear();
     this.reauthServers.clear();

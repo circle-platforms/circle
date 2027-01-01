@@ -33,7 +33,7 @@ export class UntrustedCertificateError extends Error {
 
   constructor(challenge: UntrustedCertificateChallenge, cause?: unknown) {
     super(
-      `TLS certificate for ${challenge.host} is not trusted (${challenge.fingerprint})`,
+      `TLS certificate for ${challenge.host} is not trusted (${challenge.fingerprint256 || challenge.fingerprint})`,
       cause ? { cause } : undefined,
     );
     this.name = 'UntrustedCertificateError';

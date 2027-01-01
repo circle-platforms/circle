@@ -19,14 +19,23 @@ export class SecretCard implements Card<string | null> {
   ) {}
   state(): DialogState {
     return {
-      title: 'secret',
+      title: this.masked ? 'secret' : 'input',
       body: this.body,
       options: [],
       focus: 0,
       input: this.value,
       masked: this.masked,
       ...(this.empty
-        ? { notes: [{ text: "A secret can't be empty.", tone: 'warn' }] }
+        ? {
+            notes: [
+              {
+                text: this.masked
+                  ? "A secret can't be empty."
+                  : "Input can't be empty.",
+                tone: 'warn',
+              },
+            ],
+          }
         : {}),
     };
   }

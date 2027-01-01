@@ -235,6 +235,7 @@ import {
   syncHubComponents,
 } from '../hub_connection.js';
 import { forgetAuthorization, savePluginLoginTokens } from '../mcp_auth.js';
+import { mcpFailedLine, type McpStatus } from '../mcp_loader.js';
 export { VERSION } from '../version.js';
 interface DialogPending {
   complete: (answer: unknown) => void;
@@ -269,8 +270,11 @@ interface SessionView {
   handoffDialog?: NonNullable<ScreenState['dialog']>;
   // The last turn ended with an error, not a stop; the next turn clears it.
   failed?: boolean;
-  hubReloginKey?: string;
+  /** The Hub's row that the password was last asked for: connected or loaded again, the Hub has another. */
+  hubReloginRow?: McpStatus;
   hubReloginRunning?: boolean;
+  /** What the conversation was told of the MCP servers that did not connect as it began; empty when all did. */
+  serversSaid?: string;
   /** The MCP servers that waited for the person to sign in at the last change of their status. */
   signInWaiting?: Set<string>;
   /** By server, the row the conversation has for it while it waits for its sign-in. */
@@ -1840,6 +1844,7 @@ export class SessionApp {
     }
     // Loading the integrations reports no change of status: take note of the servers that wait for a sign-in now
     this.noticeSignIns(this.view);
+    this.noticeFailedServers(this.view);
     this.maybePromptHubRelogin(this.view);
     if (runtime.viewOnly)
       this.notice(
@@ -2108,6 +2113,7 @@ export class SessionApp {
           }
           if (event.kind === 'run_start') {
             view.failed = false;
+            this.state.pendingPrompt = undefined;
             this.plan.follow();
             this.state.started = Date.now();
             // The stop mark belongs to the turn that was stopped. Snapshot it for /undo,
@@ -2477,6 +2483,7 @@ export class SessionApp {
     this.typedAhead = undefined;
     this.useFolder(this.view.folder);
     this.noticeSignIns(this.view);
+    this.noticeFailedServers(this.view);
     this.maybePromptHubRelogin(this.view);
     if (old && old !== runtime.session.id) this.previousSession = old;
     this.commandList = undefined;
@@ -2815,14 +2822,20 @@ export class SessionApp {
   ): Promise<void> {
     const view = this.view;
     view.secretReady = request;
+    const masked = request.mask !== false;
+    const title = masked ? 'secret' : 'input';
+    const option = masked ? 'enter secret' : 'enter value';
+    const hint = masked
+      ? 'enter secret, then type the value'
+      : 'enter value, then type it';
     try {
       const choice = await this.askChoice(
-        'secret',
-        `${request.question}\n${secretDestination(request)}\nenter secret, then type the value`,
-        ['enter secret', 'cancel'],
+        title,
+        `${request.question}\n${secretDestination(request)}\n${hint}`,
+        [option, 'cancel'],
         signal,
       );
-      if (choice !== 'enter secret') {
+      if (choice !== option) {
         await cancelRequest(this.home, request.id);
         return;
       }
@@ -2830,7 +2843,7 @@ export class SessionApp {
         this.showCard(
           new SecretCard(
             `${request.question}\n${secretDestination(request)}`,
-            request.mask !== false,
+            masked,
           ),
           signal,
         ),
@@ -2947,18 +2960,20 @@ export class SessionApp {
     }
     if (changed) this.repaint();
   }
+  /** Says which servers did not connect as the session began, once in it and in the words of /reload. */
+  private noticeFailedServers(view: SessionView): void {
+    if (view.serversSaid !== undefined || !view.runtime) return;
+    view.serversSaid = mcpFailedLine(view.runtime.mcp.status);
+    if (view.serversSaid) this.addNotice('✖ ' + view.serversSaid, false);
+  }
   private maybePromptHubRelogin(view: SessionView): void {
     const runtime = view.runtime;
     if (this.ended || !runtime || runtime.isClosing) return;
     const row = runtime.mcp.status.find((item) => item.name === HUB_SERVER);
     const username = row?.loginRequired?.username;
-    if (!row || !username) {
-      view.hubReloginKey = undefined;
-      return;
-    }
-    const key = `${row.connection}|${username}`;
-    if (view.hubReloginRunning || view.hubReloginKey === key) return;
-    view.hubReloginKey = key;
+    if (!row || !username) return;
+    if (view.hubReloginRunning || view.hubReloginRow === row) return;
+    view.hubReloginRow = row;
     view.hubReloginRunning = true;
     const ac = new AbortController();
     void view.interactions
@@ -3036,10 +3051,16 @@ export class SessionApp {
           syncHubComponents(saved, serverKey, listed.components);
         });
       await runtime.reloadMcpServer(HUB_SERVER);
-      view.hubReloginKey = undefined;
-      this.addNotice(
-        `Hub reconnected as ${outcome.session.username}. Session preserved.`,
-      );
+      const hub = runtime.mcp.status.find((item) => item.name === HUB_SERVER);
+      if (runtime.mcp.isConnected(HUB_SERVER))
+        this.addNotice(
+          `Hub reconnected as ${outcome.session.username}. Session preserved.`,
+        );
+      else
+        this.addNotice(
+          `Signed in to the Hub as ${outcome.session.username}, but it is not connected: ${hub?.error ?? 'no longer configured'}`,
+          true,
+        );
       if (listed?.leftOut.length)
         this.addNotice(
           `Hub components left out: ${listed.leftOut.join('; ')}.`,
@@ -4804,15 +4825,20 @@ export class SessionApp {
         await runtime.runPendingInputs();
       }
     } else {
+      const view = this.view;
       try {
         if (shown !== message)
           runtime.harness.shown.set(message, { display: shown, pastes });
-        await runtime.harness.run(
+        const run = runtime.harness.run(
           message,
           undefined,
           undefined,
           automatic && {},
         );
+        view.state.pendingPrompt = shown;
+        view.state.started = Date.now();
+        this.repaint();
+        await run;
         if (pendingImages) {
           this.settleSentImages(
             pendingImages.view,
@@ -4822,6 +4848,8 @@ export class SessionApp {
         }
       } catch {
         /* Run error is already displayed by the event bus. */
+      } finally {
+        view.state.pendingPrompt = undefined;
       }
       this.repaint();
     }
@@ -4988,6 +5016,11 @@ export class SessionApp {
         // The command stands above the first line it leaves on the screen that is drawn again
         const typed = typedCommand.getStore();
         if (typed) typed.shown = false;
+        // What was said of the servers as the session began went with the rest: what of it holds now is said again
+        if (owner.serversSaid) {
+          owner.serversSaid = undefined;
+          this.inView(owner, () => this.noticeFailedServers(owner));
+        }
       },
       flash: (text, ttl) => this.inView(owner, () => this.flash(text, ttl)),
       fail: (error, code) => this.inView(owner, () => this.fail(error, code)),
@@ -5280,7 +5313,10 @@ export class SessionApp {
       // session, or brought back a screen whose sign-in rows are no longer true
       if (!this.ended)
         for (const shown of new Set([view, this.selectedView]))
-          this.inView(shown, () => this.noticeSignIns(shown));
+          this.inView(shown, () => {
+            this.noticeSignIns(shown);
+            this.maybePromptHubRelogin(shown);
+          });
     }
   }
   private launchAutoRecoveryTurn(
@@ -5605,6 +5641,8 @@ export class SessionApp {
           this.theme.apply();
         }
         this.notice('Reloaded settings and the model');
+        const failed = mcpFailedLine(runtime.mcp.status);
+        if (failed) this.fail(failed);
         this.maybeResumePausedTurn();
       });
       this.repaint();

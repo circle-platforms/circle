@@ -40,6 +40,7 @@ import type { CircleVersionRequirement } from './circle_version_gate.js';
 import {
   forgetAuthorization,
   pluginLoginAccount,
+  revokeAuthorization,
   savePluginLoginTokens,
   type PluginLoginAccount,
 } from './mcp_auth.js';
@@ -168,6 +169,8 @@ export interface ExtensionServices {
   saveMcpServer?: ExtensionHostOptions['saveMcpServer'];
   /** Changes MCP server entries in one step and connects again what changed; without it changeMcpServers fails. */
   changeMcpServers?: ExtensionHostOptions['changeMcpServers'];
+  /** Disconnects one MCP server without removing its entry; without it disconnectMcpServer fails. */
+  disconnectMcpServer?: ExtensionHostOptions['disconnectMcpServer'];
   clientVersion?: string;
   reportVersionRequirement?: ExtensionHostOptions['reportVersionRequirement'];
   mcpServerUrl?: (name: string) => string | undefined;
@@ -382,6 +385,19 @@ export class ExtensionAPI {
     const home = this.services?.home;
     if (!home) return;
     forgetAuthorization(home, new URL(serverUrl).href);
+  }
+  /** Signs out of a server: true when it confirmed the revocation, why it did not otherwise, false when no sign-in was saved. */
+  async revokePluginLoginGrant(serverUrl: string): Promise<boolean | string> {
+    const home = this.services?.home;
+    if (!home) throw new ExtensionError('this interface has no home folder');
+    return revokeAuthorization(home, new URL(serverUrl).href, this.tlsFetch);
+  }
+  /** Disconnects an MCP server, and those that sign in as it, until it is reconnected. Returns the names of those it disconnected. */
+  async disconnectMcpServer(name: string): Promise<string[]> {
+    const disconnect = this.services?.disconnectMcpServer;
+    if (!disconnect)
+      throw new ExtensionError('this interface cannot disconnect MCP servers');
+    return disconnect(name);
   }
   mcpServerUrl(name: string): string | undefined {
     return this.services?.mcpServerUrl?.(name);
@@ -710,6 +726,7 @@ export interface ExtensionHostOptions {
   changeMcpServers?: (
     change: (settings: CircleSettings) => void,
   ) => Promise<McpServerState[]>;
+  disconnectMcpServer?: (name: string) => Promise<string[]>;
   clientVersion?: string;
   reportVersionRequirement?: (
     req: CircleVersionRequirement,
@@ -912,6 +929,7 @@ export class ExtensionHost {
           onTools: this.options.onTools,
           saveMcpServer: this.options.saveMcpServer,
           changeMcpServers: this.options.changeMcpServers,
+          disconnectMcpServer: this.options.disconnectMcpServer,
           clientVersion: this.options.clientVersion,
           reportVersionRequirement: this.options.reportVersionRequirement,
           mcpServerUrl: this.options.mcpServerUrl,

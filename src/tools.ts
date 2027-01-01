@@ -743,12 +743,12 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         { home: localSkills.home, ...(signal ? { signal } : {}) },
       );
       if ('problem' in resolved)
-        throw new Error(`${resolved.problem}；${resolved.fix}`);
+        throw new LocalSkillsError(resolved.problem, resolved.fix);
       return resolved;
     };
     const failure = (error: unknown): never => {
       if (error instanceof LocalSkillsError)
-        throw new Error(`${error.message}；${error.fix}`);
+        throw new Error(`${error.message}; ${error.fix}`);
       throw error;
     };
     add(
@@ -774,11 +774,11 @@ export function buildTools(sandbox: Sandbox, hooks: ToolHooks = {}): Tool[] {
         ['server', 'pack'],
       ),
       async (args, context) => {
-        const { url, token } = await server(
-          string(args, 'server'),
-          context.signal,
-        );
         try {
+          const { url, token } = await server(
+            string(args, 'server'),
+            context.signal,
+          );
           const fetcher = tlsAwareFetch({ home: localSkills.home });
           // The base the server declares in its discovery document; beside the MCP entry
           // only when it has none. The entry's own scheme is kept, as before discovery.

@@ -28,8 +28,11 @@ export class WebSocketClientTransport implements Transport {
         resolve();
       };
       socket.onerror = (event) => {
+        // Node's error of a socket that could not open has no words
         const error =
-          'error' in event && event.error instanceof Error
+          'error' in event &&
+          event.error instanceof Error &&
+          event.error.message
             ? event.error
             : new Error(`WebSocket error at ${this.url.origin}`);
         if (!opened) reject(error);
