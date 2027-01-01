@@ -11,13 +11,14 @@ All notable changes to Circle are listed here, newest first. Circle generally fo
 
 ### Changed
 
-- **Circle has a new mark.** Three brush strokes, red, orange and blue, round a face take the place of the colour ring: in the desktop's sidebar, on its home page and in an empty conversation, on the application's icons, and in the terminal's welcome, where the mark is eight rows tall. The welcome is text only in a window narrower than 60 columns (it was 50) or too low for the whole block. The Hub's extension has the Hub's new mark.
+- **Circle has a new mark.** Three brush strokes, red, orange and blue, round a face take the place of the colour ring: in the desktop's sidebar, on its home page and in an empty conversation, on the application's icons, and in the terminal's welcome, where the mark is eight rows tall. In a low window what the folder brings stands beside it. The welcome is text only in a window narrower than 60 columns (it was 50), or still too low for the whole block. The Hub's extension has the Hub's new mark.
 - **`circle-design` 0.24.1**, from 0.24.0. On the new session page the message box can always be scrolled into view in a low window.
 
 ### Fixed
 
 - **The rainbow frame on a mid-dark background.** A colour that was hard to see there, such as the red on `#3f3f3f`, was made darker still. It is made lighter.
-- **Times and dates.** A time's tooltip on the desktop has no seconds. The terminal's certificate card gives the last valid day in your time zone; it was the day in UTC.
+- **The WeCom binding message** names the console page where the code goes as it is called now.
+- **Times and dates.** The full times on the desktop, as in a tooltip, have no seconds. The terminal's certificate card gives the last valid day in your time zone; it was the day in UTC.
 - **A long branch name in the terminal's welcome is shortened** where it ran past the edge of a narrow window.
 
 ### Removed

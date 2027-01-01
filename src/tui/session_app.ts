@@ -1293,7 +1293,10 @@ export class SessionApp {
         inView,
       ),
       logoCellsFor(),
-      (process.stdout.rows || 24) - 6, // the message box and the rows round it
+      // Without the message box, or the card before a session, the rows round it and the network's
+      (process.stdout.rows || 24) -
+        (!this.runtime && this.state.dialog ? 12 : 6) -
+        (networkIsPlain() ? 0 : 1),
     );
     if (!networkIsPlain())
       this.state.welcome.splice(

@@ -110,8 +110,9 @@ export function age(updated: number, now = Date.now()): string {
   return 'now';
 }
 
-// The block's rows for a transcript `width` columns wide, ending in one blank row. Without the
-// mark when the block would be higher than `height` with it.
+// The block's rows for a transcript `width` columns wide, ending in one blank row. In a low
+// window what the folder brings moves up beside the mark; where the block is still higher than
+// `height`, or the window is narrow, there is no mark.
 export function welcomeRows(
   width: number,
   info: WelcomeInfo,
@@ -120,27 +121,26 @@ export function welcomeRows(
 ): string[] {
   const p = palette();
   width = Math.max(20, Math.floor(width));
-  const below: string[] = [];
-  if (info.items.length) {
-    below.push('');
-    const nameW =
-      Math.max(...info.items.map((item) => stringWidth(item.kind))) + 2;
+  const nameW =
+    Math.max(0, ...info.items.map((item) => stringWidth(item.kind))) + 2;
+  const itemRows = (width: number): string[] => {
     const valueW = Math.max(4, width - 3 - nameW - 1);
-    for (const item of info.items) {
+    return info.items.flatMap((item) => {
       const lit = item.state !== 'none';
-      below.push(
+      return [
         ` ${statusLight(item.state)} ${lit ? p.dim : p.faint}${pad(item.kind, nameW)}${p.reset}` +
           `${lit ? p.text : p.faint}${truncate(item.text, valueW)}${p.reset}`,
-      );
-      if (item.state === 'error')
-        for (const error of item.errors ?? [])
-          below.push(
+        ...(item.state === 'error' ? (item.errors ?? []) : []).map(
+          (error) =>
             `   ${' '.repeat(nameW)}${p.red}${truncate(error, valueW)}${p.reset}`,
-          );
-    }
-  }
+        ),
+      ];
+    });
+  };
+  const below = info.items.length ? ['', ...itemRows(width)] : [];
+  const recent: string[] = [];
   if (info.recent.length) {
-    below.push('', `   ${p.faint}recent${p.reset}`);
+    recent.push('', `   ${p.faint}recent${p.reset}`);
     const ages = Math.max(
       ...info.recent.map(({ age: when }) => stringWidth(when)),
     );
@@ -149,50 +149,57 @@ export function welcomeRows(
     const titleW = Math.max(...titles.map((title) => stringWidth(title))) + 3;
     titles.forEach((title, index) => {
       const { age: when, last } = info.recent[index]!;
-      below.push(
+      recent.push(
         `   ${p.text}${title}${p.reset}${' '.repeat(titleW - stringWidth(title))}` +
           `${p.dim}${when.padStart(ages)}${p.reset}`,
       );
       if (last)
-        below.push(
+        recent.push(
           `     ${p.dim}${truncate(`last: ${last}`, Math.max(8, width - 6))}${p.reset}`,
         );
     });
     if (info.more > 0)
-      below.push(`   ${p.dim}… +${info.more} more · /resume${p.reset}`);
+      recent.push(`   ${p.dim}… +${info.more} more · /resume${p.reset}`);
   }
-  below.push('');
-  const withLogo =
-    width >= LOGO_MIN_WIDTH && MARK[cells].length + below.length <= height;
-  const indent = withLogo ? 2 + LOGO_COLUMNS + 3 : 1;
-  const room = Math.max(8, width - indent - 1);
-  let connection: string;
-  if (info.model) {
-    const host = info.endpoint ? ` · ${info.endpoint}` : '';
-    const model = truncate(info.model, room);
-    connection = `${p.text}${model}${p.reset}${p.dim}${truncate(host, room - stringWidth(model))}${p.reset}`;
-  } else connection = `${p.faint}not connected yet${p.reset}`;
-  const branch = info.branch
-    ? truncate(` (${info.branch})`, Math.max(4, room - 4))
-    : '';
-  const folder = truncate(
-    info.folder,
-    Math.max(4, room - stringWidth(branch)),
-    true,
-  );
-  const identity = [
-    `${p.em}circle${p.reset} ${p.faint}${info.version}${p.reset}`,
-    connection,
-    `${p.text}${folder}${p.reset}${p.dim}${branch}${p.reset}`,
-  ];
-  const rows: string[] = [];
-  if (withLogo) {
-    const logo = logoRows(cells);
-    const first = Math.floor((logo.length - identity.length) / 2);
-    logo.forEach((row, index) => {
-      const text = identity[index - first];
-      rows.push(text ? `  ${row}   ${text}` : `  ${row}`);
-    });
-  } else rows.push(...identity.map((text) => ` ${text}`));
-  return [...rows, ...below];
+  recent.push('');
+  const identity = (indent: number): string[] => {
+    const room = Math.max(8, width - indent - 1);
+    let connection: string;
+    if (info.model) {
+      const host = info.endpoint ? ` · ${info.endpoint}` : '';
+      const model = truncate(info.model, room);
+      connection = `${p.text}${model}${p.reset}${p.dim}${truncate(host, room - stringWidth(model))}${p.reset}`;
+    } else connection = `${p.faint}not connected yet${p.reset}`;
+    const branch = info.branch
+      ? truncate(` (${info.branch})`, Math.max(4, room - 4))
+      : '';
+    const folder = truncate(
+      info.folder,
+      Math.max(4, room - stringWidth(branch)),
+      true,
+    );
+    return [
+      `${p.em}circle${p.reset} ${p.faint}${info.version}${p.reset}`,
+      connection,
+      `${p.text}${folder}${p.reset}${p.dim}${branch}${p.reset}`,
+    ];
+  };
+  const logo = logoRows(cells);
+  const indent = 2 + LOGO_COLUMNS + 3;
+  const marked = (text: string[]): string[] => {
+    const first = Math.floor((logo.length - text.length) / 2);
+    return logo.map((row, index) =>
+      text[index - first] ? `  ${row}   ${text[index - first]}` : `  ${row}`,
+    );
+  };
+  if (width >= LOGO_MIN_WIDTH) {
+    if (logo.length + below.length + recent.length <= height)
+      return [...marked(identity(indent)), ...below, ...recent];
+    // An item's lamp stands one column in: it stays under the name
+    const beside = itemRows(width - indent + 1).map((row) => row.slice(1));
+    const text = [...identity(indent), '', ...beside];
+    if (text.length <= logo.length && logo.length + recent.length <= height)
+      return [...marked(text), ...recent];
+  }
+  return [...identity(1).map((text) => ` ${text}`), ...below, ...recent];
 }
