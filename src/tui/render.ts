@@ -53,6 +53,7 @@ import {
   busyLabel,
   compactionRow,
   footerRow,
+  formatElapsed,
   headerRows,
   turnUsageRow,
   type TurnUsage,
@@ -83,6 +84,7 @@ import {
 import type { TerminalSession, TerminalView } from '../terminal/sessions.js';
 import {
   extensionRows,
+  foldedLines,
   HIDDEN_TOOLS,
   backgroundJob,
   messageColour,
@@ -90,6 +92,7 @@ import {
   resultRows,
   stripHtmlComments,
   thinkingRows,
+  toolProgressRows,
   toolRow,
 } from './tool_rows.js';
 import {
@@ -149,6 +152,8 @@ export interface ScreenState {
   showTools: boolean;
   streaming: string;
   thinking: string;
+  // Prompt sent to the harness before `run_start` appends it to the store.
+  pendingPrompt?: string;
   usage: Usage;
   /** Streaming, and the endpoint has not reported this session's usage yet. */
   usageUnreported?: boolean;
@@ -264,6 +269,7 @@ export interface ScreenState {
   busyRetry?: string;
   // MCP servers whose local tools list is being read before the turn starts.
   busyLocalTools?: string[];
+  busyLocalToolsSince?: number;
   // The header: thinking depth, the folder's git branch, and whether setup or trust is
   // asking (`gate`) or the session is up (`connected`).
   thinkingDepth?: string;
@@ -297,20 +303,6 @@ const resultCache = new WeakMap<
   Message,
   { key: string; shown: Message; rows?: string[] }
 >();
-// The output of a `!` command cut into lines, by the command it is of. ctrl+o shows more or
-// fewer of them, and another conversation comes and goes.
-const outputCache = new WeakMap<
-  object,
-  { output: string; width: number; lines: string[] }
->();
-function outputLines(owner: object, output: string, width: number): string[] {
-  let cached = outputCache.get(owner);
-  if (cached?.output !== output || cached.width !== width) {
-    cached = { output, width, lines: wrap(terminalText(output), width) };
-    outputCache.set(owner, cached);
-  }
-  return cached.lines;
-}
 // Rows of a text that no frozen message holds: a notice, the output of a `!` command, the reply
 // being written, a message that such a command stands under. Each frame keeps what it used for
 // the next one; what that one does not use goes.
@@ -444,16 +436,13 @@ export function transcriptRows(
     if (!laid.length) return;
     for (const row of laid) rows.push(row);
   };
-  const shellRows = (
-    shell: {
-      command: string;
-      output: string;
-      exitCode?: number;
-      status: UserShellView['status'];
-      quiet?: boolean;
-    },
-    owner: object = shell,
-  ): void => {
+  const shellRows = (shell: {
+    command: string;
+    output: string;
+    exitCode?: number;
+    status: UserShellView['status'];
+    quiet?: boolean;
+  }): void => {
     block('›', (shell.quiet ? '!!' : '!') + shell.command, '', p.blue);
     block(
       statusLight(
@@ -471,17 +460,15 @@ export function transcriptRows(
     const laid = laidOut(
       shell.output,
       [paletteRev(), width, 'shell', state.showTools].join('\0'),
-      () => {
-        const lines = outputLines(owner, shell.output, width - 5);
-        const shown = (state.showTools ? lines : lines.slice(0, 3)).map(
-          (line) => '   ' + p.dim + '⎿ ' + line + p.reset,
-        );
-        if (!state.showTools && lines.length > 3)
-          shown.push(
-            p.faint + `… +${lines.length - 3} lines · ctrl+o` + p.reset,
-          );
-        return shown;
-      },
+      () =>
+        foldedLines(
+          terminalText(shell.output).trimEnd().split('\n'),
+          { width, expanded: state.showTools, preview: 3 },
+          (text, label) =>
+            label
+              ? p.faint + '     ' + text + p.reset
+              : '   ' + p.dim + '⎿ ' + text + p.reset,
+        ),
     );
     for (const row of laid) rows.push(row);
   };
@@ -613,15 +600,12 @@ export function transcriptRows(
   const emit = (message: Message): void => {
     if (message.shell) {
       if (!localIds.has(message.id))
-        shellRows(
-          {
-            command: message.shell.command,
-            output: message.shell.output,
-            exitCode: message.shell.exit_code,
-            status: message.shell.exit_code === 0 ? 'done' : 'error',
-          },
-          message.shell,
-        );
+        shellRows({
+          command: message.shell.command,
+          output: message.shell.output,
+          exitCode: message.shell.exit_code,
+          status: message.shell.exit_code === 0 ? 'done' : 'error',
+        });
       for (const shell of localShells.filter(
         (shell) => shell.anchor === message.id,
       ))
@@ -712,13 +696,12 @@ export function transcriptRows(
             {
               width,
               pending,
-              progress:
-                pending === 'running'
-                  ? state.toolProgress?.[call.id]
-                  : undefined,
             },
           ),
         );
+        const progress =
+          pending === 'running' ? state.toolProgress?.[call.id] : undefined;
+        if (progress) rows.push(...toolProgressRows(progress, call, width));
         if (together)
           rows.push(
             ...taskSummaryRows(agent, { width, expanded: state.showTools }),
@@ -818,6 +801,7 @@ export function transcriptRows(
       });
     for (const note of placed.get(message.id) ?? []) noticeBlock(note);
   }
+  if (state.pendingPrompt) user(state.pendingPrompt);
   if (state.thinking)
     thinking(
       state.thinking,
@@ -1071,18 +1055,21 @@ export function renderScreen(
     // The frame says whose turn it is: the rainbow runs while the model works.
     const seconds = (Date.now() - state.started) / 1000;
     const waiting = state.storeWait ? DATABASE_WAIT_STATUS : '';
-    const syncDetail = state.busyLocalTools?.length
-      ? `reading local tools from ${state.busyLocalTools.join(', ')}`
-      : undefined;
+    // Before a turn the local tools of a server may be read: no model works yet, and the frame stands still
+    const syncing =
+      state.busy && !retry && !state.busyRetry && state.busyLocalTools?.length
+        ? `reading local tools from ${state.busyLocalTools.join(', ')} · ${formatElapsed((Date.now() - (state.busyLocalToolsSince ?? state.started)) / 1000)}`
+        : undefined;
     const label = waiting
       ? ''
       : state.busy
         ? retry ||
+          syncing ||
           busyLabel(
             state.busyRetry ? 'Retrying' : (state.busyVerb ?? 'Brewing'),
             seconds,
             state.busyTokens ?? 0,
-            state.busyRetry ?? syncDetail,
+            state.busyRetry,
           )
         : '';
     if (waiting)
@@ -1090,7 +1077,8 @@ export function renderScreen(
     if (state.completion && !state.picker)
       bottom.push(...completionRows(state.completion, width));
     const frame = loopFrame(width, {
-      elapsed: waiting || !state.busy ? undefined : frameElapsed(seconds),
+      elapsed:
+        waiting || syncing || !state.busy ? undefined : frameElapsed(seconds),
       label,
       // The busy word keeps its place. Its clock has the room of two digits from the start, or
       // the goal's words would be cut anew whenever it gets its second one or loses it

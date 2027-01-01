@@ -14,6 +14,7 @@ import { isGoalPrompt } from './session_goal.js';
 import { spacedCommand } from './tui/slash_commands.js';
 import { ModelCompletionFailure } from './model_completion.js';
 import { UsageError } from './usage_error.js';
+import { mcpNotConnected } from './mcp_loader.js';
 /** What a goal's line in the conversation tells, for a program: how it stands after the event. */
 function goalRecord(
   notice: AutomationNotice,
@@ -453,6 +454,12 @@ export async function runPrint(
     workspace: runtime.session.workspace,
     model: runtime.harness.model.model,
   });
+  if (options.json)
+    for (const { name, error } of mcpNotConnected(runtime.mcp.status))
+      record({
+        type: 'error',
+        message: `MCP server "${name}" is not connected: ${error}`,
+      });
   try {
     for (const [at, prompt] of prompts.entries()) {
       const [, command, args = ''] = COMMAND.exec(spacedCommand(prompt)) ?? [];

@@ -2,6 +2,29 @@
 
 All notable changes to Circle are listed here, newest first. Circle generally follows [Semantic Versioning](https://semver.org) from 1.0 on; version 1.13.0 includes the breaking changes listed below.
 
+## 1.30.1 - 2027-01-01
+
+### Added
+
+- **`/mcp disconnect <name>`.** Closes the connection to one MCP server and to the servers that sign in as it, and keeps their entries. They stay disconnected, also for `/mcp reconnect all`, until `/mcp reconnect <name>` or until every server is loaded again.
+- **`/hub logout`.** Disconnects the Hub and its components, asks the Hub to revoke the saved sign-in, and removes it from this computer. It says whether the Hub confirmed the revocation, why not when it did not, when no sign-in was saved, and when the entry still has an `Authorization` header of its own.
+
+### Changed
+
+- **English throughout in local skills.** What goes wrong with a pack's local tools, and what to do about it, is said in English. What a server answered is still quoted as it is.
+- **A user name is not called a secret.** A prompt whose answer is shown while it is typed, such as the user name of `/hub login`, has a card titled `input`.
+- **Progress of a running tool is shown whole.** It wraps under the call instead of being cut at the end of the call's line.
+- **Folds say how much they hide.** Folded output of tools, background jobs, extensions and `!` commands counts the lines and characters left out (`… +3 lines (1,204 chars) · ctrl+o`), and the count is not cut on a narrow screen.
+
+### Fixed
+
+- **MCP servers that fail are named, with the reason.** A session in the full-screen interface says once, as it begins, which servers did not connect; `/reload`, `/mcp reload` and `/mcp reconnect <name>` say it when they have run, and print, line and JSON mode with `--extensions` at the start. For a refused request, an untrusted certificate or an unreachable address the reason is the HTTP status with the server's answer, the certificate, or the network error, instead of a failed version negotiation alone. A `ws` server that cannot be reached is named with its address; it read as connected before. The `/mcp` commands and `/reload` do not report a server as failed that is turned off, or whose sign-in page or password card waits for you, and `/mcp reconnect all` names every server it tried that did not come back.
+- **An unknown word after `/mcp` or `/hub` gets the usage.** It listed the servers, or was looked up as a host name.
+- **One fingerprint for a certificate.** `/mcp` shows the SHA-256 fingerprint in the form the certificate card of `/hub` has.
+- **Packs without `tools/` are installed.** A pack that holds only workflows was refused at every start.
+- **The prompt stays on screen while local tools are read.** The frame says what is read and for how long, and stands still until the model works.
+- **A background job's long line says that it was cut.**
+
 ## 1.30.0 - 2026-12-31
 
 ### Added

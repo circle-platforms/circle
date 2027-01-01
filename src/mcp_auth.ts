@@ -15,6 +15,7 @@ import { ensureHome } from './paths.js';
 import { DEVICE_CODE_GRANT, deviceEndpoint } from './mcp_device.js';
 import { abortable } from './watch.js';
 import {
+  discoverOAuthServerInfo,
   refreshAuthorization,
   type FetchLike,
   type OAuthClientInformationMixed,
@@ -30,6 +31,7 @@ import {
   writePrivateJson,
   withPrivateJsonLock,
 } from './settings.js';
+import { networkErrorReason } from './net.js';
 import { tlsAwareFetch } from './tls_trust.js';
 
 export const MCP_AUTH_FILE = 'mcp-auth.json';
@@ -330,49 +332,95 @@ export function forgetAuthorization(home: string, server: string): void {
   change(home, server, () => ({}));
 }
 
+/** Whether a token can be sent to an address and stays between the two: https, or http on this computer. */
+function keepsTokens(endpoint: URL): boolean {
+  return (
+    !endpoint.username &&
+    !endpoint.password &&
+    (endpoint.protocol === 'https:' ||
+      (endpoint.protocol === 'http:' &&
+        ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)))
+  );
+}
+
 /**
  * Signs out of a server: its tokens are revoked at the revocation endpoint its metadata names (RFC 7009), then its
- * authorization is forgotten. A revocation that fails or that the server does not offer still forgets it here; the
- * answer says whether the server took every revocation.
+ * authorization is forgotten. A sign-in that was kept without that metadata, as one by user name and password is, has it
+ * read from the server first (RFC 9728, RFC 8414). The tokens of a server reached by https are not sent without it, and
+ * that of a password goes to the server's own origin only. A revocation that fails or that the server does not offer still
+ * forgets it here. The answer is true when the server took every revocation, why it did not otherwise, and false when no
+ * sign-in was kept.
  */
 export async function revokeAuthorization(
   home: string,
   server: string,
   fetcher: FetchLike = tlsAwareFetch({ home }) as FetchLike,
-): Promise<boolean> {
+): Promise<boolean | string> {
   const kept = keptFor(home, server);
-  const endpoint = (
-    kept.discovery?.authorizationServerMetadata as
-      Record<string, unknown> | undefined
-  )?.revocation_endpoint;
   const tokens = [
-    ...(kept.tokens?.refresh_token
-      ? [['refresh_token', kept.tokens.refresh_token]]
-      : []),
-    ...(kept.tokens?.access_token
-      ? [['access_token', kept.tokens.access_token]]
-      : []),
-  ];
-  let revoked = typeof endpoint === 'string' && tokens.length > 0;
-  if (typeof endpoint === 'string')
-    for (const [hint, token] of tokens) {
-      const response = await fetcher(endpoint, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          token: token!,
-          token_type_hint: hint!,
-          ...(kept.client?.client_id
-            ? { client_id: kept.client.client_id }
-            : {}),
-        }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(10_000),
-      }).catch(() => undefined);
-      if (!response?.ok) revoked = false;
+    ['refresh_token', kept.tokens?.refresh_token],
+    ['access_token', kept.tokens?.access_token],
+  ].filter((pair): pair is [string, string] => Boolean(pair[1]));
+  let unconfirmed: string | undefined;
+  if (tokens.length)
+    try {
+      const signal = AbortSignal.timeout(10_000);
+      let answered = 'no answer';
+      const named = (metadata: unknown): unknown =>
+        (metadata as Record<string, unknown> | undefined)?.revocation_endpoint;
+      let endpoint = named(kept.discovery?.authorizationServerMetadata);
+      if (typeof endpoint !== 'string') {
+        const { authorizationServerMetadata: read } = await abortable(
+          discoverOAuthServerInfo(server, {
+            fetchFn: async (url, init) => {
+              const response = await fetcher(url, { ...init, signal });
+              answered = `HTTP ${response.status}`;
+              return response;
+            },
+          }),
+          signal,
+        );
+        if (!read)
+          throw new Error(`its OAuth metadata could not be read: ${answered}`);
+        endpoint = named(read);
+      }
+      if (typeof endpoint !== 'string')
+        throw new Error('its OAuth metadata names no revocation endpoint');
+      const own = new URL(server);
+      const target = new URL(endpoint);
+      if (own.protocol === 'https:' && !keepsTokens(target))
+        throw new Error(
+          `its revocation endpoint is not reached by https: ${target.origin}; nothing was sent`,
+        );
+      if (
+        kept.login?.authMode === 'plugin-login' &&
+        target.origin !== own.origin
+      )
+        throw new Error(
+          `its revocation endpoint is on another origin: ${target.origin}; nothing was sent`,
+        );
+      for (const [hint, token] of tokens) {
+        const response = await fetcher(endpoint, {
+          method: 'POST',
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            token,
+            token_type_hint: hint,
+            ...(kept.client?.client_id
+              ? { client_id: kept.client.client_id }
+              : {}),
+          }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        }).catch(networkErrorReason);
+        if (typeof response === 'string') unconfirmed ??= response;
+        else if (!response.ok) unconfirmed ??= `HTTP ${response.status}`;
+      }
+    } catch (error) {
+      unconfirmed = networkErrorReason(error);
     }
   forgetAuthorization(home, server);
-  return revoked;
+  return tokens.length > 0 && (unconfirmed ?? true);
 }
 
 function listenable(port: number): Promise<boolean> {
@@ -774,16 +822,7 @@ export class McpAuthProvider implements OAuthClientProvider {
       discovery.authorizationServerMetadata?.token_endpoint ?? '/token',
       issuer,
     );
-    if (
-      endpoint.username ||
-      endpoint.password ||
-      (endpoint.protocol !== 'https:' &&
-        !(
-          endpoint.protocol === 'http:' &&
-          ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)
-        ))
-    )
-      throw new McpLoginRequired();
+    if (!keepsTokens(endpoint)) throw new McpLoginRequired();
     this.#observedGrant = kept.grant_id;
     this.#observedAccess = kept.tokens.access_token;
     const tokens = await refreshAuthorization(issuer, {

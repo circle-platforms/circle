@@ -95,7 +95,7 @@ The input box changes colour and behaviour depending on who has to act.
 
 | Frame            | Meaning                                                                                                                                                                                                                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Faint and still  | Idle. Type.                                                                                                                                                                                                                                                                    |
+| Faint and still  | Idle. Type. Before a turn Circle may first read the local tools of a server: the label then says so, with the time it has taken.                                                                                                                                               |
 | Rainbow, moving  | The model is working. A label on the top edge shows the busy word, elapsed time and tokens: `Brewing… · 12s · ↓ 1.9k`. While a model request is tried again it says why and which try: `Retrying… · timeout 3/10 · 4m 2s · ↓ 0`. `CIRCLE_TUI_SHIMMER=0` keeps the frame still. |
 | Yellow and still | It is your turn. A card is showing and Circle is waiting for you.                                                                                                                                                                                                              |
 
@@ -164,7 +164,7 @@ Thinking and the plan box are not tinted. The folded line is italic blue, the te
 
 Circle folds what is long or rarely needed, and always says how to open it:
 
-- Long tool output ends with `… +N lines · ctrl+o`, and a very long line with `… +N chars · ctrl+o`.
+- Long tool output ends with `… +N lines (M chars) · ctrl+o`, and a very long line with `… +N chars · ctrl+o`.
 - A folded thought ends with `ctrl+t`.
 - A file read shows `Read 31 lines · ctrl+o`.
 - A running subagent shows its last calls under its row, and `… +N earlier · ctrl+o` for the others. Open its record to see a summary beside each completed call. For example, a multi-line JSON result can show `status: rejected`. Plain text shows its first nonempty line.

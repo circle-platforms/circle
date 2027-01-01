@@ -123,8 +123,8 @@ export function screenText(app: SessionApp): string {
 /** A card that waits for an answer, as it was when it opened. */
 export interface CardSeen {
   /**
-   * secret-choice: the first card of a secret prompt (enter secret, cancel); secret-entry: the masked entry that
-   * follows it, or that comes up on its own; other: any other card.
+   * secret-choice: the first card of a secret or input prompt (enter secret / enter value, cancel); secret-entry:
+   * the entry card that follows it, or that comes up on its own; other: any other card.
    */
   stage: 'secret-choice' | 'secret-entry' | 'other';
   title: string;
@@ -152,7 +152,8 @@ export interface Submitted {
 /**
  * Types a line the way a person does and waits until it is done. A card that waits for an answer is answered with
  * `answer`: 'enter' takes the first choice (which allows once), 'escape' declines, or a function decides per card.
- * A secret prompt is answered with {secret: value}: its first card takes 'enter secret', its entry the typed value.
+ * A secret or input prompt is answered with {secret: value}: its first card takes 'enter secret' or 'enter value',
+ * its entry the typed value.
  */
 export async function submit(
   story: Story,
@@ -199,9 +200,9 @@ export async function submit(
     const options = [...(dialog.options ?? [])];
     const card: CardSeen = {
       stage:
-        dialog.title !== 'secret'
+        dialog.title !== 'secret' && dialog.title !== 'input'
           ? 'other'
-          : options.includes('enter secret')
+          : options.includes('enter secret') || options.includes('enter value')
             ? 'secret-choice'
             : 'secret-entry',
       title: String(dialog.title ?? ''),

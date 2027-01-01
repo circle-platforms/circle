@@ -5,7 +5,13 @@
 // Thinking is one folded row, `∴ Thought 6.3s · title  ctrl+t`, on the terminal
 // background: italic blue from the terminal's own slot, faint body text. No type tint.
 import { lampSgr, palette, sgrJoin, type LampState } from '../ink/theme.js';
-import { pad, stringWidth, truncate } from '../ink/string_width.js';
+import {
+  pad,
+  stringWidth,
+  stripAnsi,
+  truncate,
+  wrap,
+} from '../ink/string_width.js';
 import {
   markdownRows,
   terminalText,
@@ -120,8 +126,6 @@ export interface ToolRowOptions {
   // The call has no result yet: running, waiting on you, or not started.
   pending?: 'running' | 'wait' | 'none';
   now?: number;
-  /** What the running call last said of its progress, after its text (#554). */
-  progress?: string;
 }
 // The call's row: lamp, short name and what it was called with.
 export function toolRow(
@@ -138,17 +142,10 @@ export function toolRow(
       summary += `:${window.first}-${window.last}`;
   }
   const waiting = !result && options.pending === 'wait';
-  // Progress takes up to a third of the row, after the call's text
-  const progress =
-    !result && options.pending === 'running' && options.progress
-      ? truncate(options.progress, Math.max(12, Math.floor(options.width / 3)))
-      : '';
   summary = fitSummary(
     name,
     summary,
-    options.width -
-      (waiting ? WAIT_SUFFIX.length : 0) -
-      (progress ? stringWidth(progress) + 2 : 0),
+    options.width - (waiting ? WAIT_SUFFIX.length : 0),
   );
   const text = `${name}(${summary})`;
   const bg = toolTint(call.name);
@@ -172,8 +169,27 @@ export function toolRow(
     ],
   ];
   if (waiting) segments.push(['', '  '], [p.blue, 'waiting for you']);
-  if (progress) segments.push(['', '  '], [p.dim, progress]);
   return tintedRow(segments, bg, options.width);
+}
+
+// What a running call last said of its progress, wrapped under the call's row (#554).
+export function toolProgressRows(
+  progress: string,
+  call: ToolCall,
+  width: number,
+): string[] {
+  const p = palette();
+  const bg = toolTint(call.name);
+  return wrap(progress, Math.max(20, width - 5)).map((line, index) =>
+    tintedRow(
+      [
+        ['', index === 0 ? '   ⎿ ' : '     '],
+        [p.dim, line],
+      ],
+      bg,
+      width,
+    ),
+  );
 }
 
 // A result as lines: a JSON list of names one per line, a JSON object with its telling
@@ -268,7 +284,49 @@ function wrapChars(
   return [parts, 0];
 }
 
-// The `⎿` lines under a call: six lines and `… +N lines · ctrl+o` folded, everything when
+// The columns of a row under a call: its connector takes five.
+const roomUnder = (width: number): number => Math.max(1, width - 6);
+
+// What a fold leaves out, in rows: `… +N lines (M chars) · ctrl+o`.
+function foldedAway(hidden: string[], width: number): string[] {
+  const chars = Array.from(stripAnsi(hidden.join('\n'))).length;
+  return wrapChars(
+    `… +${hidden.length} line${hidden.length === 1 ? '' : 's'} (${chars.toLocaleString('en-US')} chars) · ctrl+o`,
+    roomUnder(width),
+  )[0];
+}
+
+// Lines of output in rows: `preview` of them, a longer one cut after three rows with `… +N chars · ctrl+o` under it,
+// and what of the lines is left out; everything when expanded. `row` draws one row, `label` where it is such a count.
+export function foldedLines(
+  lines: string[],
+  options: { width: number; expanded: boolean; preview?: number },
+  row: (text: string, label: boolean, first: boolean) => string,
+): string[] {
+  const rows: string[] = [];
+  const add = (parts: string[], label: boolean): void => {
+    for (const part of parts) rows.push(row(part, label, !rows.length));
+  };
+  const preview = options.preview ?? PREVIEW_LINES;
+  for (const line of options.expanded ? lines : lines.slice(0, preview)) {
+    const [parts, left] = wrapChars(
+      line,
+      roomUnder(options.width),
+      options.expanded ? undefined : COLLAPSED_WRAP_ROWS,
+    );
+    add(parts, false);
+    if (left)
+      add(
+        wrapChars(`… +${left} chars · ctrl+o`, roomUnder(options.width))[0],
+        true,
+      );
+  }
+  if (!options.expanded && lines.length > preview)
+    add(foldedAway(lines.slice(preview), options.width), true);
+  return rows;
+}
+
+// The `⎿` lines under a call: six lines and `… +N lines (M chars) · ctrl+o` folded, everything when
 // expanded; a file read folds to `Read 31 lines · ctrl+o`. Errors red, a mistake the model
 // can fix struck through, the rest faint.
 export function resultRows(
@@ -305,46 +363,17 @@ export function resultRows(
   let lines = toolResultLines(call.name, output, error);
   while (lines.length && !lines.at(-1)) lines.pop();
   if (!lines.length) lines = ['(no output)'];
-  const items = options.expanded ? lines : lines.slice(0, PREVIEW_LINES);
-  const hidden = lines.length - items.length;
-  const shown = hidden
-    ? [...items, `… +${hidden} line${hidden === 1 ? '' : 's'} · ctrl+o`]
-    : items;
   const colour = recoverable ? p.muted_strike : error ? p.red : p.faint;
-  const rows: string[] = [];
-  shown.forEach((item, index) => {
-    const prefix = index === 0 ? '   ⎿ ' : '     ';
-    const [parts, left] = wrapChars(
-      item,
-      Math.max(20, options.width - 6),
-      options.expanded ? undefined : COLLAPSED_WRAP_ROWS,
-    );
-    const fold = hidden && index === shown.length - 1;
-    parts.forEach((part, at) =>
-      rows.push(
-        tintedRow(
-          [
-            ['', at === 0 ? prefix : '     '],
-            [fold ? p.faint : colour, part],
-          ],
-          bg,
-          options.width,
-        ),
-      ),
-    );
-    if (left)
-      rows.push(
-        tintedRow(
-          [
-            ['', '     '],
-            [p.faint, `… +${left} chars · ctrl+o`],
-          ],
-          bg,
-          options.width,
-        ),
-      );
-  });
-  return rows;
+  return foldedLines(lines, options, (text, label, first) =>
+    tintedRow(
+      [
+        ['', first ? '   ⎿ ' : '     '],
+        [label ? p.faint : colour, text],
+      ],
+      bg,
+      options.width,
+    ),
+  );
 }
 
 // A call that went on as a background job, from what it returned: the job, how it got
@@ -387,43 +416,20 @@ function jobResultRows(
   options: { width: number; expanded: boolean },
 ): string[] {
   const p = palette();
-  const rows: string[] = [];
   const text = plainJobOutput(terminalText(job.text)).trimEnd();
-  if (text && text !== '<no output>') {
-    const lines = text.split('\n');
-    const shown = options.expanded ? lines : lines.slice(0, PREVIEW_LINES);
-    shown.forEach((line, index) => {
-      const [parts] = wrapChars(
-        line,
-        Math.max(20, options.width - 6),
-        options.expanded ? undefined : COLLAPSED_WRAP_ROWS,
-      );
-      parts.forEach((part, at) =>
-        rows.push(
-          tintedRow(
-            [
-              ['', index === 0 && at === 0 ? '   ⎿ ' : '     '],
-              [p.faint, part],
-            ],
-            bg,
-            options.width,
-          ),
-        ),
-      );
-    });
-    const hidden = lines.length - shown.length;
-    if (hidden)
-      rows.push(
-        tintedRow(
-          [
-            ['', '     '],
-            [p.faint, `… +${hidden} line${hidden === 1 ? '' : 's'} · ctrl+o`],
-          ],
-          bg,
-          options.width,
-        ),
-      );
-  }
+  const rows = foldedLines(
+    text && text !== '<no output>' ? text.split('\n') : [],
+    options,
+    (part, _label, first) =>
+      tintedRow(
+        [
+          ['', first ? '   ⎿ ' : '     '],
+          [p.faint, part],
+        ],
+        bg,
+        options.width,
+      ),
+  );
   const word =
     job.how === 'moved'
       ? 'moved to background'
@@ -444,7 +450,7 @@ function jobResultRows(
 }
 
 // An extension's own lines for a result, folded like a built-in result: six of them and
-// `… +N lines · ctrl+o`, all of them once ctrl+o shows everything. No lines: undefined, and
+// `… +N lines (M chars) · ctrl+o`, all of them once ctrl+o shows everything. No lines: undefined, and
 // the built-in rows are drawn instead (a renderer that failed returns none).
 export function extensionRows(
   lines: string[] | undefined,
@@ -456,18 +462,18 @@ export function extensionRows(
   const bg = toolTint(call.name);
   const shown = options.expanded ? lines : lines.slice(0, PREVIEW_LINES);
   const rows = shown.map((line) => tintedRow([['', line]], bg, options.width));
-  const hidden = lines.length - shown.length;
-  if (hidden)
-    rows.push(
-      tintedRow(
-        [
-          ['', '     '],
-          [p.faint, `… +${hidden} line${hidden === 1 ? '' : 's'} · ctrl+o`],
-        ],
-        bg,
-        options.width,
-      ),
-    );
+  if (shown.length < lines.length)
+    for (const part of foldedAway(lines.slice(PREVIEW_LINES), options.width))
+      rows.push(
+        tintedRow(
+          [
+            ['', '     '],
+            [p.faint, part],
+          ],
+          bg,
+          options.width,
+        ),
+      );
   return rows;
 }
 

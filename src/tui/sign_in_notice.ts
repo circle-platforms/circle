@@ -31,7 +31,7 @@ export const isSignInRow = (notice: string): boolean =>
  * tools, or what its row says is wrong with it and how to try again. A server that takes the sign-in of another waits
  * with that one without a row of its own, and is said to have connected, or not, under it. `waiting` is the servers that
  * waited at the status before; the `waiting` of the result is the servers that wait now. A server that was taken out,
- * turned off, or waits for approval ended with nothing to say: its row is taken away.
+ * turned off, disconnected, or waits for approval ended with nothing to say: its row is taken away.
  */
 export function signInChanges(
   waiting: ReadonlySet<string>,
@@ -65,7 +65,8 @@ export function signInChanges(
       name: row.name,
       ...(row.signInOf ? { under: row.signInOf } : {}),
     };
-    if (row.approval || row.error === 'disabled') ended.push(line);
+    if (row.approval || row.error === 'disabled' || row.disconnected)
+      ended.push(line);
     else if (row.error)
       ended.push({
         ...line,

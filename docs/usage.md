@@ -138,7 +138,7 @@ While `task` subagents run, a strip below the footer lists them. Press `↓` in 
 
 | Key                                 | Effect                                                                                    |
 | ----------------------------------- | ----------------------------------------------------------------------------------------- |
-| `ctrl+o`                            | Expand or collapse tool output. Long output is folded by default: `… +15 lines · ctrl+o`. |
+| `ctrl+o`                            | Expand or collapse tool output. Long output is folded by default: `… +15 lines (420 chars) · ctrl+o`. |
 | `ctrl+t`                            | Expand or collapse the model's thinking.                                                  |
 | `/thinking`                         | Hide or show thinking rows altogether.                                                    |
 | `alt+l`                             | Choose a model. `ctrl+l` redraws the screen.                                              |

@@ -32,6 +32,7 @@ export class TurnStatus {
   retry?: string;
   // Connected MCP servers whose local tools list is still being read before the turn sends
   localToolsSyncing: string[] = [];
+  private localToolsSince = 0;
   readonly usage: Record<string, TurnUsage> = {};
   readonly thinking: Record<string, number> = {};
   private live?: number;
@@ -152,6 +153,7 @@ export class TurnStatus {
       event.kind === 'info' &&
       Array.isArray(event.payload.local_tools_syncing)
     ) {
+      if (!this.localToolsSyncing.length) this.localToolsSince = now;
       this.localToolsSyncing = event.payload.local_tools_syncing.filter(
         (name): name is string => typeof name === 'string' && Boolean(name),
       );
@@ -272,6 +274,7 @@ export class TurnStatus {
     state.busyLocalTools = this.localToolsSyncing.length
       ? [...this.localToolsSyncing]
       : undefined;
+    state.busyLocalToolsSince = this.localToolsSince;
     state.turnUsage = this.usage;
     state.thinkingSeconds = this.thinking;
     state.liveThinkingSeconds = this.live;

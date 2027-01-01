@@ -1405,7 +1405,7 @@
     "module": "apps/desktop/src/circle-version.ts",
     "export": "circleAppVersion",
     "input": [false, "0.1.0"],
-    "output": "1.30.0",
+    "output": "1.30.1",
     "cell": "desktop | circle-app-version-checkout | uses-version",
     "why": "Checkout package version 0.1.0 caused updater to offer its own version."
   },
@@ -1421,7 +1421,7 @@
     "module": "apps/desktop/src/circle-version.ts",
     "export": "circleAppVersion",
     "input": [true, "not-a-version"],
-    "output": "1.30.0",
+    "output": "1.30.1",
     "cell": "desktop | circle-app-version-invalid | falls-back-to-version",
     "why": "Invalid packaged version falls back to Circle VERSION."
   },
